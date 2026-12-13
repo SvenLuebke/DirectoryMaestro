@@ -5080,6 +5080,38 @@ int main(int argc, char** argv)
         pane.close();
     }
 
+    // ------------------------------------------------------------ Small Icons: every name in its own column
+    {
+        // Qt sizes all items like the first one: a long first name made every item that wide (overlapping)
+        const QString S = R + "/smallicons";
+        QDir().mkpath(S);
+        touch(S + "/a_" + QString(90, QChar('x')) + ".txt");
+        for (int i = 0; i < 12; ++i) touch(S + QStringLiteral("/b%1.txt").arg(i));
+        FilePane pane(S);
+        pane.resize(900, 400);
+        pane.show();
+        pane.setViewMode("icons");
+        FileIconView* iv = pane.iconView();
+        FileView* v = pane.view();
+        CHECK(waitFor([&] { return iv->model()->rowCount(iv->rootIndex()) == 13; }));
+        settle(100);
+        const int cell = iv->gridSize().width();
+        CHECK(cell > 0);
+        QList<QRect> rects;
+        for (int r = 0; r < iv->model()->rowCount(iv->rootIndex()); ++r) {
+            const QRect rr = iv->visualRect(iv->model()->index(r, 0, iv->rootIndex()));
+            CHECK(rr.width() == cell - 6);
+            rects << rr;
+        }
+        for (int a = 0; a < rects.size(); ++a)
+            for (int b = a + 1; b < rects.size(); ++b)
+                if (rects[a].intersects(rects[b])) { CHECK(false); a = int(rects.size()); break; }
+        // the long name is shortened in the middle, the short ones are whole
+        const QModelIndex longOne = rowByName(v, v->rootIndex(), "a_" + QString(90, QChar('x')) + ".txt");
+        CHECK(iv->visualRect(longOne).width() < iv->fontMetrics().horizontalAdvance(longOne.data().toString()));
+        pane.close();
+    }
+
     // ------------------------------------------------------------ tabs: close buttons, double-click closes
     {
         Window* l = Window::openNew(R);

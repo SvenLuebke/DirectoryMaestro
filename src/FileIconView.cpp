@@ -275,6 +275,13 @@ void ThumbnailDelegate::initStyleOption(QStyleOptionViewItem* option, const QMod
 
 QSize ThumbnailDelegate::sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const
 {
+    if (m_view->mode() == FileIconView::Icons && m_view->gridSize().isValid()) {
+        // Small Icons: Qt makes every item as wide as the FIRST item's size (uniform sizes) whatever the grid,
+        // so with a long first name all names ran into each other (and with a short one all were cut short).
+        // Every item is one column of the grid instead; a longer name is shortened in the middle.
+        const QSize s = RenameDelegate::sizeHint(option, index);
+        return QSize(m_view->gridSize().width() - 6, s.height());
+    }
     if (!m_view->rowsLayout()) return RenameDelegate::sizeHint(option, index);
     // the picture's area plus 2 px on each side, and two lines for the name. Pictures are all the row height,
     // so their names line up; an icon smaller than that makes a lower item (a row only of folders is lower).
