@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="images/directorymaestro-conductor.svg" alt="Directory Maestro" width="160">
+  <img src="images/directorymaestro-conductor.svg" alt="Directory Maestro" width="480">
 </p>
 
 <h1 align="center">Directory Maestro</h1>
@@ -16,6 +16,17 @@
 </p>
 
 ---
+
+# WARNING: Before using this program, please keep in mind, that
+- everything can change
+- everything can be deleted
+- everything can explode
+- everything can be broken
+- everything is in alpha state
+- issues will be fixed when time permits
+- improvements will be made when time permits
+- everything is at your own risk
+<br><br>
 
 ## Contents
 
