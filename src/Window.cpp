@@ -1,0 +1,1059 @@
+#include "Window.h"
+#include "Icons.h"
+#include "Archive.h"
+#include "Async.h"
+#include "BarMenu.h"
+#include "CommandRegistry.h"
+#include "DisplayConfig.h"
+#include "Backdrop.h"
+#include "Tray.h"
+#include "PreferencesDialog.h"
+#include "StatusBar.h"
+#include "TabArea.h"
+#include "FilePane.h"
+#include "FolderTreeWindow.h"
+#include "FolderTab.h"
+#include "JobPanel.h"
+#include "JobQueue.h"
+#include "MountWatcher.h"
+#include "ToolbarBuilder.h"
+#include "ToolbarEditor.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QCloseEvent>
+#include <QContextMenuEvent>
+#include <QCursor>
+#include <QDrag>
+#include <QDragEnterEvent>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <QPointer>
+#include <QDir>
+#include <QHash>
+#include <QFileInfo>
+#include <QDockWidget>
+#include <QSplitter>
+#include "PreviewPane.h"
+#include "FindPanel.h"
+#include "FileView.h"
+#include "SingleWindow.h"
+#include <QLabel>
+#include <QToolButton>
+#include "AdminMode.h"
+#include <QLocale>
+#include <QMenu>
+#include <QMessageBox>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QSettings>
+#include <QStatusBar>
+#include <QHBoxLayout>
+#include <QVBoxLayout>
+#include <QStorageInfo>
+#include "Sftp.h"
+#include "MenuHover.h"
+#include <QStyle>
+#include <QTimer>
+#include <QPainter>
+#include <QToolBar>
+#include <QToolButton>
+
+QList<Window*> Window::s_all;
+QList<Window*> Window::s_mru;
+QString Window::s_title;
+bool Window::s_lockToolbars = true;
+QString Window::s_statusDef;
+
+// A dock title bar with room for buttons of its own: the title, then `extra` (e.g. the preview's Edit),
+// then Float and Close like the standard title bar. Dragging the title and double-clicking it to
+// float or dock work as before (QDockWidget handles the mouse on a custom title bar).
+static QWidget* dockTitleBar(QDockWidget* dock, QWidget* extra)
+{
+    auto* bar = new QWidget;
+    bar->setObjectName(dock->objectName() + QStringLiteral("TitleBar"));
+    auto* lay = new QHBoxLayout(bar);
+    lay->setContentsMargins(6, 1, 1, 1);
+    lay->setSpacing(2);
+    auto* title = new QLabel(dock->windowTitle());
+    QObject::connect(dock, &QDockWidget::windowTitleChanged, title, &QLabel::setText);
+    lay->addWidget(title);
+    lay->addStretch(1);
+    if (extra) lay->addWidget(extra);
+    auto tool = [&](QStyle::StandardPixmap icon, const QString& tip, const char* name) {
+        auto* b = new QToolButton;
+        b->setObjectName(name);
+        b->setIcon(dock->style()->standardIcon(icon, nullptr, dock));
+        b->setToolTip(tip);
+        b->setAutoRaise(true);
+        b->setFocusPolicy(Qt::NoFocus);
+        const int s = dock->style()->pixelMetric(QStyle::PM_SmallIconSize, nullptr, dock);
+        b->setIconSize(QSize(s, s));
+        lay->addWidget(b);
+        return b;
+    };
+    QToolButton* flt = tool(QStyle::SP_TitleBarNormalButton, Window::tr("Float or dock"), "dockFloat");
+    QToolButton* cls = tool(QStyle::SP_TitleBarCloseButton, Window::tr("Close"), "dockClose");
+    QObject::connect(flt, &QToolButton::clicked, dock, [dock] { dock->setFloating(!dock->isFloating()); });
+    QObject::connect(cls, &QToolButton::clicked, dock, &QDockWidget::close);
+    auto features = [dock, flt, cls] {
+        flt->setVisible(dock->features() & QDockWidget::DockWidgetFloatable);
+        cls->setVisible(dock->features() & QDockWidget::DockWidgetClosable);
+    };
+    features();
+    QObject::connect(dock, &QDockWidget::featuresChanged, bar, features);
+    return bar;
+}
+
+Window::Window()
+{
+    s_all << this;
+    BarMenu::installAltClick();   // Alt+click on a toolbar button: its editor (once for the app)
+    s_mru << this;   // until it is activated it ranks last
+    setAttribute(Qt::WA_DeleteOnClose);
+    resize(900, 650);
+
+    // Central area = tabs + status bar, so the status bar starts where the file display starts
+    // (QMainWindow's own status bar would run underneath the side toolbars).
+    auto* central = new QWidget(this);
+    auto* centralLay = new QVBoxLayout(central);
+    centralLay->setContentsMargins(0, 0, 0, 0);
+    centralLay->setSpacing(0);
+    // Two sides, each a tab row of its own; the right one is shown in dual layout.
+    m_split = new QSplitter(Qt::Horizontal, central);
+    m_split->setObjectName("sides");
+    m_split->setChildrenCollapsible(false);
+    const DisplayConfig startCfg = DisplayConfig::load();
+    const bool hideSingle = startCfg.tabsHideSingle, closeButtons = startCfg.tabsCloseButtons;
+    for (int side = 0; side < 2; ++side) {
+        // a column per side: its tabs, and under them its own status bar
+        auto* column = new QWidget(m_split);
+        column->setObjectName(side == 0 ? "leftSide" : "rightSide");
+        auto* colLay = new QVBoxLayout(column);
+        colLay->setContentsMargins(0, 0, 0, 0);
+        colLay->setSpacing(0);
+        auto* area = new TabArea(column);
+        area->setObjectName(side == 0 ? "leftTabs" : "rightTabs");
+        colLay->addWidget(area, 1);
+        // flat: no sunken frames around the items, thin plain lines between the sections
+        auto* bar = new QStatusBar(column);
+        bar->setObjectName(side == 0 ? "windowStatus" : "rightStatus");
+        bar->setSizeGripEnabled(false);
+        bar->setStyleSheet("QStatusBar::item{border:none;}");
+        auto* sections = new StatusBarWidget(bar);
+        sections->setObjectName(side == 0 ? "leftSections" : "rightSections");
+        sections->setDefinition(statusTemplate());
+        // a side may get narrow: the status bar must not set its minimum width (what does not fit is cut off)
+        sections->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        sections->setMinimumWidth(0);
+        bar->addWidget(sections, 1);
+        colLay->addWidget(bar);
+        m_side[side].column = column;
+        m_side[side].bar = bar;
+        m_side[side].sections = sections;
+        area->setHideSingle(hideSingle);
+        area->setCloseButtons(closeButtons);
+        m_sides[side] = area;
+        m_split->addWidget(column);
+        connect(area, &TabArea::newTabRequested, this, [this, side] {
+            setActiveSide(side);
+            runCommand("tab.new", {});
+        });
+        connect(area, &TabArea::barPressed, this, [this, side] { setActiveSide(side); });
+        connect(area, &TabArea::tabCloseRequested, this, [this, side](int i) { closeTabAt(side, i); });
+        connect(area, &TabArea::currentChanged, this, [this, side] {
+            updateActiveMarks();
+            updateStatus();   // every side's status bar shows its own tab
+        });
+        connect(area, &TabArea::tabMouseAction, this, [this, side](int i, const QString& b) { onTabMouse(side, i, b); });
+        connect(area, &TabArea::tabDraggedOut, this, [this, side](int i) { startTabDrag(side, i); });
+    }
+    showSide1(false);
+    centralLay->addWidget(m_split, 1);
+    setCentralWidget(central);
+    setAcceptDrops(true);   // tabs dragged from other windows
+
+    // Administrator mode (an elevated Directory Maestro started for a limited time): a red note with the time left
+    // (in the left side's status bar: that side is always shown)
+    QStatusBar* adminBar = m_side[0].bar;
+    m_adminLabel = new QLabel(adminBar);
+    m_adminLabel->setObjectName("adminLabel");
+    m_adminLabel->setStyleSheet(QStringLiteral("QLabel{background:#c62828;color:white;font-weight:bold;padding:1px 6px;border-radius:3px;}"));
+    m_adminEnd = new QToolButton(adminBar);
+    m_adminEnd->setObjectName("adminEnd");
+    m_adminEnd->setText(tr("End"));
+    m_adminEnd->setToolTip(tr("End administrator mode now (closes these administrator windows)"));
+    connect(m_adminEnd, &QToolButton::clicked, this, [] { AdminMode::endNow(); });
+    adminBar->addPermanentWidget(m_adminLabel);
+    adminBar->addPermanentWidget(m_adminEnd);
+    connect(&AdminMode::notifier(), &AdminMode::Notifier::tick, this, &Window::updateAdminNote);
+    connect(&AdminMode::notifier(), &AdminMode::Notifier::ended, this, &Window::updateAdminNote);
+    updateAdminNote();
+
+    // Job queue lives in a dock at the bottom; hidden until the first job is started.
+    m_jobsDock = new QDockWidget(tr("Jobs"), this);
+    m_jobsDock->setObjectName("jobs");
+    m_jobsDock->setWidget(new JobPanel(m_jobsDock));
+    addDockWidget(Qt::BottomDockWidgetArea, m_jobsDock);
+    m_jobsDock->hide();
+
+    // Find: below the file displays too, above the jobs when both are shown
+    m_find = new FindPanel(this);
+    m_findDock = new QDockWidget(tr("Find"), this);
+    m_findDock->setObjectName("find");
+    m_findDock->setWidget(m_find);
+    addDockWidget(Qt::BottomDockWidgetArea, m_findDock);
+    splitDockWidget(m_findDock, m_jobsDock, Qt::Vertical);
+    m_findDock->hide();
+    connect(m_find, &FindPanel::closeRequested, this, [this] {
+        m_findDock->hide();
+        if (FilePane* p = source()) p->view()->setFocus();
+    });
+    connect(m_findDock, &QDockWidget::visibilityChanged, this, [this](bool on) { if (!on) m_find->stop(); });
+    connect(m_find, &FindPanel::keepFolderToggled, this, [this](bool on) { if (!on) syncFindFolder(true); });
+
+    m_preview = new PreviewPane;
+    m_previewDock = new QDockWidget(tr("Preview"), this);
+    m_previewDock->setObjectName("preview");   // shown or not is kept with the window state
+    m_previewDock->setWidget(m_preview);
+    m_previewDock->setTitleBarWidget(dockTitleBar(m_previewDock, m_preview->editBar()));   // Edit beside the dock's buttons
+    addDockWidget(Qt::RightDockWidgetArea, m_previewDock);
+    m_previewDock->hide();
+    connect(m_previewDock, &QDockWidget::visibilityChanged, this, [this] {
+        updatePreview();
+        syncCheckedActions();
+    });
+
+    // Drive buttons follow the changes the MountWatcher reports (Linux: the kernel tells it; Windows: device
+    // notifications and a poll in a worker thread).
+    connect(&MountWatcher::instance(), &MountWatcher::volumesChanged, this, [this] {
+        for (auto& tb : m_driveBars)
+            if (tb) ToolbarBuilder::fillDrives(tb, this);
+    });
+}
+
+Window::~Window()
+{
+    s_all.removeOne(this);
+    s_mru.removeOne(this);
+    FolderTreeWindow::hostClosing(this);   // docked here: it moves to another window
+    updateAllRoles();
+}
+
+void Window::reloadAllToolbars()
+{
+    for (Window* l : std::as_const(s_all)) l->reloadToolbars();
+}
+
+void Window::showJobs() { m_jobsDock->show(); m_jobsDock->raise(); }
+
+FilePane* Window::showResults(const QString& url)
+{
+    FolderTab* use = nullptr;
+    if (FolderTab* cur = currentTab(); cur && cur->source()->isResults() && !cur->isLocked()) use = cur;
+    if (!use)
+        for (FolderTab* t : allTabs())
+            if (t->source()->isResults() && !t->isLocked()) { use = t; break; }
+    if (!use) {
+        newTab(url);
+        return source();
+    }
+    const int side = sideOf(use);
+    m_sides[side]->setCurrentIndex(m_sides[side]->indexOf(use));
+    setActiveSide(side);
+    use->source()->goTo(url);   // Back in that tab returns to the results before
+    return use->source();
+}
+
+FindPanel* Window::showFind()
+{
+    // the folder of the source pane, unless "Keep folder" is on (or it shows find results, or a
+    // server / an archive, which cannot be searched)
+    syncFindFolder(true);
+    if (m_find->folder().isEmpty()) m_find->setFolder(QDir::homePath());
+    m_findDock->show();
+    m_findDock->raise();
+    m_find->focusInput();
+    return m_find;
+}
+
+// While the find panel is open its folder follows the SOURCE folder (navigating, another tab or side),
+// unless "Keep" is on, a search runs, or the SOURCE is a server, an archive or find results. Only a
+// change of the SOURCE folder is taken (force: also the same one again), so a folder typed into the
+// panel stays until the window shows another one.
+void Window::syncFindFolder(bool force)
+{
+    if (m_find->isSearching() || m_find->keepFolder()) return;
+    if (!force && !m_findDock->isVisible()) return;
+    FilePane* p = source();
+    if (!p || p->isRemote()) return;
+    if (!force && p->path() == m_findSynced) return;
+    m_findSynced = p->path();
+    m_find->setFolder(p->path());
+}
+
+// Settings windows are not modal (the windows stay usable) and open once; see SingleWindow.h
+void Window::openToolbarEditor()
+{
+    ToolbarEditor::open(this);
+}
+
+void Window::openPreferences(const QString& page)
+{
+    PreferencesDialog* dlg = showSingle<PreferencesDialog>([this] { return new PreferencesDialog(this); });
+    if (!page.isEmpty()) dlg->showPage(page);
+}
+
+void Window::runCommand(const QString& id, const QVariantMap& args)
+{
+    // everything goes through runFunction: it fills the selection codes ({f!}, {D}, ...) first
+    if (CommandRegistry::instance().find(id)) { CommandRegistry::runFunction(this, {{id, args, 0}}); return; }
+    if (CommandRegistry::isFunction(id)) {   // a multi-line function: every line, in order
+        QList<CommandRegistry::FunctionLine> lines;
+        QString err;
+        if (CommandRegistry::parseFunction(id, &lines, &err)) CommandRegistry::runFunction(this, lines);
+        else showMessage(err);
+        return;
+    }
+    QString lineId;
+    QVariantMap lineArgs;
+    if (CommandRegistry::parseLine(id, &lineId, &lineArgs)) {   // a one-line command, "Go UP"
+        for (auto it = args.cbegin(); it != args.cend(); ++it) lineArgs.insert(it.key(), it.value());
+        CommandRegistry::runFunction(this, {{lineId, lineArgs, 0}});
+    } else if (CommandRegistry::isExternalLine(id)) {   // a program: "echo.exe {F!}"
+        CommandRegistry::runFunction(this, {{QStringLiteral("item.exec"), {{QStringLiteral("line"), id}}, 0}});
+    } else showMessage(tr("Unknown command: %1").arg(id));
+}
+
+QString Window::titleTemplate()
+{
+    if (s_title.isEmpty()) s_title = DisplayConfig::load().windowTitle;
+    if (s_title.isEmpty()) s_title = QStringLiteral("{dir}");
+    return s_title;
+}
+
+QString Window::statusTemplate()
+{
+    if (s_statusDef.isEmpty()) s_statusDef = DisplayConfig::load().statusBar;
+    if (s_statusDef.trimmed().isEmpty()) s_statusDef = StatusCodes::defaultDefinition();
+    return s_statusDef;
+}
+
+QString Window::expandTitle(const QString& pattern) const
+{
+    return StatusCodes::expandPlain(pattern, statusInfo());
+}
+
+StatusInfo Window::statusInfo() const { return statusInfo(m_activeSide); }
+
+StatusInfo Window::statusInfo(int side) const
+{
+    side = side == 1 ? 1 : 0;
+    StatusInfo in;
+    const FolderTab* sideTab = currentTab(side);
+    const FilePane* p = sideTab ? sideTab->source() : nullptr;
+    if (p) {
+        const FilePane::Stats st = p->stats();
+        in.selFiles = st.selFiles; in.selDirs = st.selDirs;
+        in.totFiles = st.totFiles; in.totDirs = st.totDirs;
+        in.selBytes = st.selBytes; in.totBytes = st.totBytes;
+        const FilePane::FilterStats fs = p->filterStats();
+        in.hidFiles = fs.hidFiles; in.hidDirs = fs.hidDirs; in.hidBytes = fs.hidBytes;
+        in.showEverything = fs.showEverything;
+        const QString vm = p->viewMode();
+        in.viewMode = vm == QLatin1String("list") ? tr("List") : vm == QLatin1String("icons") ? tr("Small Icons")
+                    : vm == QLatin1String("thumbnails") ? tr("Thumbnails") : p->isRecursive() ? tr("Recursive") : tr("Details");
+        const QString path = p->path();
+        in.dir = FilePane::displayPath(path);
+        in.name = Remote::isRemote(path) ? Remote::fileName(path) : QFileInfo(path).fileName();
+        if (in.name.isEmpty()) in.name = in.dir;   // "/" or "C:\"
+    }
+    // dual layout: the other side is the destination; the active side is SOURCE and the other DEST while
+    // this is the SOURCE window. Single layout: this window's role among the windows.
+    if (m_dual) {
+        const FolderTab* other = currentTab(1 - side);
+        if (other && other->source()) in.dest = FilePane::displayPath(other->source()->path());
+        if (role() == SourceRole) in.windowState = side == m_activeSide ? tr("SOURCE") : tr("DEST");
+    } else {
+        if (const FilePane* d = dest()) in.dest = FilePane::displayPath(d->path());
+        switch (role()) {
+        case SourceRole: in.windowState = tr("SOURCE"); break;
+        case DestRole: in.windowState = tr("DEST"); break;
+        default: break;
+        }
+    }
+    in.tab = m_sides[side]->currentIndex() + 1;
+    in.tabs = m_sides[side]->count();
+    const Side& s = m_side[side];
+    in.diskFree = s.freeAvail;
+    in.diskTotal = s.freeTotal;
+    in.diskRoot = s.diskRoot;
+    in.diskLabel = s.diskLabel;
+    in.fileSystem = s.fileSystem;
+    return in;
+}
+
+void Window::applyDisplayToAll(const DisplayConfig& cfg)
+{
+    s_title = cfg.windowTitle;
+    s_statusDef = cfg.statusBar;
+    for (Window* l : std::as_const(s_all)) {
+        for (const Side& s : l->m_side) s.sections->setDefinition(statusTemplate());
+        l->updateStatus();
+    }
+    for (Window* l : std::as_const(s_all))
+        for (FolderTab* t : l->allTabs()) {
+            t->pane()->applyDisplay(cfg);
+            t->updateIcon();
+        }
+    for (Window* l : std::as_const(s_all)) {
+        l->m_sides[0]->setHideSingle(cfg.tabsHideSingle);
+        l->m_sides[1]->setHideSingle(cfg.tabsHideSingle);
+        for (TabArea* a : l->m_sides) a->setCloseButtons(cfg.tabsCloseButtons);
+        l->updateActiveMarks();   // the path field colours
+        l->update();              // the backdrops
+        for (QAbstractItemView* v : l->findChildren<QAbstractItemView*>()) v->viewport()->update();
+    }
+    s_lockToolbars = cfg.lockToolbars;
+    for (Window* l : std::as_const(s_all)) l->applyToolbarLock();
+}
+
+void Window::applyToolbarLock()
+{
+    for (auto& tb : m_configBars) {
+        if (!tb) continue;
+        tb->setMovable(!s_lockToolbars);
+        tb->setFloatable(!s_lockToolbars);
+        // a bar floating on its own would stay out of reach: back to the top
+        if (s_lockToolbars && tb->isFloating()) addToolBar(Qt::TopToolBarArea, tb);
+        // a bar of only drive buttons stays hidden while it has none (a restored window state may show it)
+        if (tb->property("onlyDrives").toBool() && tb->property("driveCount").toInt() == 0) tb->hide();
+    }
+    syncCheckedActions();
+}
+
+void Window::syncCheckedActions()
+{
+    const FilePane* p = source();
+    for (QAction* a : std::as_const(m_actions)) {
+        const QString id = a->property("commandId").toString();
+        if (id == QLatin1String("view.recursive")) {
+            const QSignalBlocker b(a);
+            a->setChecked(p && p->isRecursive());
+        } else if (id == QLatin1String("view.foldersFirst")) {
+            const QSignalBlocker b(a);
+            a->setChecked(p && p->foldersFirst());
+        } else if (id == QLatin1String("view.details") || id == QLatin1String("view.list")
+                   || id == QLatin1String("view.smallIcons") || id == QLatin1String("view.thumbnails")) {
+            static const QHash<QString, QString> modeOf{{"view.details", "details"}, {"view.list", "list"},
+                                                        {"view.smallIcons", "icons"}, {"view.thumbnails", "thumbnails"}};
+            const QSignalBlocker b(a);
+            a->setChecked(p && p->viewMode() == modeOf.value(id));
+        } else if (id == QLatin1String("view.lockToolbars")) {
+            const QSignalBlocker b(a);
+            a->setChecked(s_lockToolbars);
+        } else if (id == QLatin1String("view.preview")) {
+            const QSignalBlocker b(a);
+            a->setChecked(m_previewDock && !m_previewDock->isHidden());
+        } else if (id == QLatin1String("view.showHidden")) {
+            const QSignalBlocker b(a);
+            a->setChecked(m_showHidden);
+        }
+    }
+}
+
+QMenu* Window::createPopupMenu()
+{
+    QMenu* m = QMainWindow::createPopupMenu();
+    if (!m) m = new QMenu(this);
+    m->addSeparator();
+    QAction* lock = m->addAction(tr("Lock Toolbars"));
+    lock->setObjectName("lockToolbars");
+    lock->setCheckable(true);
+    lock->setChecked(s_lockToolbars);
+    connect(lock, &QAction::triggered, this, [this](bool on) { runCommand("view.lockToolbars", {{"checked", on}}); });
+    QAction* a = m->addAction(tr("Customize Toolbars..."));
+    // Deferred: opening the dialog may rebuild the very menu this action lives in.
+    connect(a, &QAction::triggered, this, [this] { QTimer::singleShot(0, this, [this] { openToolbarEditor(); }); });
+    return m;
+}
+
+// Right-clicks that nothing below handled. Only drive buttons have a plain right-click menu;
+// Alt+right-click on the bars edits them (BarMenu). Docks, tab row, free space: no menu.
+void Window::contextMenuEvent(QContextMenuEvent* e)
+{
+    BarMenu::contextMenu(this, e->globalPos(), e->modifiers() & Qt::AltModifier);
+    e->accept();
+}
+
+// The window backdrop: behind everything that does not paint a background of its own (bars, tab row,
+// margins). It is placed for the whole window, so it does not move with the widgets.
+void Window::paintEvent(QPaintEvent* e)
+{
+    if (const Backdrop::Spec bd = Backdrop::get(Backdrop::WindowFrame); bd.isOn()) {
+        QPainter p(this);
+        Backdrop::paint(p, rect(), bd, palette().color(backgroundRole()));
+    }
+    QMainWindow::paintEvent(e);
+}
+
+Window* Window::openNew(const QString& path)
+{
+    auto* l = new Window;
+    const DisplayConfig dc = DisplayConfig::load();
+    l->m_showHidden = dc.showHidden;   // Preferences > File Displays > Filters
+    MenuHover::setEnabled(dc.openMenusOnHover);
+    dc.applyGlobal();
+    l->newTab(path);
+    ToolbarBuilder::build(l);
+    l->syncCheckedActions();
+
+    QSettings s;
+    FolderTreeWindow::restoreAtStart(l);   // open at the last exit: back, before the state places it
+    if (s.contains("window/geometry")) l->restoreGeometry(s.value("window/geometry").toByteArray());
+    if (s.contains("window/state"))    l->restoreState(s.value("window/state").toByteArray());
+    if (FolderTreeWindow* t = FolderTreeWindow::instance(); t && t->parentWidget() == l) t->show();
+    s_lockToolbars = dc.lockToolbars;
+    l->applyToolbarLock();
+    ToolbarBuilder::applyVisibility(l);   // setup.json decides which bars are shown
+    l->show();
+    l->markActive();   // a new window becomes SOURCE; the one used before turns into DEST
+    return l;
+}
+
+// ------------------------------------------------------------------ source / destination
+
+bool Window::event(QEvent* e)
+{
+    const bool r = QMainWindow::event(e);
+    // Only windows count: dialogs and floating toolbars stealing focus must not change the roles.
+    if (e->type() == QEvent::WindowActivate) markActive();
+    return r;
+}
+
+void Window::markActive()
+{
+    s_mru.removeOne(this);
+    s_mru.prepend(this);
+    MountWatcher::instance().refresh();   // cheap, async, throttled: catches mounts we might have missed
+    updateAllRoles();
+}
+
+Window::Role Window::role() const
+{
+    Window* src = s_mru.value(0, nullptr);
+    if (src == this) return SourceRole;
+    const FolderTab* t = src ? src->currentTab() : nullptr;
+    const bool srcDual = t && src->isDual();   // a dual-pane source keeps its destination inside its own window
+    if (src && !srcDual && s_mru.value(1, nullptr) == this) return DestRole;
+    return NoRole;
+}
+
+void Window::updateWindowTitle()
+{
+    const QString t = expandTitle(titleTemplate());
+    setWindowTitle(AdminMode::active() ? tr("[Administrator %1] %2").arg(AdminMode::remainingText(), t) : t);
+}
+
+void Window::updateAdminNote()
+{
+    const bool on = AdminMode::active();
+    m_adminLabel->setVisible(on);
+    m_adminEnd->setVisible(on);
+    if (on) {
+        const bool soon = AdminMode::msecsLeft() <= 60000;
+        m_adminLabel->setText(soon ? tr("Administrator: %1 left, then this window closes").arg(AdminMode::remainingText())
+                                   : tr("Administrator: %1 left").arg(AdminMode::remainingText()));
+    }
+    updateWindowTitle();
+}
+
+void Window::updateRole()
+{
+    // {ls} in the status bars (and the title) shows SOURCE / DEST
+    for (int side = 0; side < 2; ++side) m_side[side].sections->setInfo(statusInfo(side));
+    updateWindowTitle();
+}
+
+void Window::updateAllRoles()
+{
+    for (Window* l : std::as_const(s_all)) l->updateRole();
+    FolderTreeWindow::sourceChanged();   // the folder tree follows the SOURCE
+}
+
+FolderTab* Window::currentTab() const { return currentTab(m_activeSide); }
+FolderTab* Window::currentTab(int side) const { return qobject_cast<FolderTab*>(tabs(side)->currentWidget()); }
+
+int Window::sideOf(const FolderTab* t) const
+{
+    for (int side = 0; side < 2; ++side)
+        if (t && m_sides[side]->indexOf(const_cast<FolderTab*>(t)) >= 0) return side;
+    return -1;
+}
+
+QList<FolderTab*> Window::allTabs() const
+{
+    QList<FolderTab*> out;
+    for (TabArea* a : m_sides)
+        for (int i = 0; i < a->count(); ++i)
+            if (auto* t = qobject_cast<FolderTab*>(a->widget(i))) out << t;
+    return out;
+}
+
+void Window::showSide1(bool on)
+{
+    m_sides[1]->setVisible(on);
+    m_side[1].column->setVisible(on);
+}
+
+void Window::setDual(bool on)
+{
+    if (on == m_dual) { if (on) showSide1(true); return; }
+    m_dual = on;
+    if (on) {
+        if (m_sides[1]->count() == 0) newTab(source() ? source()->path() : QDir::homePath(), 1);
+        showSide1(true);
+        m_split->setSizes({1, 1});
+    } else {
+        showSide1(false);   // its tabs stay for the next time
+        m_activeSide = 0;
+    }
+    updateActiveMarks();
+    updateStatus();
+    syncCheckedActions();
+    updateAllRoles();   // other windows' SOURCE/DEST labels depend on the layout
+}
+
+void Window::setActiveSide(int side)
+{
+    side = (side == 1 && m_dual) ? 1 : 0;
+    if (side == m_activeSide) return;
+    m_activeSide = side;
+    updateActiveMarks();
+    updateStatus();
+    syncCheckedActions();
+}
+
+// The current tab of the active side has the "active" path field; every other one the inactive look.
+void Window::updateActiveMarks()
+{
+    for (int side = 0; side < 2; ++side) {
+        FolderTab* cur = currentTab(side);
+        for (int i = 0; i < m_sides[side]->count(); ++i)
+            if (auto* t = qobject_cast<FolderTab*>(m_sides[side]->widget(i)))
+                t->setActive(t == cur && side == m_activeSide);
+    }
+}
+
+void Window::closeTabAt(int side, int i)
+{
+    auto* t = qobject_cast<FolderTab*>(m_sides[side]->widget(i));
+    if (!t) return;
+    if (t->isLocked()) {
+        showMessage(tr("This tab is locked: unlock it first (right-click the tab)"));
+        return;
+    }
+    if (allTabs().size() == 1) { close(); return; }
+    m_sides[side]->removeTab(i);
+    t->deleteLater();
+    if (m_sides[side]->count() == 0) sideEmptied(side);
+    updateActiveMarks();
+    updateStatus();   // {tabs} in the title
+}
+
+void Window::sideEmptied(int side)
+{
+    if (side == 0) {   // the right side's tabs move over (also hidden ones): the window keeps one side
+        while (m_sides[1]->count() > 0) {
+            auto* t = qobject_cast<FolderTab*>(m_sides[1]->widget(0));
+            m_sides[1]->removeTab(0);
+            m_sides[0]->insertTab(-1, t, t->title());
+            const int i = m_sides[0]->indexOf(t);
+            m_sides[0]->setTabIcon(i, t->isLocked() ? Icons::get("builtin:lock") : t->icon());
+        }
+        m_sides[0]->setCurrentIndex(0);
+    }
+    if (m_sides[0]->count() == 0) {
+        QTimer::singleShot(0, this, [this] { close(); });   // deferred: we may be inside a drag of this window
+        return;
+    }
+    if (m_dual) setDual(false);
+}
+
+bool Window::moveTabToSide(FolderTab* t, int side, int index)
+{
+    const int from = sideOf(t);
+    if (from < 0 || from == side || (side == 1 && !m_dual)) return false;
+    if (from == 0 && m_sides[0]->count() == 1) return false;   // the left side keeps a tab
+    m_sides[from]->removeTab(m_sides[from]->indexOf(t));
+    QObject::disconnect(t, nullptr, this, nullptr);
+    adoptTab(t, index, side);
+    setActiveSide(side);
+    if (m_sides[from]->count() == 0) sideEmptied(from);
+    return true;
+}
+FilePane* Window::source() const { auto* t = currentTab(); return t ? t->source() : nullptr; }
+
+FilePane* Window::dest() const
+{
+    if (!currentTab()) return nullptr;
+    if (m_dual) {
+        FolderTab* other = currentTab(1 - m_activeSide);
+        return other ? other->source() : nullptr;
+    }
+    for (Window* l : std::as_const(s_mru))   // most recently used other window
+        if (l != this) return l->source();
+    return nullptr;
+}
+
+// ------------------------------------------------------------------ tabs, actions, toolbars
+
+void Window::newTab(const QString& path, int side)
+{
+    adoptTab(new FolderTab(path, m_showHidden), -1, side);
+}
+
+// Puts an existing tab (new, or taken from another window or side) into a side and makes it current there.
+void Window::adoptTab(FolderTab* t, int index, int side)
+{
+    if (side < 0) side = m_activeSide;
+    TabArea* area = m_sides[side];
+    const int idx = area->insertTab(index, t, t->title());
+    auto decorate = [this, t] {
+        const int sd = sideOf(t);
+        if (sd < 0) return;
+        TabArea* a = m_sides[sd];
+        const int i = a->indexOf(t);
+        a->setTabText(i, t->title());
+        a->setTabIcon(i, t->isLocked() ? Icons::get("builtin:lock") : t->icon());
+        QString tip = FilePane::displayPath(t->source()->path());
+        if (t->isLocked()) tip += QStringLiteral("\n") + tr("Locked: going elsewhere opens a new tab");
+        a->setTabToolTip(i, tip);
+    };
+    connect(t, &FolderTab::titleChanged, this, decorate);
+    connect(t, &FolderTab::iconChanged, this, decorate);
+    connect(t, &FolderTab::openInNewTab, this, [this, t](const QString& path) {
+        const int sd = qMax(0, sideOf(t));
+        adoptTab(new FolderTab(path, m_showHidden), m_sides[sd]->indexOf(t) + 1, sd);
+    });
+    connect(t, &FolderTab::activated, this, [this, t] {
+        const int sd = sideOf(t);
+        if (sd >= 0) setActiveSide(sd);
+    });
+    decorate();
+    connect(t, &FolderTab::sourceChanged, this, [this, t] {
+        if (t == currentTab(0) || t == currentTab(1)) updateStatus();   // either side's status bar
+    });
+    connect(t, &FolderTab::currentItemChanged, this, [this, t] {
+        if (t == currentTab()) updatePreview();
+    });
+    connect(t, &FolderTab::jobsEnqueued, this, &Window::showJobs);
+    connect(t, &FolderTab::commandRequested, this, &Window::runCommand);
+    area->setCurrentIndex(idx);
+    updateActiveMarks();
+    updateStatus();
+}
+
+// ------------------------------------------------------------------ moving tabs between windows
+
+// Takes the tab out of this window without deleting it; the window closes if that was its last tab.
+FolderTab* Window::releaseTab(FolderTab* t)
+{
+    const int side = sideOf(t);
+    if (side < 0) return nullptr;
+    m_sides[side]->removeTab(m_sides[side]->indexOf(t));
+    QObject::disconnect(t, nullptr, this, nullptr);   // its signals now belong to the new owner
+    t->setParent(nullptr);
+    if (m_sides[side]->count() == 0) sideEmptied(side);
+    updateActiveMarks();
+    updateStatus();
+    return t;
+}
+
+bool Window::moveTabTo(FolderTab* t, Window* dest, int index)
+{
+    if (!t || !dest || dest == this || sideOf(t) < 0) return false;
+    releaseTab(t);
+    dest->adoptTab(t, index);
+    dest->markActive();
+    return true;
+}
+
+Window* Window::detachTab(FolderTab* t, const QPoint& globalPos)
+{
+    if (!t || sideOf(t) < 0 || allTabs().size() < 2) return nullptr;   // a lone tab: nothing to detach
+    auto* l = new Window;
+    releaseTab(t);
+    l->adoptTab(t, -1);
+    ToolbarBuilder::build(l);
+    l->syncCheckedActions();
+    QSettings s;
+    if (s.contains("window/state")) l->restoreState(s.value("window/state").toByteArray());
+    l->applyToolbarLock();
+    ToolbarBuilder::applyVisibility(l);
+    l->resize(size());
+    l->move(globalPos - QPoint(width() / 4, 20));
+    l->show();
+    l->markActive();
+    return l;
+}
+
+// The tab is only identified by its address; it is used only if it really is a tab of an open window.
+static FolderTab* tabFromMime(const QMimeData* m, Window** owner)
+{
+    if (!m || !m->hasFormat(QLatin1String(WindowTabBar::kMime))) return nullptr;
+    const quintptr p = m->data(QLatin1String(WindowTabBar::kMime)).toULongLong();
+    for (Window* l : Window::all())
+        for (FolderTab* t : l->allTabs())
+            if (reinterpret_cast<quintptr>(t) == p) {
+                if (owner) *owner = l;
+                return t;
+            }
+    return nullptr;
+}
+
+QMimeData* Window::tabMimeData(FolderTab* t)
+{
+    auto* m = new QMimeData;
+    m->setData(QLatin1String(WindowTabBar::kMime), QByteArray::number(quint64(reinterpret_cast<quintptr>(t))));
+    return m;
+}
+
+void Window::startTabDrag(int side, int index)
+{
+    auto* t = qobject_cast<FolderTab*>(m_sides[side]->widget(index));
+    if (!t) return;
+    auto* drag = new QDrag(this);
+    drag->setMimeData(tabMimeData(t));
+    WindowTabBar* bar = m_sides[side]->tabBar();
+    drag->setPixmap(bar->grab(bar->tabRect(index)));
+    const QPointer<Window> self(this);
+    const QPointer<FolderTab> tab(t);
+    const Qt::DropAction a = drag->exec(Qt::MoveAction);
+    // Dropped where no window took it (desktop, other application): it becomes a window of its own.
+    if (self && tab && a == Qt::IgnoreAction && !drag->target() && sideOf(tab) >= 0
+        && !frameGeometry().contains(QCursor::pos()))
+        detachTab(tab, QCursor::pos());
+}
+
+void Window::dragEnterEvent(QDragEnterEvent* e)
+{
+    Window* from = nullptr;
+    if (tabFromMime(e->mimeData(), &from)) { e->setDropAction(Qt::MoveAction); e->accept(); return; }
+    QMainWindow::dragEnterEvent(e);
+}
+
+void Window::dragMoveEvent(QDragMoveEvent* e)
+{
+    if (e->mimeData()->hasFormat(QLatin1String(WindowTabBar::kMime))) { e->setDropAction(Qt::MoveAction); e->accept(); return; }
+    QMainWindow::dragMoveEvent(e);
+}
+
+void Window::dropEvent(QDropEvent* e)
+{
+    Window* from = nullptr;
+    FolderTab* t = tabFromMime(e->mimeData(), &from);
+    if (!t) { QMainWindow::dropEvent(e); return; }
+    e->setDropAction(Qt::MoveAction);
+    e->accept();
+    // the side under the mouse (in dual layout), else the active side; onto the tab row: at that
+    // position, anywhere else: at the end
+    const QPoint pos = e->position().toPoint();
+    int side = m_activeSide;
+    if (m_dual)
+        for (int sd = 0; sd < 2; ++sd)
+            if (m_sides[sd]->rect().contains(m_sides[sd]->mapFrom(this, pos))) side = sd;
+    WindowTabBar* bar = m_sides[side]->tabBar();
+    const int at = bar->tabAt(bar->mapFrom(this, pos));
+    const int index = at >= 0 && at < m_sides[side]->count() ? at : -1;
+    if (from == this) {   // its own window: from one side to the other, or nothing to do
+        moveTabToSide(t, side, index);
+        return;
+    }
+    if (from->releaseTab(t)) {
+        adoptTab(t, index, side);
+        setActiveSide(side);
+        markActive();
+    }
+}
+
+void Window::mousePressEvent(QMouseEvent* e)
+{
+    // back/forward (and the other extra buttons) anywhere on the window's own surface: toolbars, tab row
+    const QString b = FilePane::buttonName(e->button());
+    if (!b.isEmpty() && source() && source()->runMouseAction("empty", b)) { e->accept(); return; }
+    QMainWindow::mousePressEvent(e);
+}
+
+void Window::onTabMouse(int side, int index, const QString& button)
+{
+    const DisplayConfig::Action a = DisplayConfig::load().mouseAction("tab", button);
+    if (a.command.isEmpty()) return;
+    setActiveSide(side);
+    m_sides[side]->setCurrentIndex(index);   // tab commands act on the clicked tab
+    runCommand(a.command, a.args);
+}
+
+void Window::closeCurrentTab()
+{
+    const int i = tabs()->currentIndex();
+    if (i >= 0) closeTabAt(m_activeSide, i);
+}
+
+void Window::setShowHidden(bool on)
+{
+    m_showHidden = on;
+    for (FolderTab* t : allTabs()) t->setShowHidden(on);
+    syncCheckedActions();   // the View menu entry follows, also when Preferences changed it
+}
+
+void Window::showMessage(const QString& text, int ms) { statusBarOf()->showMessage(text, ms); }   // the active side's
+
+void Window::registerAction(QAction* a)
+{
+    m_actions << a;
+    addAction(a);   // makes shortcuts work even for actions that only live in popup menus
+}
+
+void Window::claimShortcut(QAction* a, const QString& sequence)
+{
+    // The same command can appear in several bars; only the first gets the shortcut.
+    if (sequence.isEmpty() || m_usedShortcuts.contains(sequence)) return;
+    m_usedShortcuts.insert(sequence);
+    a->setShortcut(QKeySequence(sequence));
+    a->setShortcutContext(Qt::WindowShortcut);
+}
+
+void Window::reloadToolbars()
+{
+    const QByteArray state = saveState();
+    for (auto& tb : m_configBars) {
+        if (!tb) continue;
+        removeToolBar(tb);
+        delete tb;
+    }
+    m_configBars.clear();
+    m_driveBars.clear();
+    for (QAction* a : std::as_const(m_actions)) { a->setShortcut({}); delete a; }
+    m_actions.clear();
+    m_usedShortcuts.clear();
+
+    ToolbarBuilder::build(this);
+    restoreState(state);
+    applyToolbarLock();
+    ToolbarBuilder::applyVisibility(this);
+    syncCheckedActions();
+}
+
+// ------------------------------------------------------------------ status bar
+
+struct SpaceInfo { qint64 avail = -1, total = 0; QString root, label, fs; };
+
+void Window::requestFreeSpace(int side, const QString& path)
+{
+    Side& sd = m_side[side];
+    sd.freePath = path;
+    sd.freeAge.start();
+    const int gen = ++sd.freeGen;
+    Async::run(this,
+        [path] {
+            if (Remote::isRemote(path)) {   // asks the server (statvfs@openssh.com), if it can tell
+                const Remote::Location loc = Remote::Location::parse(path);
+                SpaceInfo r;
+                r.root = loc.url(QStringLiteral("/"));
+                r.label = loc.display();
+                r.fs = QStringLiteral("sftp");
+                QString err;
+                if (auto c = Remote::Connection::shared(loc, &err); c && !loc.path.isEmpty())
+                    if (!c->freeSpace(loc.path, &r.avail, &r.total)) r.avail = -1;
+                return r;
+            }
+            QString real = path;   // inside an archive: the disk the archive is on
+            while (!real.isEmpty() && !QFileInfo::exists(real)) real = Vfs::parentOf(real);
+            const QStorageInfo si(real);   // statfs + mount table lookup: never on the GUI thread
+            return SpaceInfo{si.bytesAvailable(), si.bytesTotal(), QDir::toNativeSeparators(si.rootPath()),
+                             si.displayName(), QString::fromUtf8(si.fileSystemType())};
+        },
+        [this, side, gen](SpaceInfo s) {
+            Side& sd = m_side[side];
+            if (gen != sd.freeGen) return;   // a newer lookup was started meanwhile
+            sd.freeAvail = s.avail;
+            sd.freeTotal = s.total;
+            sd.diskRoot = s.root;
+            sd.diskLabel = s.label;
+            sd.fileSystem = s.fs;
+            sd.sections->setInfo(statusInfo(side));
+        });
+}
+
+void Window::setPreviewVisible(bool on)
+{
+    m_previewDock->setVisible(on);
+    if (on) {
+        updatePreview();
+    }
+}
+
+void Window::updatePreview()
+{
+    if (!m_previewDock || m_previewDock->isHidden()) return;
+    const FilePane* p = source();
+    if (!p) { m_preview->showPath(QString()); return; }
+    const QString item = p->currentItemPath();
+    m_preview->showPath(item.isEmpty() ? p->path() : item);
+}
+
+void Window::updateSideStatus(int side)
+{
+    Side& s = m_side[side];
+    s.sections->setInfo(statusInfo(side));
+    const FolderTab* t = currentTab(side);
+    const FilePane* p = t ? t->source() : nullptr;
+    if (!p) return;
+    // Free space only changes slowly: look it up when the folder changes or the value is getting old.
+    if (p->path() != s.freePath || !s.freeAge.isValid() || s.freeAge.elapsed() > 10000)
+        requestFreeSpace(side, p->path());
+}
+
+void Window::updateStatus()
+{
+    updatePreview();
+    FilePane* p = source();
+    if (!p) return;
+    updateSideStatus(0);
+    if (m_dual) updateSideStatus(1);
+    syncFindFolder();
+
+    updateWindowTitle();
+    syncCheckedActions();
+    updateAllRoles();   // the layout (single/dual) of this window decides which other window shows DEST
+}
+
+void Window::closeEvent(QCloseEvent* e)
+{
+    // a text being edited in the preview: Save / Discard / Keep Editing (= the window stays)
+    if (m_preview && !m_preview->maybeSave()) { e->ignore(); return; }
+    // Closing the last window quits the app, which would silently kill running copies (not when Directory Maestro
+    // keeps running in the tray: the jobs go on there).
+    if (s_all.size() == 1 && JobQueue::instance().hasActiveJobs() && !Tray::keepsRunning()) {
+        QMessageBox box(this);
+        box.setIcon(QMessageBox::Warning);
+        box.setWindowTitle(tr("Jobs are still running"));
+        box.setText(tr("File operations are still in progress."));
+        box.setInformativeText(tr("Cancel them and quit, or keep the window open until they finish?"));
+        auto* cancelQuit = box.addButton(tr("Cancel Jobs and Quit"), QMessageBox::DestructiveRole);
+        auto* keep = box.addButton(tr("Keep Waiting"), QMessageBox::RejectRole);
+        box.setDefaultButton(keep);
+        box.exec();
+        if (box.clickedButton() != cancelQuit) { e->ignore(); return; }
+        JobQueue::instance().cancelAll();
+    }
+    if (!qApp->property("maestroNoStateSave").toBool()) {   // not right after Reset Configuration
+        QSettings s;
+        s.setValue("window/geometry", saveGeometry());
+        s.setValue("window/state", saveState());
+        if (FilePane* p = source(); p && !p->isRemote()) s.setValue("window/lastFolder", p->path());   // the tray opens it again
+        FolderTreeWindow::rememberOpen();
+    }
+    QMainWindow::closeEvent(e);
+}

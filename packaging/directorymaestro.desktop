@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Directory Maestro
+GenericName=File Manager
+GenericName[de]=Dateimanager
+Comment=Dual-pane file manager
+Comment[de]=Zweifenster-Dateimanager
+Exec=directorymaestro %f
+Icon=directorymaestro
+Terminal=false
+Categories=Qt;System;FileTools;FileManager;
+MimeType=inode/directory;
+Keywords=files;folders;explorer;commander;sftp;
+StartupWMClass=DirectoryMaestro

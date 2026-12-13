@@ -1,0 +1,363 @@
+// The worker thread blocks while the GUI thread shows the conflict dialog.
+// This test answers the dialog automatically and checks the outcome.
+#include "../src/Job.h"
+#include "../src/JobQueue.h"
+#include "../src/JobPanel.h"
+#include "../src/FileLog.h"
+#include "../src/FileLogWindow.h"
+#include "../src/Messages.h"
+#include <QClipboard>
+#include <QGridLayout>
+#include <QPlainTextEdit>
+#include <QTabWidget>
+#include <thread>
+#include "../src/DisplayConfig.h"
+#include <QLabel>
+#include <QLineEdit>
+#include <QComboBox>
+#include <QTableView>
+#include <QJsonObject>
+
+#include <QAbstractButton>
+#include <QApplication>
+#include <QDir>
+#include <QFile>
+#include <QMessageBox>
+#include <QCheckBox>
+#include <QPushButton>
+#include <QImage>
+#include "../src/ConflictDialog.h"
+#include <QTemporaryDir>
+#include <QTimer>
+#include <QMimeDatabase>
+#include <cstdio>
+
+static int failures = 0;
+#define CHECK(cond) do { if (!(cond)) { std::printf("FAIL line %d: %s\n", __LINE__, #cond); ++failures; } } while (0)
+
+static void write(const QString& p, const QByteArray& d) { QDir().mkpath(QFileInfo(p).absolutePath()); QFile f(p); CHECK(f.open(QIODevice::WriteOnly)); f.write(d); }
+static QByteArray read(const QString& p) { QFile f(p); CHECK(f.open(QIODevice::ReadOnly)); return f.readAll(); }
+
+int main(int argc, char** argv)
+{
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+    QApplication app(argc, argv);
+    QTemporaryDir tmp;
+    const QString R = tmp.path();
+    FileLog::setLogFile(R + "/log/file_actions.log");
+    JobPanel panel;   // lists the jobs below as they come
+
+    for (int i = 0; i < 5; ++i) {
+        write(QString("%1/src/f%2.txt").arg(R).arg(i), "NEW");
+        write(QString("%1/dst/f%2.txt").arg(R).arg(i), "OLD");
+    }
+
+    int dialogs = 0;
+    QString lastSummary;
+    QString button = "Overwrite All";
+    QTimer clicker;
+    QObject::connect(&clicker, &QTimer::timeout, [&] {
+        if (auto* box = qobject_cast<ConflictDialog*>(QApplication::activeModalWidget())) {
+            ++dialogs;
+            lastSummary = box->findChild<QLabel*>("conflictSummary")->text();
+            // "X All" = the box "for all remaining conflicts" + X
+            QString b = button;
+            const bool all = b.endsWith(" All");
+            if (all) b.chop(4);
+            box->findChild<QCheckBox*>("conflictAll")->setChecked(all);
+            const QHash<QString, QString> names{{"Overwrite", "conflictOverwrite"}, {"Overwrite if Newer", "conflictNewer"},
+                                                {"Keep Both", "conflictKeepBoth"}, {"Skip", "conflictSkip"}, {"Cancel Job", "conflictCancel"}};
+            box->findChild<QPushButton*>(names.value(b))->click();
+        }
+    });
+    clicker.start(30);
+    QTimer::singleShot(15000, &app, [&] { std::printf("TIMEOUT: dialog thread handshake hung\n"); std::exit(2); });
+
+    auto runAndWait = [&](Job::Type t, const QStringList& src, const QString& dst) {
+        auto* job = new Job(t, src, dst);
+        QEventLoop loop;
+        QObject::connect(job, &Job::finished, &loop, &QEventLoop::quit, Qt::QueuedConnection);
+        JobQueue::instance().enqueue(job);
+        loop.exec();
+        return job->state();
+    };
+
+    QStringList all;
+    for (int i = 0; i < 5; ++i) all << QString("%1/src/f%2.txt").arg(R).arg(i);
+
+    // 5 conflicts, "Overwrite All" -> exactly one dialog, everything replaced
+    CHECK(runAndWait(Job::Copy, all, R + "/dst") == Job::Done);
+    CHECK(dialogs == 1);
+    for (int i = 0; i < 5; ++i) CHECK(read(QString("%1/dst/f%2.txt").arg(R).arg(i)) == "NEW");
+
+    // "Skip" asks per conflict (5 more dialogs) and leaves the files alone
+    for (int i = 0; i < 5; ++i) write(QString("%1/dst/f%2.txt").arg(R).arg(i), "OLD");
+    dialogs = 0;
+    button = "Skip";
+    CHECK(runAndWait(Job::Copy, all, R + "/dst") == Job::Done);
+    CHECK(dialogs == 5);
+    for (int i = 0; i < 5; ++i) CHECK(read(QString("%1/dst/f%2.txt").arg(R).arg(i)) == "OLD");
+
+    // "Cancel Job" aborts
+    dialogs = 0;
+    button = "Cancel Job";
+    CHECK(runAndWait(Job::Copy, all, R + "/dst") == Job::Cancelled);
+    CHECK(dialogs == 1);
+
+    // "Keep Both" for all: one dialog, five copies beside the originals
+    dialogs = 0;
+    button = "Keep Both All";
+    CHECK(runAndWait(Job::Copy, all, R + "/dst") == Job::Done);
+    CHECK(dialogs == 1);
+    for (int i = 0; i < 5; ++i) {
+        CHECK(read(QString("%1/dst/f%2.txt").arg(R).arg(i)) == "OLD");
+        CHECK(read(QString("%1/dst/f%2 (copy).txt").arg(R).arg(i)) == "NEW");
+    }
+
+    // "Overwrite if Newer" for all: only where the one being copied is newer
+    {
+        const QDateTime now = QDateTime::currentDateTime();
+        for (int i = 0; i < 5; ++i) {
+            QFile s(QString("%1/src/f%2.txt").arg(R).arg(i)), d(QString("%1/dst/f%2.txt").arg(R).arg(i));
+            CHECK(s.open(QIODevice::ReadWrite)); CHECK(d.open(QIODevice::ReadWrite));
+            // f0, f1: source newer; f2..f4: destination newer
+            s.setFileTime(i < 2 ? now : now.addDays(-2), QFileDevice::FileModificationTime);
+            d.setFileTime(i < 2 ? now.addDays(-2) : now, QFileDevice::FileModificationTime);
+        }
+        dialogs = 0;
+        button = "Overwrite if Newer All";
+        CHECK(runAndWait(Job::Copy, all, R + "/dst") == Job::Done);
+        CHECK(dialogs == 1);
+        CHECK(lastSummary == "The item being copied is newer and the same size.");
+        for (int i = 0; i < 5; ++i) CHECK(read(QString("%1/dst/f%2.txt").arg(R).arg(i)) == (i < 2 ? "NEW" : "OLD"));
+    }
+
+    // what the dialog shows: both sides, with what differs marked
+    {
+        write(R + "/cmp/a/pic.png", QByteArray());
+        QImage img(300, 150, QImage::Format_RGB32);
+        img.fill(Qt::red);
+        img.save(R + "/cmp/a/pic.png");
+        write(R + "/cmp/b/pic.png", "not really a picture, but a bit longer than that one?");
+        QFile older(R + "/cmp/b/pic.png");
+        CHECK(older.open(QIODevice::ReadWrite));
+        older.setFileTime(QDateTime::currentDateTime().addDays(-10), QFileDevice::FileModificationTime);
+        older.close();
+        const ConflictDialog::Info si = ConflictDialog::describe(R + "/cmp/a/pic.png");
+        CHECK(si.known && !si.isDir && si.name == "pic.png" && si.size == QFileInfo(R + "/cmp/a/pic.png").size());
+        CHECK(!si.preview.isNull() && si.preview.width() == 96 && si.preview.height() == 48);   // a picture: a preview
+        CHECK(ConflictDialog::describe(R + "/cmp/b/pic.png").preview.isNull());
+        ConflictDialog dlg(R + "/cmp/a/pic.png", R + "/cmp/b/pic.png");
+        auto text = [&](const char* cell) {
+            QLabel* l = dlg.findChild<QLabel*>(cell);
+            return l ? l->text() : QString();
+        };
+        CHECK(text("sourceModified").contains("(newer)"));
+        CHECK(text("targetModified").contains("(older)"));
+        const bool srcLarger = si.size > 52;
+        CHECK(text("sourceSize").contains(srcLarger ? "(larger)" : "(smaller)"));
+        CHECK(dlg.findChild<QLabel*>("targetFolder") && dlg.findChild<QLabel*>("targetFolder")->toolTip() == QDir::toNativeSeparators(R + "/cmp/b"));   // the text may be shortened
+        // one table, the two items in rows: every value directly above its counterpart (same column, same x)
+        {
+            QWidget* table = dlg.findChild<QWidget*>("conflictTable");
+            auto* g = table ? qobject_cast<QGridLayout*>(table->layout()) : nullptr;
+            CHECK(g);
+            for (const char* col : {"Size", "Modified", "Type", "Folder"}) {
+                QLabel* a = dlg.findChild<QLabel*>(QStringLiteral("source") + col);
+                QLabel* b = dlg.findChild<QLabel*>(QStringLiteral("target") + col);
+                int ra = -1, ca = -1, rb = -1, cb = -1, span;
+                if (g && a && b) {
+                    g->getItemPosition(g->indexOf(a), &ra, &ca, &span, &span);
+                    g->getItemPosition(g->indexOf(b), &rb, &cb, &span, &span);
+                }
+                CHECK(a && b && ca == cb && rb == ra + 1);
+            }
+            dlg.show();
+            QCoreApplication::processEvents();
+            CHECK(dlg.findChild<QLabel*>("sourceModified")->x() == dlg.findChild<QLabel*>("targetModified")->x());
+            CHECK(dlg.findChild<QLabel*>("sourceFolder")->x() == dlg.findChild<QLabel*>("targetFolder")->x());
+            // no picture column: the rows lie a text line apart
+            CHECK(!dlg.findChild<QLabel*>("sourceIcon") && !dlg.findChild<QLabel*>("targetIcon"));
+            const QLabel* st = dlg.findChild<QLabel*>("sourceTitle");
+            const QLabel* tt = dlg.findChild<QLabel*>("targetTitle");
+            CHECK(st && tt && tt->y() - st->y() < 2 * st->fontMetrics().height() + 8);
+            if (qEnvironmentVariableIsSet("DIRMAESTRO_SAVE_CONFLICT")) dlg.grab().save(qEnvironmentVariable("DIRMAESTRO_SAVE_CONFLICT"));   // to look at it
+            dlg.hide();
+        }
+        // the type in words, as Qt's MIME database has it ("PNG image", "Portable Network Graphics", ... by version and language)
+        CHECK(text("sourceType").contains(QMimeDatabase().mimeTypeForName("image/png").comment().toHtmlEscaped()));
+        CHECK(dlg.summary().startsWith("The item being copied is newer and"));
+        // same size and date: says so
+        write(R + "/cmp/c/same.txt", "same");
+        write(R + "/cmp/d/same.txt", "same");
+        const QDateTime t = QDateTime::currentDateTime().addDays(-1);
+        for (const char* d : {"c", "d"}) { QFile f(R + "/cmp/" + d + "/same.txt"); CHECK(f.open(QIODevice::ReadWrite)); f.setFileTime(t, QFileDevice::FileModificationTime); }
+        CHECK(ConflictDialog(R + "/cmp/c/same.txt", R + "/cmp/d/same.txt").summary().contains("probably the same file"));
+        // a folder: how many items it holds
+        QDir().mkpath(R + "/cmp/dir/x"); write(R + "/cmp/dir/y.txt", "y");
+        CHECK(ConflictDialog::describe(R + "/cmp/dir").children == 2);
+        // a server item is not read (the dialog must not wait)
+        CHECK(!ConflictDialog::describe("sftp://host/x/y.txt").known);
+        // Esc / closing the window stops the job, like Cancel Job
+        CHECK(dlg.answer() == Job::Abort);
+    }
+
+    // two queued jobs run one after the other
+    button = "Overwrite All";
+    auto* j1 = new Job(Job::Copy, all, R + "/dst");
+    auto* j2 = new Job(Job::Delete, {R + "/dst/f0.txt"}, {}, /*toTrash=*/false);
+    QEventLoop loop;
+    QObject::connect(j2, &Job::finished, &loop, &QEventLoop::quit, Qt::QueuedConnection);
+    JobQueue::instance().enqueue(j1);
+    JobQueue::instance().enqueue(j2);
+    loop.exec();
+    CHECK(j1->state() == Job::Done && j2->state() == Job::Done);
+    CHECK(!QFile::exists(R + "/dst/f0.txt") && QFile::exists(R + "/dst/f1.txt"));   // delete ran after the copy
+
+
+    // ------------------------------------------------------------ the job panel keeps at most N rows
+    {
+        CHECK(panel.rows().size() >= 5);
+        JobQueue::instance().setMaxShown(3);
+        QCoreApplication::processEvents();
+        CHECK(panel.rows().size() == 3);   // the oldest finished ones went
+        CHECK(panel.shownRows() == 3);
+        // more running/waiting jobs than that: the rest is counted
+        JobQueue::instance().setMaxShown(2);
+        QList<Job*> many;
+        for (int i = 0; i < 4; ++i) many << new Job(Job::Copy, {R + "/src/f1.txt"}, R + QString("/many%1").arg(i));
+        for (int i = 0; i < 4; ++i) QDir().mkpath(R + QString("/many%1").arg(i));
+        // enqueued while the first is still queued: the panel sees 4 unfinished jobs at once
+        QEventLoop l2;
+        QObject::connect(many.last(), &Job::finished, &l2, &QEventLoop::quit, Qt::QueuedConnection);
+        for (Job* j : many) JobQueue::instance().enqueue(j);
+        CHECK(panel.shownRows() == 2);
+        auto* more = panel.findChild<QLabel*>("jobsMore");
+        CHECK(more && more->isVisibleTo(&panel) && more->text().contains("waiting"));   // the first may be done already
+        l2.exec();
+        QCoreApplication::processEvents();
+        CHECK(panel.rows().size() == 2 && !more->isVisibleTo(&panel));
+        // from the config
+        DisplayConfig dc;
+        CHECK(dc.jobsShown == 20 && dc.logEntries == 1000);
+        dc.jobsShown = 7;
+        dc.logEntries = 50;
+        const DisplayConfig back = DisplayConfig::fromJson(dc.toJson());
+        CHECK(back.jobsShown == 7 && back.logEntries == 50);
+        CHECK(DisplayConfig::fromJson(QJsonObject{{"jobs", QJsonObject{{"shown", 0}}}}).jobsShown == 1);
+        back.applyGlobal();
+        CHECK(JobQueue::instance().maxShown() == 7 && FileLog::maxEntries() == 50);
+        FileLog::setMaxEntries(1000);
+    }
+
+    // ------------------------------------------------------------ the file action log
+    {
+        const QList<FileLog::Entry> log = FileLog::entries();
+        CHECK(!log.isEmpty());
+        bool sawCopy = false, sawSkip = false, sawDelete = false, sawCancel = false;
+        for (const FileLog::Entry& e : log) {
+            if (e.action == "copy" && e.result == "ok" && e.source == R + "/src/f0.txt" && e.dest == R + "/dst/f0.txt") sawCopy = true;
+            if (e.action == "copy" && e.result == "skipped") sawSkip = true;
+            if (e.action == "delete" && e.result == "ok" && e.source == R + "/dst/f0.txt" && e.dest.isEmpty()) sawDelete = true;
+            if (e.result == "cancelled") sawCancel = true;
+        }
+        CHECK(sawCopy && sawSkip && sawDelete && sawCancel);
+        // a failure carries its message
+        auto* bad = new Job(Job::Copy, {R + "/nope.txt"}, R + "/dst");
+        QEventLoop l3;
+        QObject::connect(bad, &Job::finished, &l3, &QEventLoop::quit, Qt::QueuedConnection);
+        JobQueue::instance().enqueue(bad);
+        l3.exec();
+        const FileLog::Entry last = FileLog::entries().last();
+        CHECK(last.source == R + "/nope.txt" && last.result == "failed" && !last.message.isEmpty());
+        // kept on disk: a fresh load reads the same entries (paths with tabs survive)
+        FileLog::add("rename", R + "/a\tb", R + "/c", "ok");
+        const int n = int(FileLog::entries().size());
+        FileLog::setLogFile(QString());
+        CHECK(FileLog::entries().isEmpty());
+        FileLog::setLogFile(R + "/log/file_actions.log");
+        CHECK(FileLog::entries().size() == n);
+        CHECK(FileLog::entries().last().source == R + "/a\tb");
+        // the oldest go when there are too many
+        FileLog::setMaxEntries(10);
+        for (int i = 0; i < 25; ++i) FileLog::add("copy", QString("/s%1").arg(i), "/d", "ok");
+        CHECK(FileLog::entries().size() == 10 && FileLog::entries().first().source == "/s15");
+        FileLog::setLogFile(QString());
+        FileLog::setLogFile(R + "/log/file_actions.log");
+        CHECK(FileLog::entries().size() == 10 && FileLog::entries().last().source == "/s24");
+        FileLog::add("move", "/x/failing", "/y/failing", "failed", "disk full");
+
+        // the window: newest first, columns, filter, problems only, copy text
+        FileLogWindow* w = FileLogWindow::showWindow();
+        QCoreApplication::processEvents();
+        QTableView* t = w->table();
+        CHECK(t->model()->columnCount() == 5);
+        CHECK(t->model()->headerData(0, Qt::Horizontal).toString() == "Time");
+        CHECK(t->model()->headerData(4, Qt::Horizontal).toString() == "Result");
+        CHECK(t->model()->rowCount() == 10);   // at most 10 kept
+        CHECK(t->model()->index(0, 1).data().toString() == "Move");
+        CHECK(t->model()->index(0, 2).data().toString() == QDir::toNativeSeparators("/x/failing"));
+        CHECK(t->model()->index(0, 3).data().toString() == QDir::toNativeSeparators("/y/failing"));
+        CHECK(t->model()->index(0, 4).data().toString() == "Failed: disk full");
+        CHECK(t->model()->index(1, 4).data().toString() == "OK");
+        w->findChild<QComboBox*>("logWhich")->setCurrentIndex(1);   // only problems
+        CHECK(t->model()->rowCount() == 1);
+        w->findChild<QComboBox*>("logWhich")->setCurrentIndex(0);
+        w->findChild<QLineEdit*>("logFilter")->setText("s2");
+        CHECK(t->model()->rowCount() == 5);   // s20..s24
+        CHECK(w->findChild<QLabel*>("logCount")->text().contains("of 10"));
+        t->selectRow(0);
+        CHECK(w->selectionText().startsWith(t->model()->index(0, 0).data().toString() + "\tCopy\t"));
+        // new entries show up while it is open
+        FileLog::add("copy", "/s29", "/d", "ok");
+        QCoreApplication::processEvents();
+        CHECK(t->model()->rowCount() == 6);
+        FileLog::clear();
+        QCoreApplication::processEvents();
+        CHECK(t->model()->rowCount() == 0);
+
+        // the window is "Log": File Actions first and shown, Output second
+        CHECK(w->windowTitle() == "Log");
+        CHECK(w->tabs()->count() == 2 && w->tabs()->currentIndex() == FileLogWindow::FileActions);
+        CHECK(w->tabs()->tabText(0) == "File Actions" && w->tabs()->tabText(1) == "Output");
+        // Output: lines written before and while it is open, oldest first; levels marked
+        Messages::clear();
+        Messages::add("first line");
+        Messages::add("disk is gone", Messages::Level::Error);
+        QCoreApplication::processEvents();
+        QString out = w->output()->toPlainText();
+        CHECK(out.contains("first line") && out.contains("Error: disk is gone") && out.indexOf("first") < out.indexOf("disk"));
+        CHECK(w->tabs()->currentIndex() == FileLogWindow::FileActions);   // add() does not switch
+        // from another thread
+        std::thread([] { Messages::add("from a worker", Messages::Level::Warning); }).join();
+        QCoreApplication::processEvents();
+        CHECK(w->output()->toPlainText().contains("Warning: from a worker"));
+        CHECK(Messages::lines().size() == 3);
+        // report(): the window comes up on Output
+        FileLogWindow::followReports();
+        Messages::report("it did not work");
+        QCoreApplication::processEvents();
+        CHECK(w->tabs()->currentIndex() == FileLogWindow::Output);
+        CHECK(w->output()->toPlainText().contains("Error: it did not work"));
+        // Copy (no selection): all; Clear empties it
+        w->findChild<QPushButton*>("outputCopy")->click();
+        CHECK(QApplication::clipboard()->text() == w->output()->toPlainText());
+        w->findChild<QPushButton*>("outputClear")->click();
+        QCoreApplication::processEvents();
+        CHECK(w->output()->toPlainText().isEmpty() && Messages::lines().isEmpty());
+        w->close();
+        QCoreApplication::processEvents();
+        // a new window starts on File Actions, and shows what was written while it was closed
+        Messages::add("while closed");
+        w = FileLogWindow::showWindow();
+        QCoreApplication::processEvents();
+        CHECK(w->tabs()->currentIndex() == FileLogWindow::FileActions);
+        CHECK(w->output()->toPlainText().contains("while closed"));
+        CHECK(FileLogWindow::showWindow(FileLogWindow::Output) == w && w->tabs()->currentIndex() == FileLogWindow::Output);
+        w->close();
+        QCoreApplication::processEvents();
+    }
+
+    std::printf(failures ? "%d FAILURE(S)\n" : "all queue tests passed\n", failures);
+    return failures ? 1 : 0;
+}

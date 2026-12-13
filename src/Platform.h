@@ -1,0 +1,42 @@
+#pragma once
+#include <QString>
+#include <QStringList>
+
+class QFileInfo;
+
+// The few things that differ between Linux and Windows live here, so the rest of the
+// code base has no #ifdefs and no POSIX / Win32 includes.
+namespace Platform {
+
+// Content of the "Attr" column: rwx permissions on Unix, archive/read-only/hidden/system on Windows.
+QString attributeString(const QFileInfo& fi);
+
+// Do both existing paths live on the same filesystem / volume? (decides move vs copy for a drop)
+bool sameFilesystem(const QString& a, const QString& b);
+
+// Path comparison that follows the platform (case-insensitive on Windows).
+bool pathsEqual(const QString& a, const QString& b);
+bool isInside(const QString& child, const QString& parent);   // child is below parent (not equal)
+
+// Running as administrator (Windows, elevated token). Windows then blocks drag and drop between
+// Directory Maestro and programs that are not elevated, such as Explorer. Always false elsewhere.
+bool isElevated();
+// The program whose window is at a screen position, when Windows blocks drag and drop between it and
+// Directory Maestro because one of them runs as administrator and the other does not. Its file name, or "" when
+// nothing blocks (or it is Directory Maestro itself). Always "" elsewhere.
+QString elevationBlockedTarget(int globalX, int globalY);
+
+// A path on a network share: \\server\share\... (also written //server/share) or, on Windows, a drive letter
+// mapped to one. No disk or network access (asks for the drive type only). Linux: false; FilePane asks
+// MountWatcher for network mounts there.
+bool isNetworkPath(const QString& path);
+
+// A folder of the system by the name Windows Explorer knows it under after "shell:" (Downloads,
+// Documents, Pictures, Local AppData, Startup, ...; case and spaces do not matter), looked up now, so a
+// folder the person moved (its Properties > Location) is found where it is. Linux: the XDG folders
+// (Downloads, Documents, ...). "" for a name this system does not have. Uses '/' separators.
+QString knownFolder(const QString& name);
+// The names knownFolder() understands on this system, as Explorer writes them.
+QStringList knownFolderNames();
+
+}

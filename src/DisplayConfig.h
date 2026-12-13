@@ -1,0 +1,169 @@
+#pragma once
+#include <QJsonObject>
+#include <QList>
+#include <QMap>
+#include <QString>
+#include <QVariantMap>
+#include "Backdrop.h"
+
+// How file displays look and behave: columns, sorting, double-click actions and the
+// recursive view. Stored in the "display" section of the same JSON file as the toolbars,
+// so there is still one configuration file. Missing keys fall back to the defaults.
+// THE DEFAULTS are in resources/setup.json, "display" (built into the program): change a default there
+// and rebuild. The values written below are only a stand-in for a key that file lacks.
+struct DisplayConfig
+{
+    // Logical columns ("fields") of FileModel. The first four are QFileSystemModel's own.
+    enum Column {
+        Name = 0, Size, Type, Modified,                 // QFileSystemModel
+        Attr, Ext, Created,                             // ours (ids are stored in the config, so never renumber)
+        Accessed, Path, Location, Parent, PathLength,
+        ModDate, ModTime, ModRelative, SizeBytes, SizeKB,
+        Owner, Group, Perms,
+        SvnStatus, SvnRevision, SvnLastRev, SvnAuthor, SvnDate,   // Subversion (SvnStatus.h)
+        ColumnCount
+    };
+
+    struct ColumnSpec {
+        QString id;          // "name", "size", ...
+        int width = 0;       // 0 = default width
+        bool operator==(const ColumnSpec& o) const { return id == o.id && width == o.width; }
+    };
+    struct Action {          // what a double-click runs: a command id plus arguments ("" = nothing)
+        QString command;
+        QVariantMap args;
+        bool operator==(const Action& o) const { return command == o.command && args == o.args; }
+    };
+
+    QList<ColumnSpec> columns;          // visible columns, in display order (Name is always included)
+    QString sortColumn = "name";
+    bool sortDescending = false;
+    bool foldersFirst = true;
+    // Mouse actions per target and button. Targets: folder, file, empty (space in a file display),
+    // tab. Buttons: double (left double-click / Enter), middle, right, back, forward.
+    // Missing entries do nothing; right-click falls back to the normal behaviour then.
+    QMap<QString, Action> mouse;        // key "target.button", e.g. "folder.middle"
+    Action mouseAction(const QString& target, const QString& button) const { return mouse.value(target + '.' + button); }
+    void setMouseAction(const QString& target, const QString& button, const Action& a) { mouse[target + '.' + button] = a; }
+    static QStringList mouseTargets();  // folder, file, empty, tab
+    static QStringList mouseButtons();  // double, middle, right, back, forward
+    // File types: names matching one of the patterns (*.txt, *.jp*g, readme*) get their own action for
+    // a mouse button; buttons a type leaves unset use the general "file" action. A set button with an
+    // empty command does nothing for that type.
+    struct FileType {
+        QString name;
+        QStringList patterns;
+        QMap<QString, Action> mouse;   // button -> action
+        bool matches(const QString& fileName) const;
+        bool operator==(const FileType& o) const { return name == o.name && patterns == o.patterns && mouse == o.mouse; }
+    };
+    QList<FileType> fileTypes;
+    // What a button does on a file: the first matching type that sets it, else mouse["file.<button>"].
+    Action fileAction(const QString& fileName, const QString& button) const;
+    bool selectByName = true;           // true: only a click on the name selects, the rest of the row is empty space
+    QString filterKey = "*";          // typed in a file display: opens the filter bar ("" = off)
+    bool filterFolders = true;          // the filter bar hides non-matching folders too
+    // Window title of a window. Codes: {dir} folder path, {name} folder name, {tab} number of the
+    // current tab, {tabs} number of tabs, {files} / {folders} entries shown, {dest} destination folder.
+    QString windowTitle = QStringLiteral("{dir} \u2013 Directory Maestro");
+    // Status bar definition: one section per line, codes in braces (see StatusBar.h).
+    static QString defaultStatusBar();
+    QString statusBar = defaultStatusBar();
+    bool lockToolbars = true;           // toolbars cannot be dragged, moved or undocked
+    bool openMenusOnHover = true;       // menu bar: once a menu is open, pointing at another title opens it
+    bool showHidden = false;            // new windows show hidden files (View > Show Hidden Files toggles per window)
+    // How a file display shows its items: "details" (columns), "list" (small icons in columns, top to
+    // bottom), "icons" (small icons in rows) or "thumbnails" (previews of images and media).
+    QString viewMode = QStringLiteral("details");
+    static QStringList viewModes();
+    int nameMargin = 0;                 // Details / List: pixels of air around file names (left of the icon, above, below)
+    int rowSpacing = -1;                // Details / List: -1 = rows as tall as the style makes them; 0..16 = text (or icon) height + this above and below
+    bool alternateRows = true;          // Details: every second row a little darker (lighter on dark themes)
+    QString alternateColor;             // its colour ("#rrggbb"); "" = automatic (5 % of the text colour into the background)
+    int thumbnailWheelRows = 1;         // rows per mouse-wheel notch in the thumbnails view (0 = by pixels)
+    int thumbnailSize = 128;            // pixels, 48..512 (Ctrl+wheel in the thumbnails view)
+    int fontSize = 0;                   // file display text in points, 6..48 (Ctrl+wheel); 0 = the normal font
+    // Archives as folders: extension -> library ("7zip" or "unrar"), and where the libraries are
+    // ("" = found automatically). See Archive.h.
+    QMap<QString, QString> archiveHandlers = defaultArchiveHandlers();
+    static QMap<QString, QString> defaultArchiveHandlers();
+    QString sevenZipLibrary;
+    QString unrarLibrary;
+    // The picture shown while dragging files: "rows", "names", "icon" or "none" (DragImage.h), and its
+    // opacity in percent (10..100).
+    QString dragImage = QStringLiteral("rows");
+    int dragOpacity = 100;
+    bool dragLabel = true;              // "Move to <folder>" / "Copy to <folder>" next to the pointer
+    // Push buttons' corner radius in pixels (ButtonStyle; 0 = as the style draws them)
+    int buttonRadius = 4;
+    int tooltipDelay = 700;   // ms until a tooltip shows (Preferences > General > Appearance)
+    // Windows property columns (ShellProps): read at all, on network drives, for online-only cloud files
+    bool propsEnabled = true;
+    bool propsNetwork = false;
+    bool propsCloud = false;
+    // Backdrops: a picture behind the file displays and behind the window window (Backdrop.h)
+    Backdrop::Spec fileBackdrop{QString(), QStringLiteral("fill"), 25};
+    Backdrop::Spec windowBackdrop;
+    // Tray icon (Tray.h): shown (on by default on Windows) and Directory Maestro kept running there after the last window closes
+#ifdef Q_OS_WIN
+    bool trayIcon = true;
+#else
+    bool trayIcon = false;
+#endif
+    bool trayKeepRunning = false;
+    // Rename (F2): in the file display itself or in a dialog, and what is selected at first:
+    // "name" = without the extension, "all" = the whole name (InlineRename.h).
+    QString iconTheme;                  // "" = system icons; else a folder of Icons::themes() (Icons.h)
+    bool renameInPlace = true;
+    bool renameOnClick = true;          // a click on the selected item's name (after a pause) renames it
+    // Jobs window: how many jobs it lists at most; file action log: how many entries are kept (FileLog.h)
+    int jobsShown = 20;
+    int logEntries = 1000;
+    QList<int> adminDurations{5, 15, 30, 60};   // Administrator Mode: minutes offered
+    int undoSteps = 30;                 // Edit > Undo: file actions kept (0 = no undo)
+    bool undoTrashOverwritten = false;  // overwritten files go to the trash first, so Undo brings them back
+    QString renameSelect = QStringLiteral("name");
+    // Path aliases (name -> folder) for the path field: Preferences > General > Path Aliases (PathEdit.h)
+    static QList<QPair<QString, QString>> defaultPathAliases();
+    QList<QPair<QString, QString>> pathAliases = defaultPathAliases();
+    // Preferences > File Displays > Tabs: no tab row with one tab; folder icons "off" | "custom" | "all"
+    bool tabsHideSingle = false;
+    bool tabsCloseButtons = true;       // the x on each tab
+    QString tabIcons = QStringLiteral("custom");
+    // Preferences > File Displays > Dual Pane: the path field of the active (SOURCE) side and of the
+    // others; "" = from the system colours (highlight / a tint of it, a gray border)
+    QString pathActiveBorder, pathActiveBack, pathInactiveBorder, pathInactiveBack;
+    void applyGlobal() const;           // hands archives, the drag picture and rename to their (application-wide) owners
+    QString language;                   // "" = the system's language, else "en", "de", ... (Language.h); at start
+    bool recursive = false;             // new panes start in recursive view
+    int recursiveDepth = 3;             // folder levels expanded below the current folder
+
+    // The defaults are the "display" section of the built-in resources/setup.json (change them there); the
+    // values written in this struct only stand in for a key missing from that file. Path aliases are not in
+    // the file: they depend on the folders the system has (PathAliases::defaults).
+    static DisplayConfig defaults();
+    static DisplayConfig fromJson(const QJsonObject& o);   // missing keys keep their defaults
+    static DisplayConfig fromJsonOver(DisplayConfig base, const QJsonObject& o);   // missing keys keep base's
+    QJsonObject toJson() const;
+    QJsonObject mouseJson() const;
+
+    static DisplayConfig load();                      // from the user config (or the built-in default)
+    static bool save(const DisplayConfig& cfg);       // replaces only the "display" section
+
+    // Column catalogue
+    static int totalColumns();                       // ColumnCount + the Windows property columns (ShellProps)
+    static QStringList allColumnIds();                // in logical order
+    static int columnIndex(const QString& id);        // -1 if unknown
+    static QString columnId(int logical);
+    static QString columnTitle(int logical);
+    static int defaultWidth(int logical);
+    static QString columnCategory(int logical);       // "Name and Path", "Date and Time", ...
+    static QStringList categories();                  // in display order
+    static QString propCategory(const QString& group);   // "Windows: Music"
+    static bool isPropCategory(const QString& category);
+    static bool rightAligned(int logical);            // numbers
+
+    static constexpr int kMaxDepth = 64;
+
+    bool operator==(const DisplayConfig& o) const;
+};
