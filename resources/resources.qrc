@@ -1,0 +1,21 @@
+<RCC>
+    <qresource prefix="/defaults">
+        <file>setup.json</file>
+        <file>toolbar_menus.json</file>
+        <file>toolbar_buttons.json</file>
+        <file>toolbar_drive.json</file>
+        <file>toolbar_netdrive.json</file>
+        <file>toolbar_fileops.json</file>
+        <file>context_menus.json</file>
+        <file>hotkeys.json</file>
+        <file>checker.png</file>
+    </qresource>
+    <qresource prefix="/icons">
+        <file alias="dual-pane-window-toggle.svg">icons/dual-pane-window-toggle.svg</file>
+        <file alias="preview-pane.svg">icons/preview-pane.svg</file>
+        <file alias="recursive-file-view-toggle.svg">icons/recursive-file-view-toggle.svg</file>
+    </qresource>
+    <qresource prefix="/images">
+        <file alias="conductor.svg">../images/directorymaestro-conductor.svg</file>
+    </qresource>
+</RCC>

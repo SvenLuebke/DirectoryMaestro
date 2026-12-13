@@ -1,0 +1,8 @@
+{
+    "hotkeys": [
+        {
+            "command": "file.newFolder",
+            "shortcut": "F7"
+        }
+    ]
+}

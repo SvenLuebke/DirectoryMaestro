@@ -1,0 +1,313 @@
+{
+  "id": "menus",
+  "title": "Menus",
+  "style": "icon",
+  "iconSize": 20,
+  "items": [
+    {
+      "type": "menu",
+      "label": "File",
+      "items": [
+        {
+          "command": "window.new",
+          "shortcut": "Ctrl+Shift+N"
+        },
+        {
+          "type": "separator"
+        },
+        {
+          "command": "file.newFolder",
+          "shortcut": "Ctrl+N"
+        },
+        {
+          "type": "separator"
+        },
+        {
+          "command": "window.close"
+        },
+        {
+          "command": "app.quit",
+          "shortcut": "Ctrl+Q"
+        }
+      ]
+    },
+    {
+      "type": "menu",
+      "label": "Edit",
+      "items": [
+        {
+          "command": "edit.copyFiles",
+          "shortcut": "Ctrl+C"
+        },
+        {
+          "command": "edit.cutFiles",
+          "shortcut": "Ctrl+X"
+        },
+        {
+          "command": "edit.paste",
+          "shortcut": "Ctrl+V"
+        },
+        {
+          "command": "edit.undo",
+          "shortcut": "Ctrl+Z"
+        },
+        {
+          "command": "edit.undoHistory"
+        },
+        {
+          "type": "separator"
+        },
+        {
+          "command": "edit.selectAll",
+          "shortcut": "Ctrl+A"
+        },
+        {
+          "command": "edit.invertSelection",
+          "shortcut": "Ctrl+Shift+A"
+        }
+      ]
+    },
+    {
+      "type": "menu",
+      "label": "Network",
+      "items": [
+        {
+          "command": "nav.connect"
+        },
+        {
+          "type": "menu",
+          "label": "SFTP Bookmarks",
+          "icon": "network-server",
+          "items": [
+            {
+              "type": "serverBookmarks"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "menu",
+      "label": "Tools",
+      "items": [
+        {
+          "command": "file.batchRename",
+          "shortcut": "Shift+F2"
+        },
+        {
+          "command": "file.find",
+          "shortcut": "Ctrl+F"
+        },
+        {
+          "type": "separator"
+        },
+        {
+          "command": "view.jobs"
+        },
+        {
+          "command": "view.fileLog"
+        },
+        {
+          "type": "separator"
+        },
+        {
+          "command": "file.getFolderSize",
+          "shortcut": "Space"
+        },
+        {
+          "type": "separator"
+        },
+        {
+          "command": "app.adminMode"
+        }
+      ]
+    },
+    {
+      "type": "menu",
+      "label": "Settings",
+      "items": [
+        {
+          "command": "settings.preferences",
+          "shortcut": "Ctrl+,"
+        },
+        {
+          "command": "settings.customizeToolbars"
+        },
+        {
+          "command": "view.lockToolbars"
+        },
+        {
+          "type": "separator"
+        },
+        {
+          "command": "settings.editToolbars"
+        },
+        {
+          "command": "settings.reloadToolbars"
+        },
+        {
+          "type": "separator"
+        },
+        {
+          "command": "settings.openScripts"
+        },
+        {
+          "command": "settings.reloadScripts"
+        },
+        {
+          "type": "separator"
+        },
+        {
+          "command": "window.loadLayout"
+        },
+        {
+          "command": "window.saveLayout"
+        },
+        {
+          "command": "window.layouts"
+        },
+        {
+          "type": "separator"
+        },
+        {
+          "command": "settings.sets"
+        },
+        {
+          "command": "settings.resetAll"
+        }
+      ]
+    },
+    {
+      "type": "menu",
+      "label": "View",
+      "items": [
+        {
+          "command": "view.details",
+          "shortcut": "Ctrl+1"
+        },
+        {
+          "command": "view.list",
+          "shortcut": "Ctrl+2"
+        },
+        {
+          "command": "view.smallIcons",
+          "shortcut": "Ctrl+3"
+        },
+        {
+          "command": "view.thumbnails",
+          "shortcut": "Ctrl+4"
+        }
+      ]
+    },
+    {
+      "type": "separator"
+    },
+    {
+      "type": "menu",
+      "label": "Folder",
+      "items": [
+        {
+          "command": "nav.refresh",
+          "shortcut": "F5"
+        },
+        {
+          "type": "separator"
+        },
+        {
+          "command": "view.showHidden",
+          "shortcut": "Ctrl+H"
+        },
+        {
+          "command": "view.recursive",
+          "shortcut": "Ctrl+E"
+        },
+        {
+          "command": "view.foldersFirst"
+        },
+        {
+          "type": "menu",
+          "label": "Sort By",
+          "items": [
+            {
+              "command": "view.sortBy",
+              "label": "Name",
+              "args": {
+                "column": "name"
+              }
+            },
+            {
+              "command": "view.sortBy",
+              "label": "Extension",
+              "args": {
+                "column": "ext"
+              }
+            },
+            {
+              "command": "view.sortBy",
+              "label": "Size",
+              "args": {
+                "column": "size"
+              }
+            },
+            {
+              "command": "view.sortBy",
+              "label": "Modified",
+              "args": {
+                "column": "modified"
+              }
+            },
+            {
+              "command": "view.sortBy",
+              "label": "Type",
+              "args": {
+                "column": "type"
+              }
+            }
+          ]
+        },
+        {
+          "command": "view.filter"
+        }
+      ]
+    },
+    {
+      "type": "separator"
+    },
+    {
+      "type": "menu",
+      "label": "Window",
+      "items": [
+        {
+          "command": "layout.single"
+        },
+        {
+          "command": "layout.dual"
+        },
+        {
+          "command": "view.preview",
+          "shortcut": "Alt+P"
+        },
+        {
+          "command": "view.folderTree",
+          "shortcut": "Alt+T"
+        }
+      ]
+    },
+    {
+      "type": "menu",
+      "label": "Help",
+      "items": [
+        {
+          "command": "Help",
+          "shortcut": "F1"
+        },
+        {
+          "type": "separator"
+        },
+        {
+          "command": "help.about"
+        }
+      ]
+    }
+  ]
+}

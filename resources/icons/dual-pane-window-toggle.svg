@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" xmlns:c2pa="http://c2pa.org/manifest">
+
+  <!-- ===== Background: dual-pane window (full height) ===== -->
+
+  <!-- Panes (white fill) -->
+  <rect x="1.5" y="2.5" width="9" height="18" rx="1" fill="#FFFFFF"/>
+  <rect x="13.5" y="2.5" width="9" height="18" rx="1" fill="#FFFFFF"/>
+
+  <!-- Pane headers -->
+  <path d="M2.5 2 H9.5 Q11 2 11 3.5 V5 H1 V3.5 Q1 2 2.5 2Z" fill="#1683ED"/>
+  <path d="M14.5 2 H21.5 Q23 2 23 3.5 V5 H13 V3.5 Q13 2 14.5 2Z" fill="#1683ED"/>
+
+  <!-- Pane outlines -->
+  <rect x="1.5" y="2.5" width="9" height="18" rx="1" fill="none" stroke="#24456B" stroke-width="1"/>
+  <rect x="13.5" y="2.5" width="9" height="18" rx="1" fill="none" stroke="#24456B" stroke-width="1"/>
+
+  <!-- File rows -->
+  <g fill="#1683ED">
+    <rect x="3" y="7" width="2" height="2"/>
+    <rect x="3" y="11" width="2" height="2"/>
+    <rect x="15" y="7" width="2" height="2"/>
+    <rect x="15" y="11" width="2" height="2"/>
+  </g>
+  <g fill="#AAB8C9">
+    <rect x="6" y="7.5" width="3" height="1"/>
+    <rect x="6" y="11.5" width="3" height="1"/>
+    <rect x="18" y="7.5" width="3" height="1"/>
+    <rect x="18" y="11.5" width="3" height="1"/>
+  </g>
+
+  <!-- ===== Foreground: toggle switch (lower part) ===== -->
+
+  <rect x="6" y="16" width="12" height="7" rx="3.5" fill="#24456B"/>
+  <rect x="7" y="17" width="10" height="5" rx="2.5" fill="#1683ED"/>
+
+  <!-- Toggle knob -->
+  <circle cx="14.5" cy="19.5" r="2" fill="#FFFFFF"/>
+</svg>

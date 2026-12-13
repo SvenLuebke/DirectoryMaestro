@@ -1,0 +1,11 @@
+{
+  "id": "netdrives",
+  "title": "Network Drives",
+  "style": "textUnderIcon",
+  "iconSize": 24,
+  "items": [
+    {
+      "type": "networkDrives"
+    }
+  ]
+}

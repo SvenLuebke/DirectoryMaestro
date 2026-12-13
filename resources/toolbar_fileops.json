@@ -1,0 +1,20 @@
+{
+  "id": "fileops",
+  "title": "File Operations",
+  "style": "icon",
+  "iconSize": 22,
+  "items": [
+    {
+      "command": "file.newFolder"
+    },
+    {
+      "command": "file.copy"
+    },
+    {
+      "command": "file.move"
+    },
+    {
+      "command": "file.delete"
+    }
+  ]
+}

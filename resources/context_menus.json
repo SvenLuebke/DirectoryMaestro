@@ -1,0 +1,74 @@
+{
+  "files": {
+    "items": [
+      {"command": "item.open"},
+      {"command": "item.openInNewTab", "when": ["single", "folder"]},
+      {"command": "item.openInNewWindow", "when": ["single", "folder"]},
+      {"command": "item.openInDest", "when": ["single", "folder"]},
+      {"command": "file.getFolderSize", "when": ["anyFolder"]},
+      {"type": "separator"},
+      {"command": "edit.copyFiles"},
+      {"command": "edit.cutFiles"},
+      {"command": "edit.paste", "args": {"dir": "{target}"}, "label": "Paste into Folder", "id": "edit.pasteInto",
+       "when": ["single", "folder", "clipboard"]},
+      {"type": "separator"},
+      {"command": "file.copy"},
+      {"command": "file.move"},
+      {"command": "file.rename", "when": ["single"]},
+      {"type": "separator"},
+      {"command": "file.delete"},
+      {"command": "file.deletePermanent"},
+      {"type": "separator"},
+      {"command": "edit.copyPath", "args": {"paths": "{targets}"}, "id": "copyPath"}
+    ]
+  },
+  "background": {
+    "items": [
+      {"command": "file.newFolder"},
+      {"command": "edit.paste"},
+      {"command": "tab.new"},
+      {"command": "nav.refresh"},
+      {"command": "file.getFolderSize"},
+      {"type": "separator"},
+      {"command": "edit.selectAll"},
+      {"command": "view.filter"},
+      {"type": "separator"},
+      {"command": "edit.copyPath", "args": {"paths": "{targets}"}, "id": "copyPath"}
+    ]
+  },
+  "drive": {
+    "items": [
+      {"command": "Go", "args": {"path": "{target}"}, "label": "Open", "id": "drive.open"},
+      {"command": "Go", "args": {"path": "{target}", "newtab": true}, "label": "Open in New Tab", "id": "drive.openInNewTab"},
+      {"command": "Go", "args": {"path": "{target}", "newwindow": true}, "label": "Open in New Window", "id": "drive.openInNewWindow"},
+      {"type": "separator"},
+      {"command": "edit.copyPath", "args": {"paths": "{targets}"}, "id": "copyPath"}
+    ]
+  },
+  "folderTree": {
+    "items": [
+      {"command": "Go", "args": {"path": "{target}"}, "label": "Open", "id": "folderTree.open"},
+      {"command": "Go", "args": {"path": "{target}", "newtab": true}, "label": "Open in New Tab", "id": "folderTree.openInNewTab"},
+      {"command": "Go", "args": {"path": "{target}", "newwindow": true}, "label": "Open in New Window", "id": "folderTree.openInNewWindow"},
+      {"type": "separator"},
+      {"command": "edit.copyPath", "args": {"paths": "{targets}"}, "id": "copyPath"}
+    ]
+  },
+  "tab": {
+    "items": [
+      {"command": "tab.rename"},
+      {"command": "tab.resetName"},
+      {"command": "tab.duplicate"},
+      {"command": "tab.lock"},
+      {"type": "separator"},
+      {"command": "tab.new"},
+      {"command": "tab.close"},
+      {"command": "tab.closeOthers"},
+      {"command": "tab.closeRight"}
+    ]
+  },
+  "windowsFiles": {"position": "top", "items": []},
+  "windowsBackground": {"position": "top", "items": []},
+  "windowsDrive": {"position": "top", "items": []},
+  "windowsFolderTree": {"position": "top", "items": []}
+}

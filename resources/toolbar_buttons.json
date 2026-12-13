@@ -1,0 +1,60 @@
+{
+  "id": "buttons",
+  "title": "Buttons",
+  "style": "icon",
+  "iconSize": 22,
+  "items": [
+    {
+      "command": "nav.back",
+      "shortcut": "Alt+Left"
+    },
+    {
+      "command": "nav.forward",
+      "shortcut": "Alt+Right"
+    },
+    {
+      "command": "nav.up",
+      "shortcut": "Alt+Up"
+    },
+    {
+      "command": "nav.home"
+    },
+    {
+      "command": "nav.refresh"
+    },
+    {
+      "type": "separator"
+    },
+    {
+      "command": "view.recursive",
+      "icon": ":/icons/recursive-file-view-toggle.svg",
+      "showLabel": false
+    },
+    {
+      "command": "layout.toggleDual",
+      "icon": ":/icons/dual-pane-window-toggle.svg",
+      "showLabel": false
+    },
+    {
+      "command": "view.preview",
+      "icon": ":/icons/preview-pane.svg"
+    },
+    {
+      "type": "menu",
+      "label": "SFTP",
+      "icon": "network-server",
+      "items": [
+        {
+          "type": "serverBookmarks"
+        },
+        {
+          "type": "separator"
+        },
+        {
+          "command": "nav.connect",
+          "label": "Edit SFTP Bookmarks..."
+        }
+      ]
+    }
+  ]
+}

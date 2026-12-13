@@ -1,0 +1,16 @@
+{
+  "id": "drives",
+  "title": "Drives",
+  "style": "textUnderIcon",
+  "iconSize": 24,
+  "items": [
+    {
+      "command": "nav.root",
+      "label": "/",
+      "platform": "unix"
+    },
+    {
+      "type": "drives"
+    }
+  ]
+}

@@ -1,0 +1,261 @@
+{
+  "configVersion": 38,
+  "toolbars": [
+    {
+      "file": "toolbar_menus.json",
+      "area": "top",
+      "visible": true
+    },
+    {
+      "file": "toolbar_buttons.json",
+      "area": "top",
+      "visible": true,
+      "break": true
+    },
+    {
+      "file": "toolbar_fileops.json",
+      "area": "top",
+      "visible": true
+    },
+    {
+      "file": "toolbar_drive.json",
+      "area": "left",
+      "visible": true
+    },
+    {
+      "file": "toolbar_netdrive.json",
+      "area": "left",
+      "visible": true
+    }
+  ],
+  "display": {
+    "admin": {
+      "durations": [
+        5,
+        15,
+        30,
+        60
+      ]
+    },
+    "appearance": {
+      "buttonRadius": 4,
+      "tooltipDelay": 700
+    },
+    "archives": {
+      "handlers": {
+        "001": "7zip",
+        "7z": "7zip",
+        "apk": "7zip",
+        "arj": "7zip",
+        "bz2": "7zip",
+        "cab": "7zip",
+        "cbr": "unrar",
+        "cpio": "7zip",
+        "deb": "7zip",
+        "gz": "7zip",
+        "iso": "7zip",
+        "jar": "7zip",
+        "lha": "7zip",
+        "lzh": "7zip",
+        "lzma": "7zip",
+        "rar": "unrar",
+        "rpm": "7zip",
+        "tar": "7zip",
+        "tbz": "7zip",
+        "tbz2": "7zip",
+        "tgz": "7zip",
+        "txz": "7zip",
+        "tzst": "7zip",
+        "wim": "7zip",
+        "xz": "7zip",
+        "z": "7zip",
+        "zip": "7zip",
+        "zipx": "7zip",
+        "zst": "7zip"
+      },
+      "libraries": {
+        "7zip": "",
+        "unrar": ""
+      }
+    },
+    "backdrops": {
+      "fileDisplay": {
+        "image": "",
+        "mode": "fill",
+        "opacity": 25
+      },
+      "window": {
+        "image": "",
+        "mode": "fill",
+        "opacity": 100
+      }
+    },
+    "columns": [
+      {
+        "id": "name",
+        "width": 220
+      },
+      {
+        "id": "size",
+        "width": 80
+      },
+      {
+        "id": "modified",
+        "width": 130
+      },
+      {
+        "id": "attr",
+        "width": 90
+      }
+    ],
+    "drag": {
+      "image": "rows",
+      "label": true,
+      "opacity": 100
+    },
+    "fileTypes": [],
+    "filterBar": {
+      "filterFolders": true,
+      "key": "*"
+    },
+    "foldersFirst": true,
+    "icons": {
+      "theme": ""
+    },
+    "jobs": {
+      "logEntries": 1000,
+      "shown": 20
+    },
+    "language": "",
+    "lockToolbars": true,
+    "mouse": {
+      "empty": {
+        "back": {
+          "command": "nav.back"
+        },
+        "double": {
+          "command": "nav.up"
+        },
+        "forward": {
+          "command": "nav.forward"
+        },
+        "middle": {
+          "command": ""
+        },
+        "right": {
+          "command": ""
+        }
+      },
+      "file": {
+        "back": {
+          "command": "nav.back"
+        },
+        "double": {
+          "command": "item.open"
+        },
+        "forward": {
+          "command": "nav.forward"
+        },
+        "middle": {
+          "command": ""
+        },
+        "right": {
+          "command": "item.contextMenu"
+        }
+      },
+      "folder": {
+        "back": {
+          "command": "nav.back"
+        },
+        "double": {
+          "command": "item.open"
+        },
+        "forward": {
+          "command": "nav.forward"
+        },
+        "middle": {
+          "command": "item.openInNewTab"
+        },
+        "right": {
+          "command": "item.contextMenu"
+        }
+      },
+      "tab": {
+        "back": {
+          "command": "nav.back"
+        },
+        "double": {
+          "command": ""
+        },
+        "forward": {
+          "command": "nav.forward"
+        },
+        "middle": {
+          "command": "tab.close"
+        },
+        "right": {
+          "command": "tab.contextMenu"
+        }
+      }
+    },
+    "openMenusOnHover": true,
+    "pathColors": {
+      "activeBackground": "",
+      "activeBorder": "",
+      "inactiveBackground": "",
+      "inactiveBorder": ""
+    },
+    "recursive": {
+      "depth": 3,
+      "enabled": false
+    },
+    "rename": {
+      "inPlace": true,
+      "onClick": true,
+      "select": "name"
+    },
+    "selectBy": "name",
+    "showHidden": false,
+    "sort": {
+      "column": "name",
+      "order": "ascending"
+    },
+    "statusBar": [
+      "{i:dir} {sd} / {td}",
+      "{i:file} {sf} / {tf}",
+      "{h!}<#D03030><b>{hi} hidden</b></#>{h!}",
+      "{sb} / {tb} {rpad}",
+      "{h!}<b>{ls}</b>{h!}",
+      "{df} {bg}"
+    ],
+    "tabs": {
+      "closeButtons": true,
+      "hideSingle": false,
+      "icons": "custom"
+    },
+    "tray": {
+      "icon": true,
+      "keepRunning": false
+    },
+    "undo": {
+      "steps": 30,
+      "trashOverwritten": false
+    },
+    "view": {
+      "alternateColor": "",
+      "alternateRows": true,
+      "fontSize": 0,
+      "mode": "details",
+      "nameMargin": 0,
+      "rowSpacing": -1,
+      "thumbnailSize": 128,
+      "wheelRows": 1
+    },
+    "windowTitle": "{dir} – Directory Maestro",
+    "windowsProperties": {
+      "cloud": false,
+      "enabled": true,
+      "network": false
+    }
+  }
+}

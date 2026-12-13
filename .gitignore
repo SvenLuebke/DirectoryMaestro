@@ -1,2 +1,6 @@
 *.vs
 *.claude
+
+dist
+build
+packages
