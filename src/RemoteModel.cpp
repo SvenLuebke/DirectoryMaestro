@@ -214,11 +214,6 @@ QVariant RemoteModel::headerData(int section, Qt::Orientation o, int role) const
     return {};
 }
 
-static QString sizeText(qint64 n)
-{
-    return QLocale().formattedDataSize(n, 0, QLocale::DataSizeTraditionalFormat);
-}
-
 static QString relTime(const QDateTime& t)
 {
     if (!t.isValid()) return {};
@@ -292,7 +287,7 @@ QVariant RemoteModel::data(const QModelIndex& idx, int role) const
     const Remote::Location l = archive ? Remote::Location() : Remote::Location::parse(m_url);
     switch (col) {
     case C::Name:        return e.name;
-    case C::Size:        return e.isDir ? folderSizeText(pathAt(idx.row()), col) : sizeText(e.size);
+    case C::Size:        return e.isDir ? folderSizeText(pathAt(idx.row()), col) : sizeColumnText(e.size, col);
     case C::Type:        return typeText(e);
     case C::Modified:    return e.modified.isValid() ? loc.toString(e.modified, QLocale::ShortFormat) : QString();
     case C::Attr:        return Remote::permString(e);
@@ -306,8 +301,8 @@ QVariant RemoteModel::data(const QModelIndex& idx, int role) const
     case C::ModDate:     return e.modified.isValid() ? loc.toString(e.modified.date(), QLocale::ShortFormat) : QString();
     case C::ModTime:     return e.modified.isValid() ? loc.toString(e.modified.time(), QLocale::ShortFormat) : QString();
     case C::ModRelative: return relTime(e.modified);
-    case C::SizeBytes:   return e.isDir ? folderSizeText(pathAt(idx.row()), col) : loc.toString(e.size);
-    case C::SizeKB:      return e.isDir ? folderSizeText(pathAt(idx.row()), col) : loc.toString((e.size + 1023) / 1024) + QStringLiteral(" KB");
+    case C::SizeBytes: case C::SizeKB:
+        return e.isDir ? folderSizeText(pathAt(idx.row()), col) : sizeColumnText(e.size, col);
     case C::Owner:       return e.owner;
     case C::Group:       return e.group;
     case C::Perms:       return QStringLiteral("%1").arg(e.perms, 4, 8, QLatin1Char('0'));

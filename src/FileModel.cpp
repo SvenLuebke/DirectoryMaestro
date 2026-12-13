@@ -46,16 +46,30 @@ FileModel::FileModel(QObject* parent)
 #endif
 }
 
+static QString s_sizeFormat = QStringLiteral("auto");
+
+void setSizeColumnFormat(const QString& format)
+{
+    s_sizeFormat = (format == QLatin1String("bytes") || format == QLatin1String("kb")) ? format : QStringLiteral("auto");
+}
+
+QString sizeColumnFormat() { return s_sizeFormat; }
+
+QString sizeColumnText(qint64 bytes, int col)
+{
+    const QString f = col == C::SizeBytes ? QStringLiteral("bytes")
+                    : col == C::SizeKB    ? QStringLiteral("kb")
+                                          : s_sizeFormat;
+    if (f == QLatin1String("bytes")) return QLocale().toString(bytes);
+    if (f == QLatin1String("kb")) return QLocale().toString((bytes + 1023) / 1024) + QStringLiteral(" KB");
+    return FolderSize::sizeText(bytes);
+}
+
 // The Size columns of a folder: its "Get Folder Size" result, "..." while that runs, else nothing.
 QString folderSizeText(const QString& path, int col)
 {
     FolderSize::Result r;
-    if (FolderSize::cached(path, &r)) {
-        const QLocale loc;
-        if (col == C::SizeBytes) return loc.toString(r.bytes);
-        if (col == C::SizeKB) return loc.toString((r.bytes + 1023) / 1024) + QStringLiteral(" KB");
-        return FolderSize::sizeText(r.bytes);
-    }
+    if (FolderSize::cached(path, &r)) return sizeColumnText(r.bytes, col);
     if (FolderSize::isPending(path)) return QStringLiteral("\u2026");
     return QString();
 }
@@ -275,8 +289,8 @@ QVariant FileModel::data(const QModelIndex& idx, int role) const
         case C::ModDate:     return fi.lastModified().isValid() ? loc.toString(fi.lastModified().date(), QLocale::ShortFormat) : QString();
         case C::ModTime:     return fi.lastModified().isValid() ? loc.toString(fi.lastModified().time(), QLocale::ShortFormat) : QString();
         case C::ModRelative: return relativeTime(fi.lastModified());
-        case C::SizeBytes:   if (fi.isDir()) return folderSizeText(fi.absoluteFilePath(), col); return loc.toString(fi.size());
-        case C::SizeKB:      if (fi.isDir()) return folderSizeText(fi.absoluteFilePath(), col); return loc.toString((fi.size() + 1023) / 1024) + QStringLiteral(" KB");
+        case C::SizeBytes: case C::SizeKB:
+            return fi.isDir() ? folderSizeText(fi.absoluteFilePath(), col) : sizeColumnText(fi.size(), col);
         case C::Owner:       return fi.owner();
         case C::Group:       return fi.group();
         case C::Perms:       return octalPerms(fi.permissions());
@@ -285,8 +299,10 @@ QVariant FileModel::data(const QModelIndex& idx, int role) const
         }
         return {};
     }
-    if (col == C::Size && role == Qt::DisplayRole && isDir(idx))
-        return folderSizeText(filePath(idx), col);   // empty until "Get Folder Size" ran
+    if (col == C::Size && role == Qt::DisplayRole) {
+        if (isDir(idx)) return folderSizeText(filePath(idx), col);   // empty until "Get Folder Size" ran
+        return sizeColumnText(size(idx), col);   // not QFileSystemModel's own text (KiB, MiB, no choice)
+    }
     return QFileSystemModel::data(idx, role);
 }
 

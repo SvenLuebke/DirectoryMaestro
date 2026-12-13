@@ -157,6 +157,10 @@ private:
     QCheckBox* m_lockToolbars;
     QSpinBox* m_thumbSize;
     QSpinBox* m_thumbWheel = nullptr;
+    QComboBox* m_thumbShape = nullptr;
+    QComboBox* m_sizeFormat = nullptr;
+    QComboBox* m_thumbLayout = nullptr;
+    QSpinBox* m_thumbGap = nullptr;
     QSpinBox* m_nameMargin = nullptr;
     QSpinBox* m_rowSpacing = nullptr;   // -1 = as the style draws them
     QCheckBox* m_altRows = nullptr;

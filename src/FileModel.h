@@ -56,6 +56,13 @@ int naturalCompare(const QString& a, const QString& b);
 
 class RemoteModel;
 
+// The text of a size in one of the Size columns: "Size (bytes)" exact, "Size (KB)" in KB, and "Size" as
+// Preferences > Columns says ("auto" = 1.2 MB, "bytes" = 1,234,567, "kb" = 1,206 KB). Local, remote and
+// archive folders, files and folder sizes all use it, so the units are the same everywhere.
+QString sizeColumnText(qint64 bytes, int col);
+void setSizeColumnFormat(const QString& format);
+QString sizeColumnFormat();
+
 // Folder rows in the Size columns: the "Get Folder Size" result (FolderSize), "..." while it runs.
 QString folderSizeText(const QString& path, int col);
 qint64 folderSizeOf(const QString& path);   // -1: not calculated

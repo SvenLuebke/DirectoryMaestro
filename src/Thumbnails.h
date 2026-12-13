@@ -24,6 +24,12 @@ public:
     bool isPending() const { return !m_pending.isEmpty(); }
     void clearQueue();   // folder changed: previews nobody looks at any more are dropped
 
+    // The shape of `path`'s picture, width / height, for the Rows layout; 0 = not known (yet). Pictures:
+    // read from the file's header in the background (fast, before the previews; EXIF rotation counted),
+    // then aspectReady(). Other files (videos, PDFs): known once their preview was made.
+    qreal aspect(const QString& path, const QString& stamp);
+    static QSize imageSize(const QString& path);   // as shown: rotated by its EXIF orientation
+
     // Tests / other platforms: replace the way previews are made (runs on a worker thread).
     using Maker = std::function<QImage(const QString& path, int size)>;
     void setMaker(Maker m) { m_maker = std::move(m); }
@@ -32,8 +38,12 @@ public:
 
 signals:
     void ready(const QString& path);
+    void aspectReady(const QString& path);   // aspect() of `path` is known now
 
 private:
+    void learnAspect(const QString& key, const QString& path, QSize size);
+    QHash<QString, qreal> m_aspects;         // path|stamp -> width / height
+    QSet<QString> m_aspectPending;
     QCache<QString, QImage> m_cache{120 * 1024};   // cost = KB
     QSet<QString> m_pending;
     QSet<QString> m_failed;

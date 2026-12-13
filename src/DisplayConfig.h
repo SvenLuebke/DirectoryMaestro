@@ -72,6 +72,10 @@ struct DisplayConfig
     bool lockToolbars = true;           // toolbars cannot be dragged, moved or undocked
     bool openMenusOnHover = true;       // menu bar: once a menu is open, pointing at another title opens it
     bool showHidden = false;            // new windows show hidden files (View > Show Hidden Files toggles per window)
+    // the "Size" column: "auto" (1.2 MB), "bytes" (1,234,567) or "kb" (1,206 KB); "Size (bytes)" and
+    // "Size (KB)" always show theirs (sizeColumnText() in FileModel.h)
+    QString sizeFormat = QStringLiteral("auto");
+    static QStringList sizeFormats();
     // How a file display shows its items: "details" (columns), "list" (small icons in columns, top to
     // bottom), "icons" (small icons in rows) or "thumbnails" (previews of images and media).
     QString viewMode = QStringLiteral("details");
@@ -82,6 +86,12 @@ struct DisplayConfig
     QString alternateColor;             // its colour ("#rrggbb"); "" = automatic (5 % of the text colour into the background)
     int thumbnailWheelRows = 1;         // rows per mouse-wheel notch in the thumbnails view (0 = by pixels)
     int thumbnailSize = 128;            // pixels, 48..512 (Ctrl+wheel in the thumbnails view)
+    QString thumbnailShape = QStringLiteral("square");   // the picture area: "square", "4:3", "3:2" or "16:9"
+    static QStringList thumbnailShapes();
+    int thumbnailGap = 16;              // pixels between the thumbnails, 0..48
+    // "grid" (cells of one size and shape) or "rows" (every picture as wide as its own shape, one height)
+    QString thumbnailLayout = QStringLiteral("grid");
+    static QStringList thumbnailLayouts();
     int fontSize = 0;                   // file display text in points, 6..48 (Ctrl+wheel); 0 = the normal font
     // Archives as folders: extension -> library ("7zip" or "unrar"), and where the libraries are
     // ("" = found automatically). See Archive.h.

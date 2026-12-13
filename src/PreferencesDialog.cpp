@@ -500,6 +500,18 @@ QWidget* PreferencesDialog::buildColumnsPage()
     m_foldersFirst->setObjectName("foldersFirst");
     opts->addWidget(m_reverse);
     opts->addWidget(m_foldersFirst);
+    opts->addSpacing(16);
+    m_sizeFormat = new QComboBox;
+    m_sizeFormat->setObjectName("sizeFormat");
+    m_sizeFormat->addItem(tr("Automatic (1.2 MB)"), "auto");
+    m_sizeFormat->addItem(tr("Bytes (1,234,567)"), "bytes");
+    m_sizeFormat->addItem(tr("Kilobytes (1,206 KB)"), "kb");
+    m_sizeFormat->setToolTip(tr("How the \"Size\" column shows sizes, for files and for folder sizes. "
+                                "The fields \"Size (bytes)\" and \"Size (KB)\" always show bytes and KB."));
+    auto* sizeLabel = new QLabel(tr("\"Size\" shows"));
+    sizeLabel->setBuddy(m_sizeFormat);
+    opts->addWidget(sizeLabel);
+    opts->addWidget(m_sizeFormat);
     opts->addStretch(1);
     lay->addLayout(opts);
     // Windows property columns: read in the background; which files
@@ -691,6 +703,30 @@ QWidget* PreferencesDialog::buildViewsPage()
     m_thumbSize->setSingleStep(16);
     m_thumbSize->setSuffix(tr(" px"));
     form->addRow(tr("Thumbnail size"), m_thumbSize);
+    m_thumbLayout = new QComboBox;
+    m_thumbLayout->setObjectName("thumbnailLayout");
+    m_thumbLayout->addItem(tr("Grid (cells of one size)"), "grid");
+    m_thumbLayout->addItem(tr("Rows (each picture in its own shape)"), "rows");
+    m_thumbLayout->setToolTip(tr("Rows: every picture is as high as the thumbnail size and as wide as its own shape, "
+                                 "side by side with only the space below between them, as photo programs show "
+                                 "them. Folders and files without a preview are square."));
+    form->addRow(tr("Thumbnail layout"), m_thumbLayout);
+    m_thumbShape = new QComboBox;
+    m_thumbShape->setObjectName("thumbnailShape");
+    m_thumbShape->addItem(tr("Square"), "square");
+    for (const char* s : {"4:3", "3:2", "16:9"}) m_thumbShape->addItem(QString::fromLatin1(s), QString::fromLatin1(s));
+    m_thumbShape->setToolTip(tr("Thumbnails: the shape of the picture area. Landscape photos fill a wide shape "
+                                "instead of leaving empty space above them; portrait photos are drawn smaller in it."));
+    form->addRow(tr("Thumbnail shape"), m_thumbShape);
+    connect(m_thumbLayout, &QComboBox::currentIndexChanged, this, [this] {   // the shape is the grid's
+        m_thumbShape->setEnabled(m_thumbLayout->currentData().toString() == QLatin1String("grid"));
+    });
+    m_thumbGap = new QSpinBox;
+    m_thumbGap->setObjectName("thumbnailGap");
+    m_thumbGap->setRange(0, 48);
+    m_thumbGap->setSuffix(tr(" px"));
+    m_thumbGap->setToolTip(tr("Thumbnails: the space between them (16 = the usual spacing, 0 = as close as possible)"));
+    form->addRow(tr("Space between thumbnails"), m_thumbGap);
     m_thumbWheel = new QSpinBox;
     m_thumbWheel->setObjectName("thumbnailWheelRows");
     m_thumbWheel->setRange(0, 20);
@@ -2166,6 +2202,11 @@ void PreferencesDialog::load(const DisplayConfig& c)
     m_lockToolbars->setChecked(c.lockToolbars);
     m_thumbSize->setValue(c.thumbnailSize);
     m_thumbWheel->setValue(c.thumbnailWheelRows);
+    m_thumbShape->setCurrentIndex(qMax(0, m_thumbShape->findData(c.thumbnailShape)));
+    m_thumbGap->setValue(c.thumbnailGap);
+    m_sizeFormat->setCurrentIndex(qMax(0, m_sizeFormat->findData(c.sizeFormat)));
+    m_thumbLayout->setCurrentIndex(qMax(0, m_thumbLayout->findData(c.thumbnailLayout)));
+    m_thumbShape->setEnabled(c.thumbnailLayout == QLatin1String("grid"));
     m_nameMargin->setValue(c.nameMargin);
     m_rowSpacing->setValue(c.rowSpacing);
     m_altRows->setChecked(c.alternateRows);
@@ -2255,6 +2296,10 @@ DisplayConfig PreferencesDialog::currentDisplay() const
     c.lockToolbars = m_lockToolbars->isChecked();
     c.thumbnailSize = m_thumbSize->value();
     c.thumbnailWheelRows = m_thumbWheel->value();
+    c.thumbnailShape = m_thumbShape->currentData().toString();
+    c.thumbnailGap = m_thumbGap->value();
+    c.sizeFormat = m_sizeFormat->currentData().toString();
+    c.thumbnailLayout = m_thumbLayout->currentData().toString();
     c.nameMargin = m_nameMargin->value();
     c.rowSpacing = m_rowSpacing->value();
     c.alternateRows = m_altRows->isChecked();

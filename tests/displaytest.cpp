@@ -6,6 +6,8 @@
 #include "../src/ShellProps.h"
 #include "../src/AboutDialog.h"
 #include "../src/FileModel.h"
+#include "../src/FileIconView.h"
+#include "../src/Thumbnails.h"
 #include "../src/ButtonEditDialog.h"
 #include "../src/SingleWindow.h"
 #include "../src/FindPanel.h"
@@ -80,6 +82,7 @@
 #include <QSettings>
 #include <QSpinBox>
 #include <QPainter>
+#include <QtMath>
 #include <QStandardPaths>
 #include <QMap>
 #include "../src/Platform.h"
@@ -3174,6 +3177,42 @@ int main(int argc, char** argv)
         CHECK(sizeOf(big, DisplayConfig::SizeBytes) == QLocale().toString(6010));
         CHECK(l->findChild<QStatusBar*>("windowStatus")->currentMessage().contains("2 folder(s)"));
         CHECK(p->stats().selBytes == 6010 + (FolderSize::cached(S + "/small") ? folderSizeOf(S + "/small") : 0) + 50000);
+        // the "Size" column's format (Preferences > Columns): files and folder sizes alike, KB / MB and not
+        // QFileSystemModel's KiB; "Size (bytes)" and "Size (KB)" keep theirs
+        {
+            const QPersistentModelIndex file = rowByName(v, v->rootIndex(), "file.bin");
+            const QLocale loc;
+            CHECK(sizeColumnFormat() == "auto");
+            CHECK(sizeOf(file) == FolderSize::sizeText(50000) && !sizeOf(file).contains("KiB"));
+            setSizeColumnFormat("bytes");
+            CHECK(sizeOf(file) == loc.toString(50000) && sizeOf(big) == loc.toString(6010));
+            CHECK(sizeOf(file, DisplayConfig::SizeKB) == loc.toString(49) + " KB");
+            setSizeColumnFormat("kb");
+            CHECK(sizeOf(file) == loc.toString(49) + " KB" && sizeOf(big) == loc.toString(6) + " KB");
+            CHECK(sizeOf(file, DisplayConfig::SizeBytes) == loc.toString(50000));
+            setSizeColumnFormat("bogus");
+            CHECK(sizeColumnFormat() == "auto");
+            // the setting: saved, read back, and the Preferences choice applies it
+            DisplayConfig sf;
+            CHECK(sf.sizeFormat == "auto");
+            sf.sizeFormat = "bytes";
+            CHECK(DisplayConfig::fromJson(sf.toJson()).sizeFormat == "bytes");
+            CHECK(DisplayConfig::fromJson(QJsonObject{{"sizeFormat", "MiB"}}).sizeFormat == "auto");
+            const DisplayConfig before = DisplayConfig::load();
+            {
+                PreferencesDialog dlg;
+                dlg.showPage("columns");
+                auto* combo = dlg.findChild<QComboBox*>("sizeFormat");
+                CHECK(combo && combo->currentData().toString() == "auto");
+                combo->setCurrentIndex(combo->findData("bytes"));
+                dlg.apply();
+            }
+            CHECK(DisplayConfig::load().sizeFormat == "bytes" && sizeColumnFormat() == "bytes");
+            CHECK(sizeOf(file) == loc.toString(50000));
+            DisplayConfig::save(before);
+            before.applyGlobal();
+            CHECK(sizeColumnFormat() == "auto");
+        }
         // sorting by size puts the bigger folder below the smaller one (folders still first)
         v->sortByColumn(DisplayConfig::Size, Qt::AscendingOrder);
         settle(50);
@@ -4812,6 +4851,232 @@ int main(int argc, char** argv)
         DisplayConfig back = DisplayConfig::load();
         back.thumbnailWheelRows = 1;
         DisplayConfig::save(back);
+
+        // drops reach the viewport in every mode (setMovement(Static) of the thumbnails mode used to refuse
+        // them there, also for List and Small Icons once thumbnails had been shown)
+        CHECK(iv->viewport()->acceptDrops() && iv->dragEnabled());
+        pane.setViewMode("list");
+        CHECK(iv->viewport()->acceptDrops());
+        pane.setViewMode("icons");
+        CHECK(iv->viewport()->acceptDrops());
+        pane.setViewMode("thumbnails");
+        CHECK(iv->viewport()->acceptDrops());
+
+        // dragging to the bottom edge scrolls on while the pointer rests there (no more drag events), by
+        // parts of a row; moving away from the edge, leaving or dropping stops it
+        {
+            settle(50);
+            sb->setValue(0);
+            QMimeData mime;
+            mime.setUrls({QUrl::fromLocalFile(W + "/f000.txt")});
+            const QRect vr = iv->viewport()->rect();
+            const QPoint nearBottom(vr.center().x(), vr.bottom() - 4);
+            QDragEnterEvent enter(nearBottom, Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton, {});
+            QApplication::sendEvent(iv->viewport(), &enter);
+            QDragMoveEvent move(nearBottom, Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton, {});
+            QApplication::sendEvent(iv->viewport(), &move);
+            CHECK(iv->isDragScrolling());
+            CHECK(waitFor([&] { return sb->value() > row; }, 3000));   // more than a row, without moving
+            const int at = sb->value();
+            QDragMoveEvent middle(vr.center(), Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton, {});
+            QApplication::sendEvent(iv->viewport(), &middle);
+            CHECK(!iv->isDragScrolling());
+            settle(100);
+            CHECK(sb->value() == at);
+            const QPoint nearTop(vr.center().x(), vr.top() + 4);
+            QDragMoveEvent up(nearTop, Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton, {});
+            QApplication::sendEvent(iv->viewport(), &up);
+            CHECK(iv->isDragScrolling());
+            CHECK(waitFor([&] { return sb->value() < at; }, 3000));
+            QDragLeaveEvent leave;
+            QApplication::sendEvent(iv->viewport(), &leave);
+            CHECK(!iv->isDragScrolling());
+            sb->setValue(0);
+        }
+
+        // thumbnail shape and gap: the defaults keep the cells as they were; a wide shape and no gap pack them
+        iv->setThumbnailSize(512);
+        CHECK(iv->thumbnailShape() == "square" && iv->thumbnailGap() == 16);
+        const int lines = 2 * iv->fontMetrics().lineSpacing();
+        CHECK(iv->gridSize() == QSize(512 + 24, 512 + lines + 16) && iv->spacing() == 6);
+        iv->setThumbnailLayout("3:2", 0);
+        CHECK(iv->thumbnailBox() == QSize(512, 341));
+        CHECK(iv->gridSize() == QSize(512 + 8, 341 + lines + 6) && iv->spacing() == 0);
+        iv->setThumbnailLayout("16:9", 99);                // clamped
+        CHECK(iv->thumbnailBox().height() == 288 && iv->thumbnailGap() == 48);
+        CHECK(DisplayConfig().thumbnailShape == "square" && DisplayConfig().thumbnailGap == 16);
+        DisplayConfig sh;
+        sh.thumbnailShape = "4:3";
+        sh.thumbnailGap = 4;
+        const DisplayConfig shBack = DisplayConfig::fromJson(sh.toJson());
+        CHECK(shBack.thumbnailShape == "4:3" && shBack.thumbnailGap == 4);
+        CHECK(DisplayConfig::fromJson(QJsonObject{{"view", QJsonObject{{"thumbnailShape", "bogus"}, {"thumbnailGap", -5}}}}).thumbnailShape == "square");
+        CHECK(DisplayConfig::fromJson(QJsonObject{{"view", QJsonObject{{"thumbnailGap", -5}}}}).thumbnailGap == 0);
+        {
+            PreferencesDialog dlg;
+            dlg.showPage("views");
+            auto* shape = dlg.findChild<QComboBox*>("thumbnailShape");
+            auto* gap = dlg.findChild<QSpinBox*>("thumbnailGap");
+            CHECK(shape && gap && shape->currentData().toString() == "square" && gap->value() == 16);
+            shape->setCurrentIndex(shape->findData("4:3"));
+            gap->setValue(2);
+            dlg.apply();
+        }
+        CHECK(DisplayConfig::load().thumbnailShape == "4:3" && DisplayConfig::load().thumbnailGap == 2);
+        pane.applyDisplay(DisplayConfig::load());
+        const int ts = iv->thumbnailSize();                // the configured size (applyDisplay sets it too)
+        CHECK(iv->thumbnailShape() == "4:3" && iv->thumbnailBox() == QSize(ts, ts * 3 / 4) && iv->thumbnailGap() == 2);
+        back = DisplayConfig::load();
+        back.thumbnailShape = "square";
+        back.thumbnailGap = 16;
+        DisplayConfig::save(back);
+        pane.close();
+    }
+
+    // ------------------------------------------------------------ thumbnails in rows: each picture its own shape
+    {
+        const QString P = R + "/rows";
+        QDir().mkpath(P + "/sub");
+        auto png = [&](const QString& name, int w, int h) {
+            QImage img(w, h, QImage::Format_RGB32);
+            img.fill(Qt::darkCyan);
+            CHECK(img.save(P + "/" + name, "PNG"));
+        };
+        png("a_wide.png", 900, 300);        // 3:1
+        png("b_landscape.png", 600, 400);   // 3:2
+        png("c_portrait.png", 400, 600);    // 2:3
+        png("d_square.png", 300, 300);
+        png("e_pano.png", 1200, 200);       // 6:1, kept at 3:1
+        touch(P + "/f_text.txt", 10);
+        CHECK(Thumbnailer::imageSize(P + "/b_landscape.png") == QSize(600, 400));
+
+        FilePane pane(P);
+        pane.resize(1600, 700);
+        pane.show();
+        pane.setViewMode("thumbnails");
+        FileIconView* iv = pane.iconView();
+        FileView* v = pane.view();
+        CHECK(waitFor([&] { return iv->model()->rowCount(iv->rootIndex()) == 7; }));
+        iv->setThumbnailSize(128);
+        CHECK(iv->thumbnailArrangement() == "grid" && !iv->rowsLayout() && iv->gridSize().isValid());
+        iv->setThumbnailArrangement("rows");
+        CHECK(iv->rowsLayout() && !iv->gridSize().isValid() && iv->spacing() == 12);   // gap 16 - 4
+        auto rect = [&](const QString& name) { return iv->visualRect(rowByName(v, v->rootIndex(), name)); };
+        // the shapes are read in the background, then the rows are laid out again
+        CHECK(waitFor([&] { return rect("a_wide.png").width() == 384 + 4 && rect("c_portrait.png").width() == 85 + 4; }));
+        CHECK(rect("b_landscape.png").width() == 192 + 4);
+        CHECK(rect("d_square.png").width() == 128 + 4);
+        CHECK(rect("e_pano.png").width() == 3 * 128 + 4);    // within 3:1
+        // folders and files without a preview: as wide as their icon without its transparent border, once
+        // painted (half the height at least, for the name)
+        {
+            const qreal dpr = iv->devicePixelRatioF();
+            auto expected = [&](const QString& name, QStyle::StandardPixmap fallback) {
+                QIcon icon = rowByName(v, v->rootIndex(), name).data(Qt::DecorationRole).value<QIcon>();
+                if (icon.isNull()) icon = iv->style()->standardIcon(fallback);
+                const QPixmap t = iv->trimmedIcon(icon, 128, dpr);
+                return qBound(64, qCeil(t.width() / dpr), 384) + 4;
+            };
+            iv->viewport()->repaint();
+            const int wSub = expected("sub", QStyle::SP_DirIcon), wTxt = expected("f_text.txt", QStyle::SP_FileIcon);
+            CHECK(waitFor([&] { return rect("sub").width() == wSub && rect("f_text.txt").width() == wTxt; }));
+            // a 256 px icon with a transparent border all round: cut away, then made 128 high at most
+            QPixmap framed(256, 256);
+            framed.fill(Qt::transparent);
+            { QPainter p(&framed); p.fillRect(QRect(40, 100, 176, 120), Qt::yellow); }
+            CHECK(iv->trimmedIcon(QIcon(framed), 128, 1.0).size() == QSize(176, 120));    // smaller: as it is
+            const QSize small = iv->trimmedIcon(QIcon(framed), 50, 1.0).size();         // at most 50 high, its shape
+            CHECK(small.height() <= 50 && small.height() >= 44 && qAbs(qreal(small.width()) / small.height() - 176.0 / 120) < 0.06);
+        }
+        // pictures: one height, names line up; icons: as high as they are drawn (never higher than a picture);
+        // side by side with only the spacing between them
+        const int lines = 2 * iv->fontMetrics().lineSpacing() + 8;
+        const int h = rect("d_square.png").height();
+        for (const QString n : {"a_wide.png", "b_landscape.png", "c_portrait.png", "e_pano.png"})
+            CHECK(rect(n).height() == h);
+        CHECK(h == 128 + lines && iv->rowStep() == h + 12);
+        for (const QString n : {"f_text.txt", "sub"}) {
+            const QModelIndex i = rowByName(v, v->rootIndex(), n);
+            CHECK(rect(n).height() == iv->pictureBox(i).height() + lines && rect(n).height() <= h);
+        }
+        const QModelIndex first = rowByName(v, v->rootIndex(), "sub");   // folders first
+        const QModelIndex second = rowByName(v, v->rootIndex(), "a_wide.png");
+        CHECK(iv->visualRect(first).top() == iv->visualRect(second).top());
+        CHECK(iv->visualRect(second).left() == iv->visualRect(first).right() + 1 + 12);
+        // the picture is made for its area: 3:2 at 1.5 x the row height
+        {
+            const QModelIndex li = rowByName(v, v->rootIndex(), "b_landscape.png");
+            const auto info = iv->itemInfo(li);
+            CHECK(iv->pictureBox(li) == QSize(192, 128));
+            iv->viewport()->repaint();   // asks for the previews
+            CHECK(waitFor([&] { return !iv->thumbnailer()->get(info.first, info.second, 192).isNull(); }));
+            CHECK(iv->thumbnailer()->get(info.first, info.second, 192).size() == QSize(192, 128));
+            CHECK(iv->thumbnailer()->aspect(info.first, info.second) == 1.5);
+        }
+        // renaming a thumbnail: the name stays centred where it was drawn; the editor one line high and wide
+        // enough to type in, even below a narrow portrait picture, centred on it
+        {
+            const QModelIndex pi = rowByName(v, v->rootIndex(), "c_portrait.png");
+            const QRect item = iv->visualRect(pi);
+            CHECK(iv->startEdit(pi));
+            auto* ed = iv->viewport()->findChild<QLineEdit*>("renameEditor");
+            CHECK(ed && ed->isVisible());
+            if (ed) {
+                CHECK(ed->alignment() & Qt::AlignHCenter);
+                CHECK(ed->height() == ed->sizeHint().height());
+                CHECK(ed->width() >= iv->fontMetrics().averageCharWidth() * 20 && ed->width() > item.width());
+                CHECK(qAbs(ed->geometry().center().x() - item.center().x()) <= 1 || ed->geometry().left() == 0);
+                CHECK(ed->geometry().top() > item.top() + 128);   // below the picture
+                QTest::keyClick(ed, Qt::Key_Escape);
+            }
+            CHECK(waitFor([&] { return !iv->viewport()->findChild<QLineEdit*>("renameEditor"); }));
+        }
+        // the largest size: icons are not enlarged, so their items are only as high as the icon is drawn (a row
+        // of folders is lower than a row of photos instead of leaving the space above the icons empty)
+        {
+            iv->setThumbnailSize(512);
+            iv->viewport()->repaint();
+            const QModelIndex sub = rowByName(v, v->rootIndex(), "sub");
+            CHECK(waitFor([&] { return rect("a_wide.png").height() == 512 + lines; }));
+            settle(400);   // the icon is painted, its size noted, the rows laid out again
+            iv->viewport()->repaint();
+            settle(400);
+            const QSize box = iv->pictureBox(sub);
+            CHECK(box.height() <= 512 && rect("sub").height() == box.height() + lines);
+            const QIcon framed = [] { QPixmap p(256, 256); p.fill(Qt::transparent); QPainter(&p).fillRect(40, 100, 176, 120, Qt::red); return QIcon(p); }();
+            CHECK(iv->trimmedIcon(framed, 512, 1.0).size() == QSize(176, 120));   // a 256 px icon stays as it is
+            iv->setThumbnailSize(128);
+            CHECK(waitFor([&] { return rect("d_square.png").height() == 128 + lines; }));
+        }
+        // a narrow window: the rows wrap; rows of pictures all as high as each other
+        pane.resize(500, 700);
+        CHECK(waitFor([&] { return rect("e_pano.png").top() > rect("a_wide.png").top(); }));
+        CHECK((rect("e_pano.png").top() - rect("a_wide.png").top()) % iv->rowStep() == 0);
+        // back to the grid: cells of one size again
+        iv->setThumbnailArrangement("grid");
+        CHECK(!iv->rowsLayout() && iv->gridSize().isValid() && iv->pictureBox(first) == iv->thumbnailBox());
+
+        // the setting: saved, read back, Preferences (the shape is the grid's: off in rows)
+        CHECK(DisplayConfig().thumbnailLayout == "grid");
+        DisplayConfig tl;
+        tl.thumbnailLayout = "rows";
+        CHECK(DisplayConfig::fromJson(tl.toJson()).thumbnailLayout == "rows");
+        CHECK(DisplayConfig::fromJson(QJsonObject{{"view", QJsonObject{{"thumbnailLayout", "masonry"}}}}).thumbnailLayout == "grid");
+        const DisplayConfig before = DisplayConfig::load();
+        {
+            PreferencesDialog dlg;
+            dlg.showPage("views");
+            auto* layout = dlg.findChild<QComboBox*>("thumbnailLayout");
+            auto* shape = dlg.findChild<QComboBox*>("thumbnailShape");
+            CHECK(layout && shape && layout->currentData().toString() == "grid" && shape->isEnabled());
+            layout->setCurrentIndex(layout->findData("rows"));
+            CHECK(!shape->isEnabled());
+            dlg.apply();
+        }
+        CHECK(DisplayConfig::load().thumbnailLayout == "rows");
+        pane.applyDisplay(DisplayConfig::load());
+        CHECK(iv->thumbnailArrangement() == "rows" && pane.display().thumbnailLayout == "rows");
+        DisplayConfig::save(before);
         pane.close();
     }
 

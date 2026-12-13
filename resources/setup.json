@@ -216,6 +216,7 @@
     },
     "selectBy": "name",
     "showHidden": false,
+    "sizeFormat": "auto",
     "sort": {
       "column": "name",
       "order": "ascending"
@@ -248,6 +249,9 @@
       "mode": "details",
       "nameMargin": 0,
       "rowSpacing": -1,
+      "thumbnailGap": 16,
+      "thumbnailLayout": "grid",
+      "thumbnailShape": "square",
       "thumbnailSize": 128,
       "wheelRows": 1
     },

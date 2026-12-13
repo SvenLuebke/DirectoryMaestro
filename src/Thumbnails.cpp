@@ -10,6 +10,7 @@
 #include <QStandardPaths>
 #include <QThread>
 #include <QUrl>
+#include <limits>
 #ifdef Q_OS_WIN
 #include "ShellIcon.h"
 #include <windows.h>
@@ -32,6 +33,7 @@ void Thumbnailer::clearQueue()
 {
     m_pool.clear();       // not started yet: dropped
     m_pending.clear();    // running ones still arrive and are cached
+    m_aspectPending.clear();   // shapes too: asked again when needed
 }
 
 bool Thumbnailer::isImageFile(const QString& path)
@@ -106,23 +108,66 @@ QImage Thumbnailer::makeDefault(const QString& path, int size)
     return scaled(r.read(), size);
 }
 
+QSize Thumbnailer::imageSize(const QString& path)
+{
+    QImageReader r(path);
+    r.setAutoTransform(true);
+    QSize s = r.size();   // the header only, nothing is decoded
+    if (s.isValid() && (r.transformation() & QImageIOHandler::TransformationRotate90)) s.transpose();
+    if (!s.isValid() && path.endsWith(QLatin1String(".ico"), Qt::CaseInsensitive)) s = QSize(1, 1);
+    return s;
+}
+
+void Thumbnailer::learnAspect(const QString& key, const QString& path, QSize size)
+{
+    m_aspectPending.remove(key);
+    if (size.isEmpty()) {   // unreadable (inside an archive, broken): not asked again; a preview may still tell
+        if (!m_aspects.contains(key)) m_aspects.insert(key, 0);
+        return;
+    }
+    if (m_aspects.value(key, 0) > 0) return;
+    m_aspects.insert(key, qreal(size.width()) / size.height());
+    emit aspectReady(path);
+}
+
+qreal Thumbnailer::aspect(const QString& path, const QString& stamp)
+{
+    if (stamp.isEmpty()) return 0;
+    const QString key = path + '|' + stamp;
+    if (auto it = m_aspects.constFind(key); it != m_aspects.constEnd()) return *it;
+    if (m_aspectPending.contains(key) || !isImageFile(path) || Remote::isRemote(path)) return 0;
+    m_aspectPending.insert(key);
+    QPointer<Thumbnailer> self(this);
+    // before every preview: reading a header is quick, and the layout settles before pictures arrive
+    m_pool.start([self, path, key] {
+        const QSize s = imageSize(path);
+        QMetaObject::invokeMethod(self.data(), [self, path, key, s] {
+            if (self) self->learnAspect(key, path, s);
+        }, Qt::QueuedConnection);
+    }, std::numeric_limits<int>::max() / 2);
+    return 0;
+}
+
 QImage Thumbnailer::get(const QString& path, const QString& stamp, int size)
 {
     const QString key = path + '|' + stamp + '|' + QString::number(size);
+    const QString aspectKey = path + '|' + stamp;
     if (const QImage* img = m_cache.object(key)) return *img;
     if (m_failed.contains(key) || m_pending.contains(key)) return {};
     m_pending.insert(key);
     QPointer<Thumbnailer> self(this);
     Maker maker = m_maker;
     // Rows painted last are the ones on screen now: they go first.
-    m_pool.start([self, maker, path, key, size] {
+    m_pool.start([self, maker, path, key, aspectKey, size] {
         const QImage img = maker(path, size);
-        QMetaObject::invokeMethod(self.data(), [self, path, key, img] {
+        QMetaObject::invokeMethod(self.data(), [self, path, key, aspectKey, img] {
             if (!self) return;
             self->m_pending.remove(key);
             if (img.isNull()) self->m_failed.insert(key);
             else self->m_cache.insert(key, new QImage(img), qMax<qsizetype>(1, img.sizeInBytes() / 1024));
             emit self->ready(path);
+            // videos, PDFs, ...: the preview tells the shape (pictures know it from their header already)
+            if (!img.isNull()) self->learnAspect(aspectKey, path, img.size());
         }, Qt::QueuedConnection);
     }, ++m_seq);
     return {};

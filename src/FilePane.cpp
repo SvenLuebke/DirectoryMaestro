@@ -567,6 +567,8 @@ void FilePane::applyDisplay(const DisplayConfig& cfg, bool applyRecursiveDefault
     m_filterFolders = cfg.filterFolders;
     if (!filterText().isEmpty()) setFilterText(filterText());
     setThumbnailSize(cfg.thumbnailSize);
+    m_iconView->setThumbnailLayout(cfg.thumbnailShape, cfg.thumbnailGap);
+    m_iconView->setThumbnailArrangement(cfg.thumbnailLayout);
     setFontSize(cfg.fontSize);
     m_iconView->setWheelRows(cfg.thumbnailWheelRows);
     if (auto* d = qobject_cast<RenameDelegate*>(m_view->itemDelegate());
@@ -585,6 +587,7 @@ void FilePane::applyDisplay(const DisplayConfig& cfg, bool applyRecursiveDefault
     m_depth = cfg.recursiveDepth;
     if (applyRecursiveDefault) setRecursive(cfg.recursive);
     else if (m_recursive && oldDepth != m_depth) { setRecursive(false); setRecursive(true); }
+    m_view->viewport()->update();   // texts set globally (the Size column's format) are drawn again
 }
 
 
@@ -610,6 +613,9 @@ DisplayConfig FilePane::display() const
     c.recursiveDepth = m_depth;
     c.viewMode = m_viewMode;
     c.thumbnailSize = m_iconView->thumbnailSize();
+    c.thumbnailShape = m_iconView->thumbnailShape();
+    c.thumbnailGap = m_iconView->thumbnailGap();
+    c.thumbnailLayout = m_iconView->thumbnailArrangement();
     c.fontSize = m_fontSize;
     return c;
 }

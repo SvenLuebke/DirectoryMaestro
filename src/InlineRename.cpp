@@ -35,6 +35,10 @@ QWidget* RenameDelegate::createEditor(QWidget* parent, const QStyleOptionViewIte
     if (!e) e = new QLineEdit(parent);
     e->setObjectName(QStringLiteral("renameEditor"));
     e->setFrame(true);
+    // the name stays where it was drawn: centred under a thumbnail, left in Details and List
+    QStyleOptionViewItem opt = option;
+    initStyleOption(&opt, index);
+    e->setAlignment((opt.displayAlignment & Qt::AlignHorizontal_Mask) | Qt::AlignVCenter);
     return e;
 }
 

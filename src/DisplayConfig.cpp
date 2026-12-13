@@ -6,6 +6,7 @@
 #include "Undo.h"
 #include <QColor>
 #include "FilePane.h"
+#include "FileModel.h"
 #include "FileView.h"
 #include "InlineRename.h"
 #include "Icons.h"
@@ -255,6 +256,7 @@ DisplayConfig DisplayConfig::fromJsonOver(DisplayConfig c, const QJsonObject& o)
     c.filterFolders = fb.value("filterFolders").toBool(c.filterFolders);
     if (o.value("windowTitle").isString()) c.windowTitle = o.value("windowTitle").toString();
     c.showHidden = o.value("showHidden").toBool(c.showHidden);
+    if (sizeFormats().contains(o.value("sizeFormat").toString())) c.sizeFormat = o.value("sizeFormat").toString();
     c.openMenusOnHover = o.value("openMenusOnHover").toBool(c.openMenusOnHover);
     c.lockToolbars = o.value("lockToolbars").toBool(c.lockToolbars);
     // statusBar: an array of lines (one per section) or a single string with \n
@@ -283,6 +285,9 @@ DisplayConfig DisplayConfig::fromJsonOver(DisplayConfig c, const QJsonObject& o)
     if (viewModes().contains(view.value("mode").toString())) c.viewMode = view.value("mode").toString();
     c.thumbnailSize = qBound(48, view.value("thumbnailSize").toInt(c.thumbnailSize), 512);
     c.thumbnailWheelRows = qBound(0, view.value("wheelRows").toInt(c.thumbnailWheelRows), 20);
+    if (thumbnailShapes().contains(view.value("thumbnailShape").toString())) c.thumbnailShape = view.value("thumbnailShape").toString();
+    c.thumbnailGap = qBound(0, view.value("thumbnailGap").toInt(c.thumbnailGap), 48);
+    if (thumbnailLayouts().contains(view.value("thumbnailLayout").toString())) c.thumbnailLayout = view.value("thumbnailLayout").toString();
     c.nameMargin = qBound(0, view.value("nameMargin").toInt(c.nameMargin), 12);
     c.rowSpacing = qBound(-1, view.value("rowSpacing").toInt(c.rowSpacing), 16);
     c.alternateRows = view.value("alternateRows").toBool(c.alternateRows);
@@ -369,6 +374,9 @@ DisplayConfig DisplayConfig::fromJsonOver(DisplayConfig c, const QJsonObject& o)
 }
 
 QStringList DisplayConfig::viewModes() { return {"details", "list", "icons", "thumbnails"}; }
+QStringList DisplayConfig::thumbnailShapes() { return {"square", "4:3", "3:2", "16:9"}; }
+QStringList DisplayConfig::sizeFormats() { return {"auto", "bytes", "kb"}; }
+QStringList DisplayConfig::thumbnailLayouts() { return {"grid", "rows"}; }
 
 QJsonObject DisplayConfig::mouseJson() const
 {
@@ -396,6 +404,7 @@ QJsonObject DisplayConfig::toJson() const
         {"selectBy", selectByName ? "name" : "row"},
         {"windowTitle", windowTitle},
         {"showHidden", showHidden},
+        {"sizeFormat", sizeFormat},
         {"openMenusOnHover", openMenusOnHover},
         {"lockToolbars", lockToolbars},
         {"statusBar", QJsonArray::fromStringList(statusBar.split('\n'))},
@@ -411,7 +420,7 @@ QJsonObject DisplayConfig::toJson() const
             return a;
         }()},
         {"recursive", QJsonObject{{"enabled", recursive}, {"depth", recursiveDepth}}},
-        {"view", QJsonObject{{"mode", viewMode}, {"thumbnailSize", thumbnailSize}, {"wheelRows", thumbnailWheelRows}, {"nameMargin", nameMargin}, {"rowSpacing", rowSpacing}, {"fontSize", fontSize},
+        {"view", QJsonObject{{"mode", viewMode}, {"thumbnailSize", thumbnailSize}, {"thumbnailShape", thumbnailShape}, {"thumbnailGap", thumbnailGap}, {"thumbnailLayout", thumbnailLayout}, {"wheelRows", thumbnailWheelRows}, {"nameMargin", nameMargin}, {"rowSpacing", rowSpacing}, {"fontSize", fontSize},
                              {"alternateRows", alternateRows}, {"alternateColor", alternateColor}}},
         {"language", language},
         {"drag", QJsonObject{{"image", dragImage}, {"opacity", dragOpacity}, {"label", dragLabel}}},
@@ -455,7 +464,7 @@ bool DisplayConfig::save(const DisplayConfig& cfg)
 bool DisplayConfig::operator==(const DisplayConfig& o) const
 {
     return columns == o.columns && sortColumn == o.sortColumn && sortDescending == o.sortDescending
-        && foldersFirst == o.foldersFirst && selectByName == o.selectByName && windowTitle == o.windowTitle && statusBar == o.statusBar && showHidden == o.showHidden && openMenusOnHover == o.openMenusOnHover && lockToolbars == o.lockToolbars && filterKey == o.filterKey && filterFolders == o.filterFolders && mouseJson() == o.mouseJson() && fileTypes == o.fileTypes && recursive == o.recursive && recursiveDepth == o.recursiveDepth && viewMode == o.viewMode && thumbnailSize == o.thumbnailSize && thumbnailWheelRows == o.thumbnailWheelRows && nameMargin == o.nameMargin && fontSize == o.fontSize
+        && foldersFirst == o.foldersFirst && selectByName == o.selectByName && windowTitle == o.windowTitle && statusBar == o.statusBar && showHidden == o.showHidden && sizeFormat == o.sizeFormat && openMenusOnHover == o.openMenusOnHover && lockToolbars == o.lockToolbars && filterKey == o.filterKey && filterFolders == o.filterFolders && mouseJson() == o.mouseJson() && fileTypes == o.fileTypes && recursive == o.recursive && recursiveDepth == o.recursiveDepth && viewMode == o.viewMode && thumbnailSize == o.thumbnailSize && thumbnailShape == o.thumbnailShape && thumbnailGap == o.thumbnailGap && thumbnailLayout == o.thumbnailLayout && thumbnailWheelRows == o.thumbnailWheelRows && nameMargin == o.nameMargin && fontSize == o.fontSize
         && rowSpacing == o.rowSpacing && alternateRows == o.alternateRows && alternateColor == o.alternateColor
         && language == o.language && dragImage == o.dragImage && dragOpacity == o.dragOpacity && dragLabel == o.dragLabel && buttonRadius == o.buttonRadius && tooltipDelay == o.tooltipDelay && propsEnabled == o.propsEnabled && propsNetwork == o.propsNetwork && propsCloud == o.propsCloud && fileBackdrop == o.fileBackdrop && windowBackdrop == o.windowBackdrop
         && trayIcon == o.trayIcon && trayKeepRunning == o.trayKeepRunning
@@ -484,6 +493,7 @@ void DisplayConfig::applyGlobal() const
     ButtonStyle::setRadius(buttonRadius);
     ButtonStyle::setToolTipDelay(tooltipDelay);
     ShellProps::setOptions({propsEnabled, propsNetwork, propsCloud});
+    setSizeColumnFormat(sizeFormat);
     Backdrop::set(Backdrop::FileDisplay, fileBackdrop);
     Backdrop::set(Backdrop::WindowFrame, windowBackdrop);
     Tray::apply(trayIcon, trayKeepRunning);

@@ -2940,6 +2940,26 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
         <translation>Ordner vor Dateien</translation>
     </message>
     <message>
+        <source>Automatic (1.2 MB)</source>
+        <translation>Automatisch (1,2 MB)</translation>
+    </message>
+    <message>
+        <source>Bytes (1,234,567)</source>
+        <translation>Bytes (1.234.567)</translation>
+    </message>
+    <message>
+        <source>Kilobytes (1,206 KB)</source>
+        <translation>Kilobytes (1.206 KB)</translation>
+    </message>
+    <message>
+        <source>How the &quot;Size&quot; column shows sizes, for files and for folder sizes. The fields &quot;Size (bytes)&quot; and &quot;Size (KB)&quot; always show bytes and KB.</source>
+        <translation>Wie die Spalte „Größe“ Größen anzeigt, für Dateien und für Ordnergrößen. Die Felder „Größe (Bytes)“ und „Größe (KB)“ zeigen immer Bytes und KB.</translation>
+    </message>
+    <message>
+        <source>&quot;Size&quot; shows</source>
+        <translation>„Größe“ zeigt</translation>
+    </message>
+    <message>
         <source>Windows property columns (read in the background)</source>
         <translation>Windows-Eigenschaftsspalten (im Hintergrund gelesen)</translation>
     </message>
@@ -3946,6 +3966,42 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
     <message>
         <source>Mouse wheel scrolls</source>
         <translation>Mausrad scrollt</translation>
+    </message>
+    <message>
+        <source>Square</source>
+        <translation>Quadratisch</translation>
+    </message>
+    <message>
+        <source>Thumbnails: the shape of the picture area. Landscape photos fill a wide shape instead of leaving empty space above them; portrait photos are drawn smaller in it.</source>
+        <translation>Miniaturen: die Form der Bildfläche. Querformatige Fotos füllen eine breite Form aus, statt Leerraum über sich zu lassen; Hochformate werden darin kleiner gezeichnet.</translation>
+    </message>
+    <message>
+        <source>Grid (cells of one size)</source>
+        <translation>Raster (Zellen gleicher Größe)</translation>
+    </message>
+    <message>
+        <source>Rows (each picture in its own shape)</source>
+        <translation>Zeilen (jedes Bild in seiner Form)</translation>
+    </message>
+    <message>
+        <source>Rows: every picture is as high as the thumbnail size and as wide as its own shape, side by side with only the space below between them, as photo programs show them. Folders and files without a preview are square.</source>
+        <translation>Zeilen: Jedes Bild ist so hoch wie die Miniaturgröße und so breit wie seine eigene Form, nebeneinander mit nur dem unten eingestellten Abstand dazwischen, wie Fotoprogramme sie zeigen. Ordner und Dateien ohne Vorschau sind quadratisch.</translation>
+    </message>
+    <message>
+        <source>Thumbnail layout</source>
+        <translation>Anordnung der Miniaturen</translation>
+    </message>
+    <message>
+        <source>Thumbnail shape</source>
+        <translation>Form der Miniaturen</translation>
+    </message>
+    <message>
+        <source>Thumbnails: the space between them (16 = the usual spacing, 0 = as close as possible)</source>
+        <translation>Miniaturen: der Abstand zwischen ihnen (16 = üblicher Abstand, 0 = so dicht wie möglich)</translation>
+    </message>
+    <message>
+        <source>Space between thumbnails</source>
+        <translation>Abstand zwischen Miniaturen</translation>
     </message>
     <message>
         <source>Show a close button on each tab</source>
