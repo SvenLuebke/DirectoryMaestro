@@ -109,6 +109,22 @@ jobs:
           Copy-Item "$env:VCPKG_ROOT_X64\bin\*.dll" $out                           # libssh + OpenSSL + zlib
           Copy-Item "C:\Program Files\7-Zip\7z.dll" $out -ErrorAction SilentlyContinue   # archives as folders
           Copy-Item README.md, LICENSE* $out -ErrorAction SilentlyContinue
+          # windeployqt adds Qt Quick with its helpers, as the program uses Qt's script engine (Qml); the
+          # program needs none of it (dumpbin /dependents: Core, Gui, Widgets, Qml -> Network, Svg; libssh
+          # -> libcrypto). Without these about 45 of 91 MB: software OpenGL, D3D compiler, Qt Quick, the QML
+          # debugger, TLS and network plugins, OpenSSL's libssl and legacy provider, Qt's texts other than German.
+          $unneeded = "opengl32sw.dll", "D3Dcompiler_47.dll", "Qt6Quick.dll", "Qt6QmlModels.dll", "Qt6QmlMeta.dll",
+                      "Qt6QmlWorkerScript.dll", "Qt6OpenGL.dll", "libssl-3-x64.dll", "legacy.dll",
+                      "qmltooling", "tls", "networkinformation", "generic",
+                      "icuuc.dll"   # Windows' own (System32, since Windows 10 1703); windeployqt copied the runner's
+          foreach ($f in $unneeded) { Remove-Item -Recurse -Force "$out\$f" -ErrorAction SilentlyContinue }
+          Get-ChildItem "$out\translations" -Filter "qt_*.qm" | Where-Object Name -ne "qt_de.qm" | Remove-Item
+          # it starts with only what is in the folder (no Qt or vcpkg on the search path): a missing DLL fails here
+          $env:PATH = "C:\Windows\System32;C:\Windows"
+          $p = Start-Process "$out\DirectoryMaestro.exe" -ArgumentList "C:\Windows", "--screenshot", "$PWD\smoke.png" -PassThru -Wait
+          if ($p.ExitCode -ne 0 -or -not (Test-Path "$PWD\smoke.png")) { throw "the packed program does not start (exit $($p.ExitCode))" }
+          Remove-Item "$PWD\smoke.png"
+          "{0:N1} MB in {1} files" -f ((Get-ChildItem $out -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), (Get-ChildItem $out -Recurse -File).Count
           Compress-Archive -Path "$out\*" -DestinationPath "$out.zip"
 
       - uses: actions/upload-artifact@v4
