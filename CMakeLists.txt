@@ -11,6 +11,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
+if(APPLE)
+    set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "macOS target architecture")
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "Minimum macOS version")
+endif()
+
 if(MSVC)
     add_compile_options(/utf-8 /permissive-)
 endif()
@@ -216,6 +221,9 @@ if(WIN32)
     target_sources(maestro_core PRIVATE src/ShellIcon_win.cpp)    # file icons, read on worker threads
     target_sources(maestro_core PRIVATE src/WinDragNative.cpp)   # file drags whose data stays valid (async drop targets)
     target_link_libraries(maestro_core PUBLIC shell32 ole32 comctl32 uuid user32 gdi32 advapi32 mpr propsys)
+elseif(APPLE)
+    target_sources(maestro_core PRIVATE src/ShellMenu_other.cpp)
+    target_link_libraries(maestro_core PUBLIC "-framework Security")
 else()
     target_sources(maestro_core PRIVATE src/ShellMenu_other.cpp)
 endif()
@@ -224,7 +232,24 @@ add_executable(DirectoryMaestro src/main.cpp)
 if(WIN32)
     set_target_properties(DirectoryMaestro PROPERTIES WIN32_EXECUTABLE ON)   # no console window
 endif()
+if(APPLE)
+    set_target_properties(DirectoryMaestro PROPERTIES
+        MACOSX_BUNDLE ON
+        MACOSX_BUNDLE_BUNDLE_NAME "Directory Maestro"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "org.svenluebke.directorymaestro"
+        MACOSX_BUNDLE_EXECUTABLE_NAME "DirectoryMaestro"
+        MACOSX_BUNDLE_INFO_STRING "Directory Maestro ${PROJECT_VERSION}"
+    )
+endif()
 target_link_libraries(DirectoryMaestro PRIVATE maestro_core)
+if(APPLE AND TARGET Qt6::macdeployqt)
+    add_custom_command(TARGET DirectoryMaestro POST_BUILD
+        COMMAND Qt6::macdeployqt "$<TARGET_BUNDLE_DIR:DirectoryMaestro>" -always-overwrite
+        COMMENT "Directory Maestro: deploying Qt frameworks into the macOS bundle"
+        VERBATIM)
+endif()
 
 # Development folder to run the program from: every Release build copies DirectoryMaestro(.exe) there. The DLLs
 # (Qt with its plugins via windeployqt, ssh.dll, libcrypto) are put there once by hand.
@@ -242,6 +267,19 @@ if(DIRMAESTRO_DIST_DIR)
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/copy_to_dist.cmake"
         COMMENT "DirectoryMaestro: copying to ${DIRMAESTRO_DIST_DIR} (Release builds only)"
         VERBATIM)
+endif()
+
+if(APPLE)
+    install(TARGETS DirectoryMaestro BUNDLE DESTINATION ".")
+    install(FILES README.md DESTINATION ".")
+
+    set(CPACK_GENERATOR "DragNDrop")
+    set(CPACK_PACKAGE_NAME "DirectoryMaestro")
+    set(CPACK_PACKAGE_VENDOR "Sven Luebke")
+    set(CPACK_PACKAGE_FILE_NAME "DirectoryMaestro-${PROJECT_VERSION}-macOS-arm64")
+    set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
+    set(CPACK_DMG_VOLUME_NAME "Directory Maestro")
+    include(CPack)
 endif()
 
 # Linux install and .deb package (packaging/build-deb.sh does all of it):

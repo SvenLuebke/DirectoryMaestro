@@ -313,8 +313,14 @@ QStringList candidates()
     out << QDir::fromNativeSeparators(qEnvironmentVariable("ProgramFiles")) + "/7-Zip/7z.dll"
         << "C:/Program Files/7-Zip/7z.dll";
 #else
+    out << appDir + "/7z.dylib" << appDir + "/../Frameworks/7z.dylib";
+#ifdef Q_OS_MACOS
+    out << "/opt/homebrew/lib/lib7z.dylib" << "/opt/homebrew/lib/7z.dylib"
+        << "/usr/local/lib/lib7z.dylib" << "/usr/local/lib/7z.dylib";
+#else
     out << appDir + "/7z.so" << "/usr/lib/7zip/7z.so" << "/usr/lib64/7zip/7z.so" << "/usr/libexec/7zip/7z.so"
         << "/usr/local/lib/7zip/7z.so" << "/opt/7zip/7z.so" << "/usr/lib/x86_64-linux-gnu/7zip/7z.so";
+#endif
 #endif
     return out;
 }
@@ -903,9 +909,15 @@ QStringList candidates()
     }
     out << names;   // on the DLL search path
 #else
+#ifdef Q_OS_MACOS
+    out << appDir + "/libunrar.dylib" << appDir + "/../Frameworks/libunrar.dylib"
+        << "/opt/homebrew/lib/libunrar.dylib" << "/usr/local/lib/libunrar.dylib"
+        << "libunrar.dylib";
+#else
     out << appDir + "/libunrar.so" << "/usr/lib/x86_64-linux-gnu/libunrar.so.5" << "/usr/lib/x86_64-linux-gnu/libunrar.so"
         << "/usr/lib64/libunrar.so" << "/usr/lib/libunrar.so" << "/usr/local/lib/libunrar.so"
         << "libunrar.so.5" << "libunrar.so";
+#endif
 #endif
     return out;
 }
