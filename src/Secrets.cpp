@@ -6,6 +6,9 @@
 #ifdef Q_OS_WIN
 #include <windows.h>
 #include <wincred.h>
+#elif defined(Q_OS_MACOS)
+#include <CoreFoundation/CoreFoundation.h>
+#include <Security/Security.h>
 #elif defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
 #include <QLibrary>
 #define DIRMAESTRO_SECRET_SERVICE
@@ -72,6 +75,91 @@ static bool sysRemove(const QString& key)
 {
     const std::wstring t = target(key);
     return CredDeleteW(t.c_str(), CRED_TYPE_GENERIC, 0) || GetLastError() == ERROR_NOT_FOUND;
+}
+
+#elif defined(Q_OS_MACOS)
+// ------------------------------------------------------------------ macOS Keychain
+
+namespace {
+CFStringRef cfString(const QString& s)
+{
+    const QByteArray u = s.toUtf8();
+    return CFStringCreateWithBytes(kCFAllocatorDefault,
+                                   reinterpret_cast<const UInt8*>(u.constData()),
+                                   u.size(), kCFStringEncodingUTF8, false);
+}
+
+CFStringRef serviceName()
+{
+    return CFSTR("org.directorymaestro.sftp");
+}
+}
+
+static bool sysAvailable() { return true; }
+static QString sysName() { return QCoreApplication::translate("Secrets", "macOS Keychain"); }
+
+static bool sysStore(const QString& key, const QString& secret, QString* err)
+{
+    CFStringRef account = cfString(key);
+    CFStringRef service = serviceName();
+    const QByteArray value = secret.toUtf8();
+    CFDataRef data = CFDataCreate(kCFAllocatorDefault,
+                                  reinterpret_cast<const UInt8*>(value.constData()),
+                                  value.size());
+
+    const void* keys[] = { kSecClass, kSecAttrService, kSecAttrAccount, kSecValueData };
+    const void* values[] = { kSecClassGenericPassword, service, account, data };
+    CFDictionaryRef query = CFDictionaryCreate(kCFAllocatorDefault, keys, values, 4,
+                                               &kCFCopyStringDictionaryKeyCallBacks,
+                                               &kCFTypeDictionaryValueCallBacks);
+    SecItemDelete(query);
+    OSStatus status = SecItemAdd(query, nullptr);
+
+    CFRelease(query);
+    CFRelease(data);
+    CFRelease(account);
+
+    if (status == errSecSuccess) return true;
+    if (err) *err = QStringLiteral("macOS Keychain error %1").arg(static_cast<int>(status));
+    return false;
+}
+
+static std::optional<QString> sysLoad(const QString& key)
+{
+    CFStringRef account = cfString(key);
+    CFStringRef service = serviceName();
+    const void* keys[] = { kSecClass, kSecAttrService, kSecAttrAccount,
+                           kSecReturnData, kSecMatchLimit };
+    const void* values[] = { kSecClassGenericPassword, service, account,
+                             kCFBooleanTrue, kSecMatchLimitOne };
+    CFDictionaryRef query = CFDictionaryCreate(kCFAllocatorDefault, keys, values, 5,
+                                               &kCFCopyStringDictionaryKeyCallBacks,
+                                               &kCFTypeDictionaryValueCallBacks);
+    CFDataRef data = nullptr;
+    OSStatus status = SecItemCopyMatching(query, reinterpret_cast<CFTypeRef*>(&data));
+    CFRelease(query);
+    CFRelease(account);
+
+    if (status != errSecSuccess || !data) return std::nullopt;
+    const QString secret = QString::fromUtf8(
+        reinterpret_cast<const char*>(CFDataGetBytePtr(data)), CFDataGetLength(data));
+    CFRelease(data);
+    return secret;
+}
+
+static bool sysRemove(const QString& key)
+{
+    CFStringRef account = cfString(key);
+    CFStringRef service = serviceName();
+    const void* keys[] = { kSecClass, kSecAttrService, kSecAttrAccount };
+    const void* values[] = { kSecClassGenericPassword, service, account };
+    CFDictionaryRef query = CFDictionaryCreate(kCFAllocatorDefault, keys, values, 3,
+                                               &kCFCopyStringDictionaryKeyCallBacks,
+                                               &kCFTypeDictionaryValueCallBacks);
+    OSStatus status = SecItemDelete(query);
+    CFRelease(query);
+    CFRelease(account);
+    return status == errSecSuccess || status == errSecItemNotFound;
 }
 
 #elif defined(DIRMAESTRO_SECRET_SERVICE)

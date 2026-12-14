@@ -8,6 +8,7 @@
 //   Windows: Credential Manager (generic credentials named "DirectoryMaestro/<key>")
 //   Linux:   the Secret Service (GNOME Keyring, KWallet, KeePassXC, ...) through libsecret,
 //            loaded at run time; without it nothing can be saved and Directory Maestro asks when connecting.
+//   macOS:   Keychain generic passwords under service "org.directorymaestro.sftp".
 // The calls may block for a moment (the store may ask to be unlocked): prefer worker threads.
 namespace Secrets {
 

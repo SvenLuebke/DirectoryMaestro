@@ -43,6 +43,7 @@
 - [Build on Linux](#build-on-linux)
 - [Debian package (.deb)](#debian-package-deb)
 - [Build on Windows](#build-on-windows)
+- [Build on macOS (Apple Silicon)](#build-on-macos-apple-silicon)
 - [Platform notes](#platform-notes)
 
 ---
@@ -184,6 +185,41 @@ At run time Directory Maestro loads these libraries. You need no import librarie
 |---|---|
 | `7z.dll` | The installed 7-Zip (registry / Program Files) |
 | `UnRAR64.dll` ([rarlab.com](https://www.rarlab.com)) | Next to `DirectoryMaestro.exe`, or `Program Files/UnrarDLL/x64` |
+
+---
+
+## Build on macOS (Apple Silicon)
+
+Install Xcode Command Line Tools and the arm64 dependencies:
+
+```bash
+brew install cmake ninja qt libssh
+```
+
+Configure and build an arm64 application bundle:
+
+```bash
+cmake -S . -B build-macos-arm64 -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_PREFIX_PATH=/opt/homebrew/opt/qt \
+  -Dlibssh_DIR=/opt/homebrew/opt/libssh/lib/cmake/libssh \
+  -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
+  -DDIRMAESTRO_BUILD_TESTS=OFF
+cmake --build build-macos-arm64 --parallel
+```
+
+The result is `build-macos-arm64/DirectoryMaestro.app`.
+
+To create a DMG:
+
+```bash
+cd build-macos-arm64
+cpack -G DragNDrop
+```
+
+SFTP passwords use the macOS Keychain. Qt, libssh and its runtime dependencies are deployed into
+the application bundle.
 
 ---
 
