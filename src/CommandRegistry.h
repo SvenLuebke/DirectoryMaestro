@@ -5,8 +5,19 @@
 #include <QList>
 #include <functional>
 
+#include "Commands.h"   // Cmd::Name (the ids) and CmdRun::Name (the actions) of every command in CommandList.h
+
 class Window;
 class QAction;
+
+// What may follow a command's name on its line, so nobody has to write arguments as JSON (see CommandList.h)
+struct CommandArgs {
+    QString main;          // the value written without NAME= ("" = none)
+    QString rest;          // item.run: the words after the main value (a list)
+    QStringList switches;  // words that are on/off switches, not the main value
+    QStringList keys;      // other NAME=value arguments (for their spelling, e.g. "newWindow")
+    QString example;       // what may follow the name ("" = nothing to show)
+};
 
 struct Command {
     QString id;
@@ -14,6 +25,7 @@ struct Command {
     QString iconName;
     bool checkable = false;
     std::function<void(Window*, const QVariantMap&)> run;
+    CommandArgs args;
 };
 
 // Every operation is a named command. Toolbar buttons, menus, shortcuts (and
@@ -44,6 +56,10 @@ public:
     static QString argumentExample(const QString& id);
     // The argument written right after the name ("path" for nav.goto; "" for none)
     static QString mainArgument(const QString& id);
+    // What may follow the name besides the main value: on/off switches ("newtab") and NAME=value
+    // arguments ("order"), as parseLine spells them; proposed while a command is typed
+    static QStringList switchesOf(const QString& id);
+    static QStringList keysOf(const QString& id);
 
     // A multi-line function: one command per line (a command id or the one-line form),
     // run top to bottom. Blank lines are skipped; // comments run to the end of the line, /* */ comments
@@ -60,6 +76,10 @@ public:
     // The command a button for `text` takes its name and icon from: the command itself, or the first
     // line of a function / one-line command. Null if there is none (or any line is unknown; see *error).
     static const Command* leadCommand(const QString& text, QString* error = nullptr);
+    // Environment variables in a text: %NAME% on Windows, $NAME and ${NAME} on Linux/macOS; one not set stays
+    // as typed. runFunction applies it to all argument values (before the selection codes), so every command,
+    // program and function line gets it.
+    static QString expandEnvironment(const QString& text);
     // Runs the lines in order; stops early if the window goes away (e.g. after "Close").
     static void runFunction(Window* l, const QList<FunctionLine>& lines);
 
@@ -81,6 +101,10 @@ public:
     // (also without a sign): with nothing to stand for, the whole command does not run. A ? ({F?})
     // means optional: then it stands for nothing. In a command line paths with blanks get quotes; an
     // argument value that is exactly {F}, {D} or {O} becomes a list.
+    // Every code with its description, the required ones ({f!}) first, then the optional ones ({f?}):
+    // the one list the editors' {…} menu and the proposals while typing are made from
+    struct SelectionCode { QString code, description; };
+    static QList<SelectionCode> selectionCodes();
     struct Picked { QStringList paths; QList<bool> folders; QString focused; };
     static Picked picked(Window* l);   // the source pane's selection (or the focused item)
     static bool hasSelectionCodes(const QString& text);
@@ -107,7 +131,6 @@ private:
     QHash<QString, Command> m_cmds;
 };
 
-void registerFileCommands(CommandRegistry& registry);   // FileCommands.cpp
 namespace Remote { class Connection; }
 // A quick operation on a server (rename, new folder) on a worker thread; then the folder is re-read.
 void runRemote(Window* l, const QString& url, const QString& failText,

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the Directory Maestro .deb package (Debian 13 / Ubuntu 24.04 or newer).
+# Builds the Directory Maestro .deb package (Debian 13 or newer: needs Qt 6.5+; Ubuntu 24.04's Qt 6.4 is too old).
 #   packaging/build-deb.sh [--deps] [--install]
 #     --deps     first install the build packages with apt (asks for the sudo password)
 #     --install  afterwards install the new package with apt (sudo)
@@ -22,11 +22,14 @@ done
 
 if [ "$DEPS" = 1 ]; then
     sudo apt-get update
+    # the SVG image plugin: its own package on Debian 13, part of libqt6svg6 on Ubuntu 24.04
+    SVG=qt6-svg-plugins
+    apt-cache show "$SVG" >/dev/null 2>&1 || SVG=libqt6svg6
     # qt6-tools-dev + qt6-l10n-tools: the German translation (lrelease); dpkg-dev + file: cpack's Depends
     sudo apt-get install -y --no-install-recommends \
         build-essential cmake ninja-build pkg-config dpkg-dev file ca-certificates \
         qt6-base-dev qt6-declarative-dev qt6-tools-dev qt6-l10n-tools qt6-tools-dev-tools \
-        libssh-dev qt6-svg-plugins 7zip
+        libssh-dev "$SVG" 7zip
 fi
 
 for tool in cmake ninja g++ dpkg-shlibdeps file; do

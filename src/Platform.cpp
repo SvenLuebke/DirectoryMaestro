@@ -16,6 +16,8 @@
 #  include <windows.h>
 #  include <knownfolders.h>
 #  include <shlobj.h>
+#  include <winnetwk.h>
+#  include <string>
 #else
 #  include <sys/stat.h>
 #endif
@@ -252,6 +254,54 @@ QStringList knownFolderNames()
 #endif
     out << QStringLiteral("Temp");
     return out;
+}
+
+
+// ------------------------------------------------------------------ drive letters for shares
+
+QString driveForShare(const QString& share, QString* error)
+{
+#ifdef Q_OS_WIN
+    const QString want = QDir::toNativeSeparators(share);
+    // a letter that already points there
+    const DWORD used = GetLogicalDrives();
+    for (wchar_t c = L'A'; c <= L'Z'; ++c) {
+        if (!(used & (1u << (c - L'A')))) continue;
+        const wchar_t local[3] = {c, L':', 0};
+        wchar_t remote[1024];
+        DWORD n = 1024;
+        if (WNetGetConnectionW(local, remote, &n) == NO_ERROR
+            && QString::fromWCharArray(remote).compare(want, Qt::CaseInsensitive) == 0)
+            return QString(QChar(c)) + QLatin1Char(':');
+    }
+    // the last free letter (from Z: down, as Explorer's Map Network Drive)
+    for (wchar_t c = L'Z'; c >= L'D'; --c) {
+        if (used & (1u << (c - L'A'))) continue;
+        wchar_t local[3] = {c, L':', 0};
+        std::wstring remote = want.toStdWString();
+        NETRESOURCEW nr = {};
+        nr.dwType = RESOURCETYPE_DISK;
+        nr.lpLocalName = local;
+        nr.lpRemoteName = remote.data();
+        const DWORD rc = WNetAddConnection2W(&nr, nullptr, nullptr, 0);   // not remembered after sign-out
+        if (rc == NO_ERROR) return QString(QChar(c)) + QLatin1Char(':');
+        if (rc == ERROR_ALREADY_ASSIGNED || rc == ERROR_DEVICE_ALREADY_REMEMBERED) continue;
+        if (error) {
+            wchar_t* msg = nullptr;
+            FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                           nullptr, rc, 0, reinterpret_cast<wchar_t*>(&msg), 0, nullptr);
+            *error = msg ? QString::fromWCharArray(msg).trimmed() : QString::number(rc);
+            LocalFree(msg);
+        }
+        return {};
+    }
+    if (error) *error = QStringLiteral("no free drive letter");
+    return {};
+#else
+    Q_UNUSED(share);
+    if (error) error->clear();
+    return {};
+#endif
 }
 
 } // namespace Platform

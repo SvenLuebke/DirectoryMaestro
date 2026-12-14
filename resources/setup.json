@@ -1,5 +1,5 @@
 {
-  "configVersion": 38,
+  "configVersion": 39,
   "toolbars": [
     {
       "file": "toolbar_menus.json",
@@ -39,7 +39,8 @@
     },
     "appearance": {
       "buttonRadius": 4,
-      "tooltipDelay": 700
+      "tooltipDelay": 700,
+      "expertMode": false
     },
     "archives": {
       "handlers": {
@@ -143,7 +144,7 @@
           "command": ""
         },
         "right": {
-          "command": ""
+          "command": "folder.contextMenu"
         }
       },
       "file": {

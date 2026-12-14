@@ -105,6 +105,8 @@ int main(int argc, char** argv)
     QApplication app(argc, argv);
     QApplication::setApplicationName("dirmaestro-archivetest");
     QStandardPaths::setTestModeEnabled(true);
+    // Linux: the trash lives in the data folder, and moving to the trash fails while that folder is missing
+    QDir().mkpath(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation));
     auto prompter = std::make_shared<TestPrompter>();
     Remote::setPrompter(prompter);
     QTemporaryDir tmp;
@@ -118,6 +120,9 @@ int main(int argc, char** argv)
     std::printf("UnRAR: %s %s %s\n", ur.available ? "yes" : "no", qPrintable(ur.version), qPrintable(ur.available ? ur.path : ur.error));
     const QString sevenZip = QStandardPaths::findExecutable("7z").isEmpty() ? QStandardPaths::findExecutable("7zz")
                                                                             : QStandardPaths::findExecutable("7z");
+
+    // the first item's index, -1 when there is none (a failed CHECK before it, not a crash)
+    auto firstIndex = [](const QList<Archive::Item>& items) { return items.isEmpty() ? -1 : items.first().index; };
 
     // ------------------------------------------------------------ 1. paths and the extension map
     {
@@ -219,7 +224,7 @@ int main(int argc, char** argv)
             Archive::items(zip, "docs/a.txt", &items, &err);
             CHECK(items.size() == 1);
             const QString target = root + "/cancel/a.txt";
-            const QStringList errors = Archive::extract(zip, {{items[0].index, target}}, [](qint64) { return false; });
+            const QStringList errors = Archive::extract(zip, {{firstIndex(items), target}}, [](qint64) { return false; });
             CHECK(!errors.isEmpty());
             CHECK(!QFile::exists(target));
         }
@@ -242,7 +247,7 @@ int main(int argc, char** argv)
             QList<Archive::Item> items;
             Archive::items(pw7z, "top.txt", &items, &err);
             CHECK(items.size() == 1);
-            const QStringList errors = Archive::extract(pw7z, {{items[0].index, root + "/pw/top.txt"}}, {});
+            const QStringList errors = Archive::extract(pw7z, {{firstIndex(items), root + "/pw/top.txt"}}, {});
             CHECK(errors.isEmpty());
             CHECK(readFile(root + "/pw/top.txt") == "top level\n");
             CHECK(prompter->asked == 1);   // listing and extracting share it
@@ -277,6 +282,9 @@ int main(int argc, char** argv)
     const QString rarDir = root + "/rar";
     QDir().mkpath(rarDir);
     for (const QString& f : QDir(dataDir).entryList({"*.rar"})) QFile::copy(dataDir + '/' + f, rarDir + '/' + f);
+    // the test archives are files in tests/data/rar: missing ones (not committed) fail here, by name
+    for (const char* f : {"rar5-crc.rar", "rar3-subdirs.rar", "rar5-psw.rar", "rar5-hpsw.rar"})
+        if (!QFile::exists(rarDir + '/' + QLatin1String(f))) { std::printf("missing test archive: tests/data/rar/%s\n", f); ++failures; }
     auto checkRar = [&](const QString& library) {
         Archive::setHandlers({{"rar", library}});
         Archive::forgetPasswords();
@@ -308,7 +316,7 @@ int main(int argc, char** argv)
 
         // only one file out of the middle
         CHECK(Archive::items(rarDir + "/rar5-crc.rar", "stest2.txt", &items, &err) && items.size() == 1);
-        errors = Archive::extract(rarDir + "/rar5-crc.rar", {{items[0].index, out + "/only2.txt"}}, {});
+        errors = Archive::extract(rarDir + "/rar5-crc.rar", {{firstIndex(items), out + "/only2.txt"}}, {});
         CHECK(errors.isEmpty());
         CHECK(readFile(out + "/only2.txt").size() == 2048);
         CHECK(!QFile::exists(out + "/stest1.txt"));
@@ -320,7 +328,7 @@ int main(int argc, char** argv)
         CHECK(Archive::list(rarDir + "/rar5-psw.rar", "", &l, &err) && names(l) == QStringList({"stest1.txt", "stest2.txt"}));
         CHECK(prompter->asked == 0);
         CHECK(Archive::items(rarDir + "/rar5-psw.rar", "stest1.txt", &items, &err) && items.size() == 1);
-        errors = Archive::extract(rarDir + "/rar5-psw.rar", {{items[0].index, out + "/psw1.txt"}}, {});
+        errors = Archive::extract(rarDir + "/rar5-psw.rar", {{firstIndex(items), out + "/psw1.txt"}}, {});
         if (library == "7zip" && errors.join(' ').contains("unsupported compression method")) {
             // Linux distributions ship RAR decompression for 7-Zip separately (7zip-rar)
             std::printf("  7-Zip here has no RAR codec, skipping compressed RAR data\n");

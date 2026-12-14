@@ -104,6 +104,7 @@ public:
     PathBar* pathBar() const { return m_pathBar; }
     void editPath();             // shows the path as text, selected, ready to type over (Ctrl+L, click on free space)
     void showPathButtons();      // back to the folder buttons
+    void keepFailedPath(const QString& typed);   // the path field keeps a path that did not open
     bool editingPath() const;
     // The folders visited lately (RecentFolders), newest first, the shown one checked; a click goes there.
     // The arrow at the end of the path field and Alt+Down open it.
@@ -195,6 +196,7 @@ private:
     void openArchiveFile(const QString& path);
     void setRemoteMode(bool on);
     void showBanner(const QString& text, bool error);
+    void setBannerAction(const QString& label, std::function<void()> run);   // for the message shown now
     void openRemoteFile(const QString& url);
     void record(const QString& p);
     void setRootIndex(const QModelIndex& idx);
@@ -202,6 +204,7 @@ private:
     class PathEdit* m_pathEdit;
     PathBar* m_pathBar;
     QStackedWidget* m_pathStack;   // the folder buttons, or the text field while typing a path
+    QString m_failedPath;          // a path typed that could not be opened: stays in the field until another folder opens
     QWidget* m_filterBar;
     QComboBox* m_filterCombo;
     QLineEdit* m_filterEdit;   // the combo's editor
@@ -217,6 +220,9 @@ private:
     FileSortProxy* m_proxy;
     RemoteModel* m_remote;
     QLabel* m_banner;          // "Connecting to ...", or why a remote folder could not be read
+    class QToolButton* m_bannerAction = nullptr;   // a button for what can be done about the message ("Open as Drive")
+    QString m_bannerActionFor;     // the message it belongs to: another message hides it
+    std::function<void()> m_bannerRun;
     bool m_isRemote = false;
     bool m_locationAdded = false;   // find results: the Location column was added for them
     QString m_path;

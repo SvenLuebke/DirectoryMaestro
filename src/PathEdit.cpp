@@ -81,7 +81,8 @@ QString resolve(const QString& input)
     const QString text = input.trimmed();
     if (isShellTarget(text)) {   // typed directly, as in Explorer's address bar
         const QString p = expandTarget(text);
-        return p == text ? QString() : QDir::cleanPath(QDir::fromNativeSeparators(p));
+        // \ separates as / (as for aliases below), also on Linux where fromNativeSeparators keeps it
+        return p == text ? QString() : QDir::cleanPath(QString(p).replace(u'\\', u'/'));
     }
     if (text.isEmpty() || Remote::isRemote(text) || text.startsWith('~')) return {};
     if (text.size() >= 2 && text.at(1) == u':') return {};                 // C:...

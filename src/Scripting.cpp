@@ -80,20 +80,7 @@ void registerCommands()
 {
     auto& reg = CommandRegistry::instance();
     using Args = const QVariantMap&;
-    reg.add({"script.run", QObject::tr("Run Script..."), "system-run", false, [](Window* l, Args a) {
-        const QString file = a.value("file").toString();
-        if (file.isEmpty()) { l->showMessage(QObject::tr("script.run needs {\"file\": \"name.js\"}")); return; }
-        runFile(l, file, a.value("args").toMap());
-    }});
-    reg.add({"settings.reloadScripts", QObject::tr("Reload Scripts"), "view-refresh", false, [](Window* l, Args) {
-        reload();
-        l->showMessage(QObject::tr("%n script(s) loaded", nullptr, int(s_scripts.size())));
-    }});
-    reg.add({"settings.openScripts", QObject::tr("Open Scripts Folder..."), "folder-open", false, [](Window*, Args) {
-        QDir().mkpath(scriptsDir());
-        QDesktopServices::openUrl(QUrl::fromLocalFile(scriptsDir()));
-    }});
-
+    // one command per script file (the fixed script commands are in CommandList.h)
     for (const Info& i : std::as_const(s_scripts)) reg.remove(i.id);
     s_scripts.clear();
     const QDir dir(scriptsDir());
@@ -238,3 +225,24 @@ bool runCode(Window* l, const QString& code, const QVariantMap& args, QString* e
 }
 
 } // namespace Scripting
+
+// ------------------------------------------------------------------ command handlers (see CommandList.h)
+
+void CmdRun::ScriptRun(Window* l, Args a)
+{
+    const QString file = a.value("file").toString();
+    if (file.isEmpty()) { l->showMessage(QObject::tr("script.run needs {\"file\": \"name.js\"}")); return; }
+    Scripting::runFile(l, file, a.value("args").toMap());
+}
+
+void CmdRun::SettingsReloadScripts(Window* l, Args)
+{
+    Scripting::reload();
+    l->showMessage(QObject::tr("%n script(s) loaded", nullptr, int(Scripting::scripts().size())));
+}
+
+void CmdRun::SettingsOpenScripts(Window*, Args)
+{
+    QDir().mkpath(Scripting::scriptsDir());
+    QDesktopServices::openUrl(QUrl::fromLocalFile(Scripting::scriptsDir()));
+}

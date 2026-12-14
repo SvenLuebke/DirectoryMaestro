@@ -1,14 +1,18 @@
 #include "ToolbarEditor.h"
 #include <QDir>
+#include <QTimer>
 #include <QFileDialog>
 #include <QFileInfo>
 #include "CommandRegistry.h"
+#include "CommandCompleter.h"
 #include "Icons.h"
 #include "Window.h"
 #include "ToolbarBuilder.h"
 #include "ButtonEditDialog.h"
 #include "SingleWindow.h"
+#include "ContextMenu.h"
 #include "ContextMenuEditor.h"
+#include "DisplayConfig.h"
 
 #include <QCheckBox>
 #include <QColorDialog>
@@ -101,6 +105,42 @@ ItemTree::ItemTree(QWidget* parent)
     setDropIndicatorShown(true);
     setDragDropMode(QAbstractItemView::DragDrop);   // internal moves + commands from the list
     setDefaultDropAction(Qt::MoveAction);
+    // the check box in front of an entry: unchecked = "disabled" (left out, kept in the file)
+    connect(this, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* it, int column) {
+        if (column != 0 || !(it->flags() & Qt::ItemIsUserCheckable)) return;
+        QJsonObject o = QJsonObject::fromVariantMap(it->data(0, Qt::UserRole).toMap());
+        const bool on = it->checkState(0) == Qt::Checked;
+        if (ToolbarBuilder::isEnabled(o) == on) return;   // not a click (text or icon changed)
+        ToolbarBuilder::setEnabled(o, on);
+        it->setData(0, Qt::UserRole, o.toVariantMap());
+        showEnabled(it);
+        emit entryToggled(it);
+    });
+}
+
+void ItemTree::showEnabled(QTreeWidgetItem* it)
+{
+    const QJsonObject o = QJsonObject::fromVariantMap(it->data(0, Qt::UserRole).toMap());
+    const bool on = ToolbarBuilder::isEnabled(o);
+    QSignalBlocker block(it->treeWidget());
+    if (DisplayConfig::expert()) {   // the check box only in expert mode
+        it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
+        it->setCheckState(0, on ? Qt::Checked : Qt::Unchecked);
+        it->setToolTip(0, on ? tr("On: uncheck to leave this entry out (it stays here)")
+                             : tr("Off: left out of the menu or toolbar; check to use it again"));
+    } else {
+        it->setFlags(it->flags() & ~Qt::ItemIsUserCheckable);
+        it->setData(0, Qt::CheckStateRole, QVariant());   // no check box drawn
+        it->setToolTip(0, on ? QString() : tr("Off: left out of the menu or toolbar (Expert mode in Preferences > "
+                                              "Appearance shows the switches)"));
+    }
+    const QColor off = it->treeWidget() ? it->treeWidget()->palette().color(QPalette::Disabled, QPalette::Text) : QColor(Qt::gray);
+    for (int c = 0; c < it->columnCount(); ++c) {
+        QFont f = it->font(c);
+        f.setStrikeOut(!on);
+        it->setFont(c, f);
+        it->setForeground(c, on ? QBrush() : QBrush(off));
+    }
 }
 
 // Advertising our format makes the view show its normal drop indicator (above / below / onto a menu).
@@ -265,7 +305,9 @@ ToolbarEditor::ToolbarEditor(QWidget* parent)
                              "(at the start of a line or after a blank, not inside quotes).\n"
                              "A program with its arguments also works: echo.exe {F!}  (on the PATH, or its full path).\n"
                              "Codes for the selection: {f} the first file, {F} all files, {d} {D} folders, {o} {O} both;\n"
-                             "{f!} needs one (else nothing runs), {f?} may be missing."));
+                             "{f!} needs one (else nothing runs), {f?} may be missing.")
+                          + u'\n' + CommandCompleter::hint());
+    CommandCompleter::attach(m_itemCmd);
     m_itemCmdStatus = new QLabel;
     m_itemCmdStatus->setObjectName("commandStatus");
     m_itemCmdStatus->setWordWrap(true);
@@ -317,6 +359,7 @@ ToolbarEditor::ToolbarEditor(QWidget* parent)
     connect(clearIcon, &QToolButton::clicked, this, [this] { m_icon->clear(); applyItemEdit(); });
     connect(m_icon, &QLineEdit::textChanged, this, &ToolbarEditor::showIconState);
     m_shortcut = new QKeySequenceEdit;
+    m_shortcut->setObjectName("shortcutEdit");
     auto* clearShortcut = new QToolButton;
     clearShortcut->setText(tr("Clear"));
     m_shortcutRow = new QWidget;   // a widget, so the whole row can be hidden with setRowVisible
@@ -679,6 +722,7 @@ QTreeWidgetItem* ToolbarEditor::makeItem(const QJsonObject& obj)
     if (isMenu(o)) f |= Qt::ItemIsDropEnabled;   // only menus can contain other items
     it->setFlags(f);
     refreshItemText(it);
+    ItemTree::showEnabled(it);
     return it;
 }
 
@@ -731,7 +775,7 @@ void ToolbarEditor::refreshItemText(QTreeWidgetItem* it)
         const QString id = o.value("command").toString();
         const Command* c = CommandRegistry::leadCommand(id);   // also one-line commands and multi-line functions
         const QString label = o.value("label").toString();
-        const bool program = c && c->id == QLatin1String("item.exec");   // a program's command line: shown as typed
+        const bool program = c && c->id == QLatin1String(Cmd::ItemExec);   // a program's command line: shown as typed
         text = label.isEmpty() ? (c && !program ? c->text : id.section(u'\n', 0, 0)) : label;
         if (c && CommandRegistry::isFunction(id)) {
             QList<CommandRegistry::FunctionLine> lines;
@@ -740,6 +784,7 @@ void ToolbarEditor::refreshItemText(QTreeWidgetItem* it)
         }
         if (!c) text += tr("   \u26a0 unknown command");
         shortcut = QKeySequence(o.value("shortcut").toString()).toString(QKeySequence::NativeText);
+        if (!shortcut.isEmpty() && !ToolbarBuilder::isKeyEnabled(o)) shortcut = tr("%1 (off)").arg(shortcut);
         icon = Icons::get(o.value("icon").toString());
         if (icon.isNull() && c) icon = Icons::get(c->iconName);
         tip = commandText(o);   // the action name, with its arguments
@@ -885,26 +930,13 @@ QToolButton* ToolbarEditor::codesButton(QPlainTextEdit* edit, QWidget* parent)
     b->setPopupMode(QToolButton::InstantPopup);
     auto* m = new QMenu(b);
     m->setObjectName("commandCodesMenu");
-    const QList<QPair<QString, QString>> codes{
-        {"{f!}", tr("The first selected file")},
-        {"{F!}", tr("All selected files")},
-        {"{d!}", tr("The first selected folder")},
-        {"{D!}", tr("All selected folders")},
-        {"{o!}", tr("The first selected file or folder")},
-        {"{O!}", tr("All selected files and folders")},
-        {},
-        {"{f?}", tr("The first selected file, if there is one")},
-        {"{F?}", tr("All selected files, if there are any")},
-        {"{d?}", tr("The first selected folder, if there is one")},
-        {"{D?}", tr("All selected folders, if there are any")},
-        {"{o?}", tr("The first selected file or folder, if there is one")},
-        {"{O?}", tr("All selected files and folders, if there are any")},
-    };
-    for (const auto& c : codes) {
-        if (c.first.isEmpty()) { m->addSeparator(); continue; }
-        QAction* a = m->addAction(QStringLiteral("%1\t%2").arg(c.first, c.second));
-        a->setData(c.first);
-        QObject::connect(a, &QAction::triggered, edit, [edit, code = c.first] {
+    QChar sign;
+    for (const CommandRegistry::SelectionCode& c : CommandRegistry::selectionCodes()) {
+        if (!sign.isNull() && c.code.at(2) != sign) m->addSeparator();   // the required ones, then the optional ones
+        sign = c.code.at(2);
+        QAction* a = m->addAction(QStringLiteral("%1\t%2").arg(c.code, c.description));
+        a->setData(c.code);
+        QObject::connect(a, &QAction::triggered, edit, [edit, code = c.code] {
             QTextCursor cur = edit->textCursor();
             const QString before = cur.block().text().left(cur.positionInBlock());
             cur.insertText((before.isEmpty() || before.endsWith(u' ') ? QString() : QStringLiteral(" ")) + code);
@@ -1086,21 +1118,30 @@ QWidget* ToolbarEditor::buildShortcutsPage()
     m_keyRemove = new QPushButton(tr("Delete"));
     m_keyRemove->setObjectName("shortcutRemove");
     m_keyRemove->setToolTip(tr("A key without a button goes; a button or menu entry only loses its key"));
+    m_keyClone = new QPushButton(tr("Clone..."));
+    m_keyClone->setObjectName("shortcutClone");
+    m_keyClone->setToolTip(tr("A new key without a button for the same command: choose its key in the Command Editor"));
     row->addWidget(add);
     row->addWidget(m_keyEdit);
+    row->addWidget(m_keyClone);
     row->addWidget(m_keyRemove);
     row->addStretch(1);
     lay->addLayout(row);
     auto updateButtons = [this] {
         const bool on = m_keys->currentItem() && !m_keys->currentItem()->isHidden();
         m_keyEdit->setEnabled(on);
+        m_keyClone->setEnabled(on);
         m_keyRemove->setEnabled(on);
     };
     connect(m_keys, &QTreeWidget::currentItemChanged, this, updateButtons);
     connect(add, &QPushButton::clicked, this, [this] { newShortcut(); });
     connect(m_keyEdit, &QPushButton::clicked, this, [this] { editShortcut(m_keys->currentItem()); });
+    connect(m_keyClone, &QPushButton::clicked, this, [this] { cloneShortcut(m_keys->currentItem()); });
     connect(m_keyRemove, &QPushButton::clicked, this, [this] { removeShortcut(m_keys->currentItem()); });
     connect(m_keys, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* it) { editShortcut(it); });
+    connect(m_keys, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* row, int column) {
+        if (column == 0) setShortcutEnabled(row, row->checkState(0) == Qt::Checked);
+    });
     updateButtons();
     return page;
 }
@@ -1113,7 +1154,13 @@ void ToolbarEditor::showShortcuts()
 
 namespace {
 // one key: of a toolbar button / menu entry (bar + path) or of a key without a button (hotkey >= 0)
-struct KeyRow { QString key, portable, action, command, where, bar, path; int hotkey = -1; };
+struct KeyRow {
+    QString key, portable, action, command, where, bar, path;
+    int hotkey = -1;
+    bool keyOn = true;     // the row's check box: a key without a button not "disabled", a button's key not "keyDisabled"
+    bool entryOn = true;   // the button or menu entry itself is on
+    bool active() const { return keyOn && entryOn; }   // the key works (only these can clash)
+};
 
 QString actionName(const QJsonObject& o)
 {
@@ -1121,7 +1168,7 @@ QString actionName(const QJsonObject& o)
     QString action = o.value("label").toString();
     if (action.isEmpty()) {
         const Command* c = CommandRegistry::leadCommand(id);
-        action = c && c->id != QLatin1String("item.exec") ? c->text : id.section(u'\n', 0, 0).trimmed();
+        action = c && c->id != QLatin1String(Cmd::ItemExec) ? c->text : id.section(u'\n', 0, 0).trimmed();
     }
     action.remove(u'&');
     return action;
@@ -1142,36 +1189,47 @@ QList<KeyRow> keyRows(const QJsonObject& cfg)
         r.action = actionName(o);
         r.command = command;
         r.where = where;
+        r.entryOn = ToolbarBuilder::isEnabled(o);
+        r.keyOn = ToolbarBuilder::isKeyEnabled(o);
         return r;
     };
-    std::function<void(const QJsonArray&, const QString&, const QString&, const QString&)> walk;
-    walk = [&](const QJsonArray& items, const QString& bar, const QString& where, const QString& prefix) {
+    std::function<void(const QJsonArray&, const QString&, const QString&, const QString&, bool)> walk;
+    walk = [&](const QJsonArray& items, const QString& bar, const QString& where, const QString& prefix, bool menuOn) {
         for (int i = 0; i < items.size(); ++i) {
             const QJsonObject o = items[i].toObject();
             const QString path = prefix.isEmpty() ? QString::number(i) : prefix + '/' + QString::number(i);
             if (isMenu(o)) {
                 QString label = o.value("label").toString();
                 label.remove(u'&');
-                walk(o.value("items").toArray(), bar, where + QStringLiteral(" > ") + label, path);
+                walk(o.value("items").toArray(), bar, where + QStringLiteral(" > ") + label, path,
+                     menuOn && ToolbarBuilder::isEnabled(o));   // a menu switched off: all of its entries
                 continue;
             }
             if (auto r = rowFor(o, where)) {
                 r->bar = bar;
                 r->path = path;
+                r->entryOn = r->entryOn && menuOn;
                 rows << *r;
             }
         }
     };
     for (const QJsonValue& v : cfg.value("toolbars").toArray()) {
         const QJsonObject b = v.toObject();
-        walk(b.value("items").toArray(), b.value("id").toString(), b.value("title").toString(), QString());
+        walk(b.value("items").toArray(), b.value("id").toString(), b.value("title").toString(), QString(), true);
     }
     const QJsonArray keys = cfg.value("hotkeys").toArray();
     for (int i = 0; i < keys.size(); ++i)
         if (auto r = rowFor(keys[i].toObject(), QObject::tr("No button"))) {
             r->hotkey = i;
+            r->keyOn = r->entryOn;   // a key without a button: its "disabled" is the key's switch
+            r->entryOn = true;
             rows << *r;
         }
+    // the context menus' entries: bar "@<menu id>" (they come after the toolbars: a toolbar key wins)
+    const QJsonObject menus = cfg.value("contextMenus").toObject();
+    for (const QString& id : ContextMenu::menuIds())
+        walk(menus.value(id).toObject().value("items").toArray(), QStringLiteral("@") + id,
+             QObject::tr("Context menu: %1").arg(ContextMenu::menuTitle(id)), QString(), true);
     return rows;
 }
 } // namespace
@@ -1182,7 +1240,7 @@ QStringList ToolbarEditor::keyUsers(const QJsonObject& cfg, const QString& porta
     const QString want = QKeySequence(portableKey).toString(QKeySequence::PortableText);
     QStringList out;
     for (const KeyRow& r : keyRows(cfg)) {
-        if (r.portable != want) continue;
+        if (r.portable != want || !r.active()) continue;   // keys switched off clash with nothing
         if (r.hotkey >= 0 ? r.hotkey == skipHotkey : (r.bar == skipBar && r.path == skipPath)) continue;
         out << r.action + QStringLiteral(" (") + r.where + u')';
     }
@@ -1193,7 +1251,8 @@ void ToolbarEditor::fillShortcuts()
 {
     const QList<KeyRow> rows = keyRows(currentConfig());   // includes edits not saved yet
     QHash<QString, QStringList> uses;   // key -> where it is used
-    for (const KeyRow& r : rows) uses[r.portable] << r.action + QStringLiteral(" (") + r.where + ')';
+    for (const KeyRow& r : rows)
+        if (r.active()) uses[r.portable] << r.action + QStringLiteral(" (") + r.where + ')';
 
     // keep the selected row selected
     const QTreeWidgetItem* cur = m_keys->currentItem();
@@ -1217,7 +1276,28 @@ void ToolbarEditor::fillShortcuts()
             f.setItalic(true);
             it->setFont(3, f);
         }
-        if (uses.value(r.portable).size() > 1) {
+        // the check box: the key on or off (the entry stays); grey when the key does nothing
+        if (DisplayConfig::expert()) {
+            it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
+            it->setCheckState(0, r.keyOn ? Qt::Checked : Qt::Unchecked);
+            it->setToolTip(0, !r.entryOn ? tr("The button or menu entry is switched off, so its key does nothing")
+                              : r.keyOn ? tr("On: uncheck to switch the key off (it is kept)")
+                                        : tr("Off: the key does nothing; check to use it again"));
+        } else if (!r.active()) {   // no check box; grey below
+            it->setToolTip(0, !r.entryOn ? tr("The button or menu entry is switched off, so its key does nothing")
+                                         : tr("Off: the key does nothing (Expert mode in Preferences > Appearance "
+                                              "shows the switches)"));
+        }
+        if (!r.active()) {
+            const QColor grey = m_keys->palette().color(QPalette::Disabled, QPalette::Text);
+            for (int c = 0; c < 4; ++c) {
+                it->setForeground(c, grey);
+                QFont f = it->font(c);
+                f.setStrikeOut(true);
+                it->setFont(c, f);
+            }
+        }
+        if (r.active() && uses.value(r.portable).size() > 1) {
             conflictKeys.insert(r.portable);
             QStringList others = uses.value(r.portable);
             others.removeOne(r.action + QStringLiteral(" (") + r.where + ')');
@@ -1251,14 +1331,31 @@ ButtonEditDialog* ToolbarEditor::newShortcut()
 
 ButtonEditDialog* ToolbarEditor::editShortcut(QTreeWidgetItem* row)
 {
-    const QString bar = row ? row->data(0, Qt::UserRole).toString() : QString();
-    const QString path = row ? row->data(0, Qt::UserRole + 1).toString() : QString();
-    const int hotkey = row ? row->data(0, Qt::UserRole + 3).toInt() : -1;
-    const bool isNew = !row;
+    return openShortcut(row, false);
+}
+
+ButtonEditDialog* ToolbarEditor::cloneShortcut(QTreeWidgetItem* row)
+{
+    return row ? openShortcut(row, true) : nullptr;
+}
+
+// The entry of `row` (none: a new key); clone: a new key without a button with the row's command and name
+ButtonEditDialog* ToolbarEditor::openShortcut(QTreeWidgetItem* row, bool clone)
+{
+    QString bar = row ? row->data(0, Qt::UserRole).toString() : QString();
+    QString path = row ? row->data(0, Qt::UserRole + 1).toString() : QString();
+    int hotkey = row ? row->data(0, Qt::UserRole + 3).toInt() : -1;
+    if (bar.startsWith(u'@')) {   // a context menu entry: edited on the Context Menus tab
+        m_tabs->setCurrentWidget(m_contextPage);
+        if (m_contextPage->selectEntry(bar.mid(1), path))
+            if (auto* key = m_contextPage->findChild<QWidget*>("contextShortcut")) key->setFocus();
+        return nullptr;
+    }
     QJsonObject item;
-    if (isNew) {
+    if (!row) {
         item = QJsonObject();
     } else if (hotkey >= 0) {
+        if (hotkey >= m_hotkeys.size()) return nullptr;
         item = m_hotkeys.at(hotkey).toObject();
     } else {
         m_tabs->blockSignals(true);   // stays on this tab; the entry is found through the Toolbars tab
@@ -1267,6 +1364,16 @@ ButtonEditDialog* ToolbarEditor::editShortcut(QTreeWidgetItem* row)
         if (!found || !m_tree->currentItem()) return nullptr;
         item = itemObj(m_tree->currentItem());
     }
+    if (clone) {   // the command (and its name) only: the copy needs a key of its own
+        QJsonObject copy;
+        for (const char* k : {"command", "args", "label"})
+            if (item.contains(k)) copy[k] = item.value(k);
+        item = copy;
+        bar.clear();
+        path.clear();
+        hotkey = -1;
+    }
+    const bool isNew = !row || clone;
     const auto kind = isNew || hotkey >= 0 ? ButtonEditDialog::Kind::Key : ButtonEditDialog::Kind::Button;
     auto* dlg = new ButtonEditDialog(nullptr, item, kind, this);
     dlg->setAttribute(Qt::WA_DeleteOnClose);
@@ -1303,9 +1410,46 @@ ButtonEditDialog* ToolbarEditor::editShortcut(QTreeWidgetItem* row)
     return dlg;
 }
 
+void ToolbarEditor::setShortcutEnabled(QTreeWidgetItem* row, bool on)
+{
+    if (!row) return;
+    if (const QString bar = row->data(0, Qt::UserRole).toString(); bar.startsWith(u'@')) {
+        m_contextPage->setKeyEnabled(bar.mid(1), row->data(0, Qt::UserRole + 1).toString(), on);
+        QTimer::singleShot(0, this, [this] { fillShortcuts(); });
+        return;
+    }
+    const int hotkey = row->data(0, Qt::UserRole + 3).toInt();
+    if (hotkey >= 0) {   // a key without a button: the whole entry
+        if (hotkey >= m_hotkeys.size()) return;
+        QJsonObject o = m_hotkeys.at(hotkey).toObject();
+        if (ToolbarBuilder::isEnabled(o) == on) return;
+        ToolbarBuilder::setEnabled(o, on);
+        m_hotkeys[hotkey] = o;
+    } else {             // a button or menu entry: only its key
+        m_tabs->blockSignals(true);
+        const bool found = selectItem(row->data(0, Qt::UserRole).toString(), row->data(0, Qt::UserRole + 1).toString());
+        m_tabs->blockSignals(false);
+        if (!found || !m_tree->currentItem()) return;
+        QTreeWidgetItem* it = m_tree->currentItem();
+        QJsonObject o = itemObj(it);
+        if (ToolbarBuilder::isKeyEnabled(o) == on) return;
+        ToolbarBuilder::setKeyEnabled(o, on);
+        it->setData(0, Qt::UserRole, o.toVariantMap());
+        refreshItemText(it);
+        onItemSelected();
+    }
+    QTimer::singleShot(0, this, [this] { fillShortcuts(); });   // not inside the click on the row being replaced
+}
+
 void ToolbarEditor::removeShortcut(QTreeWidgetItem* row)
 {
     if (!row) return;
+    if (const QString bar = row->data(0, Qt::UserRole).toString(); bar.startsWith(u'@')) {
+        if (m_contextPage->selectEntry(bar.mid(1), row->data(0, Qt::UserRole + 1).toString()))
+            if (auto* key = m_contextPage->findChild<QKeySequenceEdit*>("contextShortcut")) key->clear();   // the entry stays
+        fillShortcuts();
+        return;
+    }
     const int hotkey = row->data(0, Qt::UserRole + 3).toInt();
     if (hotkey >= 0) {
         if (hotkey < m_hotkeys.size()) m_hotkeys.removeAt(hotkey);

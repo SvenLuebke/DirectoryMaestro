@@ -220,7 +220,7 @@ QMenu* bookmarkMenu(Window* l, QWidget* parent)
     m->addSeparator();
     QAction* edit = m->addAction(Icons::get("network-server"), QObject::tr("Edit SFTP Bookmarks..."));
     edit->setObjectName("editServerBookmarks");
-    QObject::connect(edit, &QAction::triggered, l, [l] { l->runCommand("nav.connect", {}); });
+    QObject::connect(edit, &QAction::triggered, l, [l] { l->runCommand(Cmd::NavConnect, {}); });
     return m;
 }
 
@@ -249,41 +249,43 @@ QList<QAction*> bookmarkActions(Window* l, QObject* parent)
 
 void addBookmarkEntries(QMenu* m, Window* l) { m->addActions(bookmarkActions(l, m)); }
 
-void registerCommands()
+} // namespace RemoteUi
+
+// ------------------------------------------------------------------ command handlers (see CommandList.h)
+
+// without arguments: the bookmark dialog; {"url": ...} or {"bookmark": name} connect straight away
+void CmdRun::NavConnect(Window* l, Args args)
 {
-    // without arguments: the bookmark dialog; {"url": ...} or {"bookmark": name} connect straight away
-    CommandRegistry::instance().add({"nav.connect", QObject::tr("Connect to Server..."), "network-server", false,
-        [](Window* l, const QVariantMap& args) {
-            FilePane* p = l->source();
-            if (!p) return;
-            QString url = args.value("url").toString();
-            const QString name = args.value("bookmark").toString();
-            if (url.isEmpty() && !name.isEmpty()) {
-                for (const Bookmark& b : bookmarks())
-                    if (b.name.compare(name, Qt::CaseInsensitive) == 0) url = b.url;
-                if (url.isEmpty()) { l->showMessage(QObject::tr("No SFTP bookmark called \"%1\"").arg(name)); return; }
-            }
-            if (url.isEmpty()) {
-                ConnectDialog dlg(l);
-                if (p->isServer()) dlg.setUrl(p->path());
-                if (dlg.exec() != QDialog::Accepted) return;
-                url = dlg.url();
-            }
-            connectTo(l, url);
-        }});
-    // the bookmarks as a menu (below the toolbar button that was pressed, else at the mouse)
-    CommandRegistry::instance().add({"nav.serverBookmarks", QObject::tr("SFTP Bookmarks"), "folder-remote", false,
-        [](Window* l, const QVariantMap&) {
-            QMenu* m = bookmarkMenu(l, l);
-            m->setAttribute(Qt::WA_DeleteOnClose);
-            if (g_menuHook) { g_menuHook(m); m->deleteLater(); return; }
-            QPoint at = QCursor::pos();
-            if (auto* b = qobject_cast<QToolButton*>(QApplication::widgetAt(at))) at = b->mapToGlobal(b->rect().bottomLeft());
-            m->popup(at);
-        }});
+    using namespace RemoteUi;
+    FilePane* p = l->source();
+    if (!p) return;
+    QString url = args.value("url").toString();
+    const QString name = args.value("bookmark").toString();
+    if (url.isEmpty() && !name.isEmpty()) {
+        for (const Bookmark& b : bookmarks())
+            if (b.name.compare(name, Qt::CaseInsensitive) == 0) url = b.url;
+        if (url.isEmpty()) { l->showMessage(QObject::tr("No SFTP bookmark called \"%1\"").arg(name)); return; }
+    }
+    if (url.isEmpty()) {
+        ConnectDialog dlg(l);
+        if (p->isServer()) dlg.setUrl(p->path());
+        if (dlg.exec() != QDialog::Accepted) return;
+        url = dlg.url();
+    }
+    connectTo(l, url);
 }
 
-} // namespace RemoteUi
+// the bookmarks as a menu (below the toolbar button that was pressed, else at the mouse)
+void CmdRun::NavServerBookmarks(Window* l, Args)
+{
+    using namespace RemoteUi;
+    QMenu* m = bookmarkMenu(l, l);
+    m->setAttribute(Qt::WA_DeleteOnClose);
+    if (g_menuHook) { g_menuHook(m); m->deleteLater(); return; }
+    QPoint at = QCursor::pos();
+    if (auto* b = qobject_cast<QToolButton*>(QApplication::widgetAt(at))) at = b->mapToGlobal(b->rect().bottomLeft());
+    m->popup(at);
+}
 
 // ------------------------------------------------------------------ dialog
 

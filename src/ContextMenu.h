@@ -18,6 +18,7 @@ class QWidget;
 //           all must hold, else the entry is left out
 //   "patterns": "*.txt;*.md"   only when every item's name matches one
 //   "id": the entry's object name (default: the command)
+//   "disabled": true   the entry is left out (kept in the file; the editor's check box)
 // "{target}" / "{targets}" in an argument stand for the item(s) the menu is for (the folder for the
 // empty space, the drive's root for a drive button).
 // The own menus ("files", "background", "drive") may say "explorer": false to never show the Explorer
@@ -39,6 +40,10 @@ void showForDrive(Window* l, const QString& root, bool native = true);   // righ
 // the "folderTree" menu; its entries get the folder as {target}. A drive's root gets the drive menu.
 void showForTreeFolder(Window* l, const QString& path, bool native = true);
 QMenu* buildForDrive(Window* l, const QString& root, QWidget* parent);  // Directory Maestro's own drive menu
+// The entries' keys ("shortcut", as in toolbar items) as actions of the window: the key runs the entry for
+// what the menu would be for now (Files: the selection; Tab: the current tab; the others: the current
+// folder), only when its "when" holds. A toolbar or menu entry with the same key wins.
+void registerKeys(Window* l);
 void exec(QMenu* m);    // shows the menu at the cursor (or hands it to the test hook), then deletes it
 
 // Tests: receives the menu instead of it being shown (QMenu::exec would block).

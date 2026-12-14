@@ -103,6 +103,7 @@
 #include <QTextBlock>
 #include <QMessageBox>
 #include <QFileSystemModel>
+#include <QTreeView>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
@@ -225,6 +226,8 @@ int main(int argc, char** argv)
     QApplication::setOrganizationName("dirmaestro-test");
     QApplication::setApplicationName("dirmaestro-display-test");
     QStandardPaths::setTestModeEnabled(true);   // never touch the real user's config or settings
+    // Linux: the trash lives in the data folder, and moving to the trash fails while that folder is missing
+    QDir().mkpath(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation));
     QDir(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)).removeRecursively();
     QSettings().clear();
     CommandRegistry::instance().registerBuiltins();
@@ -304,7 +307,7 @@ int main(int argc, char** argv)
         CHECK(d.mouseAction("folder", "middle").command == "item.openInNewTab");
         CHECK(d.mouseAction("tab", "middle").command == "tab.close");
         CHECK(d.mouseAction("file", "right").command == "item.contextMenu");
-        CHECK(d.mouseAction("empty", "right").command.isEmpty());   // no menu on empty space
+        CHECK(d.mouseAction("empty", "right").command == "folder.contextMenu");   // the folder's menu on empty space
         // the new "mouse" section wins over the old "doubleClick" one
         const DisplayConfig m = DisplayConfig::fromJson(QJsonDocument::fromJson(
             R"({"doubleClick":{"file":"nav.up"},"mouse":{"file":{"double":"item.openInDest","right":{"command":"nav.goto","args":{"path":"/"}}}}})").object());
@@ -478,10 +481,10 @@ int main(int argc, char** argv)
         ancient["configVersion"] = 17;
         CHECK(ToolbarBuilder::saveConfigTo(dir, ancient));
         const QJsonObject reset = ToolbarBuilder::loadConfig();
-        CHECK(reset["configVersion"].toInt() == 38 && reset["toolbars"] == ToolbarBuilder::defaultConfig()["toolbars"]);
+        CHECK(reset["configVersion"].toInt() == 39 && reset["toolbars"] == ToolbarBuilder::defaultConfig()["toolbars"]);
         CHECK(QFile::exists(dir + "/setup.json.v17.bak") && QFile::exists(dir + "/toolbar_buttons.json.v17.bak"));
         CHECK(readObj(dir + "/toolbar_buttons.json.v17.bak")["title"] == "My Buttons");
-        CHECK(readObj(dir + "/setup.json")["configVersion"].toInt() == 38);   // saved: only once
+        CHECK(readObj(dir + "/setup.json")["configVersion"].toInt() == 39);   // saved: only once
         CHECK(ToolbarBuilder::saveConfigTo(dir, m));
         CHECK(ToolbarBuilder::loadConfig()["toolbars"] == m["toolbars"]);
         CHECK(readObj(dir + "/toolbar_buttons.json")["title"] == "My Buttons");
@@ -935,11 +938,12 @@ int main(int argc, char** argv)
         CHECK(entries.contains("item.openInNewTab") && entries.contains("item.openInDest"));
         CHECK(entries.contains("file.getFolderSize"));
 
-        // on empty space: no menu by default
+        // on empty space: the folder's menu (New Folder, Paste, ...), the selection is cleared
         last = nullptr;
         QTest::mouseClick(v->viewport(), Qt::RightButton, {}, QPoint(40, v->viewport()->height() - 8));
-        CHECK(!last);
-        // the folder's menu is still there as a command (for users who bind it)
+        CHECK(last && entries.contains("file.newFolder") && p->selectedPaths().isEmpty());
+        // the same menu as a command
+        last = nullptr;
         l->runCommand("folder.contextMenu", {});
         CHECK(last && entries.contains("file.newFolder") && entries.contains("file.getFolderSize"));
         CHECK(QApplication::clipboard()->text() == QDir::toNativeSeparators(QDir::cleanPath(R + "/k")));
@@ -1707,6 +1711,15 @@ int main(int argc, char** argv)
                     dc.tooltipDelay = 700;
                     dc.applyGlobal();
                     CHECK(QApplication::style()->styleHint(QStyle::SH_ToolTip_WakeUpDelay) == 700);
+                    // expert mode: off by default, kept in the file, handed on by applyGlobal
+                    CHECK(!dc.expertMode && !DisplayConfig::expert());
+                    dc.expertMode = true;
+                    CHECK(DisplayConfig::fromJson(dc.toJson()).expertMode);
+                    dc.applyGlobal();
+                    CHECK(DisplayConfig::expert());
+                    dc.expertMode = false;
+                    dc.applyGlobal();
+                    CHECK(!DisplayConfig::expert());
                 }
                 // the text: what is wrong shows too (a missing icon file, an unknown command)
                 QJsonObject broken = BarMenu::item("buttons", refreshPath);
@@ -3460,19 +3473,24 @@ int main(int argc, char** argv)
         l->runCommand("Undo QUIET", {});
         CHECK(!QFileInfo::exists(O + "/fresh"));
         // New Folder with a path: the folders inside each other; Undo takes all the new ones back
-        l->runCommand("file.newFolder", {{"name", "deep\\x/ y "}});
+#ifdef Q_OS_WIN
+        const QString S = QStringLiteral("\\");   // \ separates on Windows (and /)
+#else
+        const QString S = QStringLiteral("/");     // elsewhere a \ is part of a name
+#endif
+        l->runCommand("file.newFolder", {{"name", "deep" + S + "x/ y "}});
         CHECK(QFileInfo(O + "/deep/x/y").isDir());
         CHECK(waitFor([&] { return p->selectedPaths() == QStringList{O + "/deep"}; }));   // the one in this folder
         l->runCommand("Undo QUIET", {});
         CHECK(!QFileInfo::exists(O + "/deep"));
         QDir().mkpath(O + "/part");   // there already: only the new levels go with Undo
-        l->runCommand("file.newFolder", {{"name", "part\\in\\most"}});
+        l->runCommand("file.newFolder", {{"name", "part" + S + "in" + S + "most"}});
         CHECK(QFileInfo(O + "/part/in/most").isDir());
         l->runCommand("Undo QUIET", {});
         CHECK(QFileInfo(O + "/part").isDir() && !QFileInfo::exists(O + "/part/in"));
         l->runCommand("file.newFolder", {{"name", "part"}});   // nothing new: a message, no Undo step
         CHECK(Undo::describe().isEmpty() || !Undo::describe().contains("part"));
-        l->runCommand("file.newFolder", {{"name", "a\\..\\b"}});   // no climbing out
+        l->runCommand("file.newFolder", {{"name", "a" + S + ".." + S + "b"}});   // no climbing out
         CHECK(!QFileInfo::exists(O + "/b") && !QFileInfo::exists(O + "/a"));
         QDir(O + "/part").removeRecursively();
         settle(100);
@@ -3898,9 +3916,11 @@ int main(int argc, char** argv)
 
         // kept in the config; Preferences > General > Path Aliases edits them
         DisplayConfig dc;
-        CHECK(!dc.pathAliases.isEmpty() && dc.pathAliases.first().first == "home");
-        dc.pathAliases = {{"w", "~/work"}};
+        CHECK(!dc.pathAliases.isEmpty() && dc.pathAliases.first().name == "home");
+        dc.pathAliases = {{"w", "~/work"}, {"old", "~/old", false}};   // the second switched off
         CHECK(DisplayConfig::fromJson(dc.toJson()).pathAliases == dc.pathAliases);
+        CHECK(dc.toJson().value("aliases").toArray().at(1).toObject().value("disabled").toBool()
+              && !dc.toJson().value("aliases").toArray().at(0).toObject().contains("disabled"));
         dc.pathAliases.clear();
         CHECK(DisplayConfig::fromJson(dc.toJson()).pathAliases.isEmpty());   // all removed stays removed
         CHECK(DisplayConfig::fromJson(QJsonObject()).pathAliases == DisplayConfig::defaultPathAliases());
@@ -3915,8 +3935,27 @@ int main(int argc, char** argv)
             table->item(r, 1)->setText(QDir::toNativeSeparators(P + "/Projects"));
             dlg.apply();
         }
-        CHECK(DisplayConfig::load().pathAliases.last() == qMakePair(QString("proj"), P + "/Projects"));
+        CHECK(DisplayConfig::load().pathAliases.last() == (DisplayConfig::PathAlias{"proj", P + "/Projects"}));
         CHECK(PathAliases::resolve("proj/maestro") == P + "/Projects/maestro");
+        {   // unchecked: kept in the list, unknown to the path field. The check boxes are there in expert
+            // mode only: ticked here, the alias switched off, and expert mode off again before Apply
+            PreferencesDialog dlg;
+            dlg.showPage("aliases");
+            auto* table = dlg.findChild<QTableWidget*>("aliasTable");
+            auto* expert = dlg.findChild<QCheckBox*>("expertMode");
+            CHECK(table && expert && !expert->isChecked());
+            QTableWidgetItem* it = table ? table->item(table->rowCount() - 1, 0) : nullptr;
+            CHECK(it && !it->data(Qt::CheckStateRole).isValid());   // no check box
+            if (expert) expert->setChecked(true);
+            CHECK(it && (it->flags() & Qt::ItemIsUserCheckable) && it->checkState() == Qt::Checked);
+            if (it) it->setCheckState(Qt::Unchecked);
+            if (expert) expert->setChecked(false);
+            CHECK(it && !it->data(Qt::CheckStateRole).isValid() && it->toolTip().contains("Off"));   // grey, no box
+            dlg.apply();
+        }
+        CHECK(!DisplayConfig::load().expertMode);
+        CHECK(DisplayConfig::load().pathAliases.last() == (DisplayConfig::PathAlias{"proj", P + "/Projects", false}));
+        CHECK(PathAliases::resolve("proj/maestro") != P + "/Projects/maestro");
         {
             PreferencesDialog dlg;
             dlg.findChild<QPushButton*>("aliasDefaults")->click();
@@ -4089,7 +4128,7 @@ int main(int argc, char** argv)
             QJsonObject cfg = ToolbarBuilder::defaultConfig();
             ToolbarBuilder::setCommandShortcut(cfg, "tab.new", "Ctrl+N");
             CHECK(ToolbarBuilder::commandShortcut(cfg, "tab.new") == "Ctrl+N");
-            CHECK(ToolbarBuilder::commandShortcut(cfg, "file.newFolder").isEmpty());
+            CHECK(ToolbarBuilder::commandShortcut(cfg, "file.newFolder") == "F7");   // its key without a button stays
             ToolbarBuilder::setCommandShortcut(cfg, "tab.new", "");
             CHECK(ToolbarBuilder::commandShortcut(cfg, "tab.new").isEmpty());
         }
@@ -4963,8 +5002,9 @@ int main(int argc, char** argv)
         CHECK(iv->rowsLayout() && !iv->gridSize().isValid() && iv->spacing() == 12);   // gap 16 - 4
         auto rect = [&](const QString& name) { return iv->visualRect(rowByName(v, v->rootIndex(), name)); };
         // the shapes are read in the background, then the rows are laid out again
-        CHECK(waitFor([&] { return rect("a_wide.png").width() == 384 + 4 && rect("c_portrait.png").width() == 85 + 4; }));
-        CHECK(rect("b_landscape.png").width() == 192 + 4);
+        // (all of them: a preview that came before the header is corrected one layout later)
+        CHECK(waitFor([&] { return rect("a_wide.png").width() == 384 + 4 && rect("c_portrait.png").width() == 85 + 4
+                             && rect("b_landscape.png").width() == 192 + 4; }));
         CHECK(rect("d_square.png").width() == 128 + 4);
         CHECK(rect("e_pano.png").width() == 3 * 128 + 4);    // within 3:1
         // folders and files without a preview: as wide as their icon without its transparent border, once
@@ -5579,7 +5619,7 @@ int main(int argc, char** argv)
             CHECK(SettingsSets::switchTo("toolbars", "Old", &err));
             const QJsonObject live = ToolbarBuilder::loadConfig();
             CHECK(live["toolbars"] == ToolbarBuilder::defaultConfig()["toolbars"]);
-            CHECK(live["configVersion"].toInt() == 38);
+            CHECK(live["configVersion"].toInt() == 39);
             CHECK(SettingsSets::switchTo("toolbars", before, &err));
             CHECK(SettingsSets::remove("toolbars", "Old", &err));
             CHECK(commandsOf(ToolbarBuilder::loadConfig(), "View").contains("view.details"));
@@ -5855,7 +5895,15 @@ int main(int argc, char** argv)
         QStringList entries;
         InternalCommands::setMenuHook([&](QMenu* m) { for (QAction* a : m->actions()) if (!a->isSeparator()) entries << a->text(); m->deleteLater(); });
         l->runCommand("app.adminMode", {});
-        CHECK(entries.size() >= 4 && entries.at(0) == "Administrator Mode for 2 minutes" && entries.contains("Change Durations..."));
+        if (Platform::isElevated()) {
+            // already administrator (GitHub's Windows machines run so): a message instead of the menu
+            bool said = false;
+            for (QStatusBar* sb : l->findChildren<QStatusBar*>())
+                said = said || sb->currentMessage().contains("already runs as administrator");
+            CHECK(entries.isEmpty() && said);
+        } else {
+            CHECK(entries.size() >= 4 && entries.at(0) == "Administrator Mode for 2 minutes" && entries.contains("Change Durations..."));
+        }
         // the administrator copy: a red note with the time left, in the title too, and it ends by itself
         auto* label = l->findChild<QLabel*>("adminLabel");
         CHECK(label && label->isHidden());
@@ -5934,7 +5982,7 @@ int main(int argc, char** argv)
             QJsonObject v34 = QJsonDocument::fromJson(R"({"configVersion":34,
                 "toolbars":[{"id":"menus","items":[{"label":"File","items":[{"command":"lister.new","shortcut":"Ctrl+N"}]}]}],
                 "display":{"windowTitle":"{dir} - mine"}})").object();
-            CHECK(ToolbarBuilder::migrateConfig(v34) && v34.value("configVersion").toInt() == 38);
+            CHECK(ToolbarBuilder::migrateConfig(v34) && v34.value("configVersion").toInt() == 39);
             const QString bars = QString::fromUtf8(QJsonDocument(v34.value("toolbars").toArray()).toJson(QJsonDocument::Compact));
             CHECK(!bars.contains("lister") && bars.contains(R"("command":"window.new")"));
             CHECK(v34.value("display").toObject().value("windowTitle") == "{dir} - mine");   // display settings stay
@@ -5943,7 +5991,7 @@ int main(int argc, char** argv)
             const QByteArray v37json = R"({"configVersion":37,"toolbars":[{"id":"menus","items":[{"type":"menu","label":"File","items":[
                 {"command":"window.new","shortcut":"Ctrl+N"},{"command":"file.newFolder","shortcut":"F7"}]}]}],"hotkeys":[]})";
             QJsonObject v37 = QJsonDocument::fromJson(v37json).object();
-            CHECK(ToolbarBuilder::migrateConfig(v37) && v37.value("configVersion").toInt() == 38);
+            CHECK(ToolbarBuilder::migrateConfig(v37) && v37.value("configVersion").toInt() == 39);
             CHECK(ToolbarBuilder::commandShortcut(v37, "window.new") == "Ctrl+Shift+N");
             CHECK(ToolbarBuilder::commandShortcut(v37, "file.newFolder") == "Ctrl+N");
             const QJsonArray hk = v37.value("hotkeys").toArray();
@@ -5951,7 +5999,7 @@ int main(int argc, char** argv)
             // the shipped configuration has the same keys
             const QJsonObject def = ToolbarBuilder::defaultConfig();
             CHECK(ToolbarBuilder::commandShortcut(def, "window.new") == "Ctrl+Shift+N" && ToolbarBuilder::commandShortcut(def, "file.newFolder") == "Ctrl+N");
-            CHECK(def.value("hotkeys").toArray() == hk);
+            CHECK(def.value("hotkeys").toArray().first() == hk.first());   // F7 first (more keys may follow)
             // keys the user chose stay: New Window on another key, or Ctrl+Shift+N taken
             QJsonObject own = QJsonDocument::fromJson(QByteArray(v37json).replace(R"("window.new","shortcut":"Ctrl+N")", R"("window.new","shortcut":"Ctrl+Alt+W")")).object();
             const QJsonArray ownBars = own.value("toolbars").toArray();
@@ -5959,6 +6007,17 @@ int main(int argc, char** argv)
             QJsonObject taken = QJsonDocument::fromJson(QByteArray(v37json).replace(R"("hotkeys":[])", R"("hotkeys":[{"command":"tab.new","shortcut":"Ctrl+Shift+N"}])")).object();
             CHECK(ToolbarBuilder::migrateConfig(taken) && ToolbarBuilder::commandShortcut(taken, "window.new") == "Ctrl+N"
                   && ToolbarBuilder::commandShortcut(taken, "file.newFolder") == "F7");
+        }
+        {   // 39: right-click on the empty space opens the folder's menu; "nothing" was the old default, a choice stays
+            const char* v38 = R"({"configVersion":38,"toolbars":[],"display":{"mouse":{"empty":{"right":{"command":""},"double":{"command":"nav.up"}}}}})";
+            QJsonObject old = QJsonDocument::fromJson(v38).object();
+            CHECK(ToolbarBuilder::migrateConfig(old));
+            const QJsonObject empty = old["display"].toObject()["mouse"].toObject()["empty"].toObject();
+            CHECK(empty["right"].toObject()["command"] == "folder.contextMenu" && empty["double"].toObject()["command"] == "nav.up");
+            QJsonObject chosen = QJsonDocument::fromJson(QByteArray(v38).replace(R"("right":{"command":""})", R"("right":{"command":"nav.up"})")).object();
+            CHECK(ToolbarBuilder::migrateConfig(chosen)
+                  && chosen["display"].toObject()["mouse"].toObject()["empty"].toObject()["right"].toObject()["command"] == "nav.up");
+            CHECK(DisplayConfig::defaults().mouseAction("empty", "right").command == "folder.contextMenu");
         }
         {   // 36: a Help menu with About at the end of the menu bar; F1 = Help where free; not twice
             QJsonObject v35 = QJsonDocument::fromJson(R"({"configVersion":35,"toolbars":[{"id":"menus","items":[
@@ -6254,6 +6313,28 @@ int main(int argc, char** argv)
         l->setActiveSide(0);
         CHECK(waitFor([&] { return same(tree->currentPath(), T + "/left"); }, 8000));
         tree->setFloating(false);
+#ifdef Q_OS_WIN
+        // a network drive not known to answer is greyed and can't be opened until the drive scan finds
+        // it (the first access to an unreachable share froze the window). Needs a mapped network drive:
+        // not on every machine (GitHub has none).
+        {
+            QAbstractItemModel* tm = tree->view()->model();
+            QModelIndex net;
+            for (int r = 0; r < tm->rowCount() && !net.isValid(); ++r)
+                if (Platform::isNetworkPath(tm->index(r, 0).data(QFileSystemModel::FilePathRole).toString())) net = tm->index(r, 0);
+            if (net.isValid()) {
+                const QString root = net.data(QFileSystemModel::FilePathRole).toString();
+                MountWatcher::instance().setVolumesForTest({});   // nothing answers
+                CHECK(!(tm->flags(net) & Qt::ItemIsEnabled) && !tm->hasChildren(net) && !tm->canFetchMore(net));
+                CHECK(net.data(Qt::ToolTipRole).toString().contains("not reachable"));
+                MountWatcher::instance().setVolumesForTest({{root, root.left(2), VolumeInfo::Network, {}}});   // it answers
+                CHECK((tm->flags(net) & Qt::ItemIsEnabled) && tm->hasChildren(net) && !net.data(Qt::ToolTipRole).toString().contains("not reachable"));
+                MountWatcher::instance().setVolumesForTest({}, false);
+            } else {
+                std::printf("  folder tree: no network drive here, waiting drives not checked\n");
+            }
+        }
+#endif
         // the window it is docked in closes: it moves to another one
         QPointer<FolderTreeWindow> moved = tree;
         l->close();

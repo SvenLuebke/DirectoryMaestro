@@ -1,3 +1,4 @@
+#include "ContextMenu.h"
 #include "Messages.h"
 #include "SftpUi.h"
 #include <QPointer>
@@ -249,7 +250,7 @@ QString ensureUserConfig()
     return settingsDir();
 }
 
-static constexpr int kConfigVersion = 38;      // raised for each change that saved configurations need too
+static constexpr int kConfigVersion = 39;      // raised for each change that saved configurations need too
 static constexpr int kMinConfigVersion = 35;   // older ones get the default toolbars (no step-by-step upgrade)
 
 static bool hasCommand(const QJsonArray& items, const QString& cmd)
@@ -353,36 +354,84 @@ static void setShortcutIfFree(QJsonObject& cfg, const QString& cmd, const QStrin
     });
 }
 
+// Every entry that can carry a key, in the order the window claims keys: the bars' buttons and menu
+// entries, the keys without a button, the context menus' entries. fn returns true to stop.
+static void forEachKeyed(QJsonObject& cfg, const std::function<bool(QJsonObject&)>& fn)
+{
+    if (forEachItem(cfg, fn)) return;
+    QJsonArray keys = cfg.value("hotkeys").toArray();
+    bool done = false;
+    for (int i = 0; i < keys.size() && !done; ++i) {
+        QJsonObject o = keys[i].toObject();
+        done = fn(o);
+        keys[i] = o;
+    }
+    if (cfg.contains("hotkeys")) cfg["hotkeys"] = keys;
+    if (done || !cfg.contains("contextMenus")) return;
+    QJsonObject menus = cfg.value("contextMenus").toObject();
+    for (const QString& id : ContextMenu::menuIds()) {
+        if (done || !menus.contains(id)) continue;
+        QJsonObject m = menus.value(id).toObject();
+        QJsonArray items = m.value("items").toArray();
+        done = forEachItem(items, fn);
+        m["items"] = items;
+        menus[id] = m;
+    }
+    cfg["contextMenus"] = menus;
+}
+
+// The key of the first entry running `cmd` that has one (switched-off entries and keys do not count)
 QString commandShortcut(const QJsonObject& config, const QString& cmd)
 {
     QJsonObject cfg = config;
     QString key;
-    forEachItem(cfg, [&](QJsonObject& o) {
+    forEachKeyed(cfg, [&](QJsonObject& o) {
         if (o.value("command").toString() != cmd || o.value("shortcut").toString().isEmpty()) return false;
+        if (!isActive(o) || !isKeyEnabled(o)) return false;
         key = o.value("shortcut").toString();
         return true;
     });
     return key;
 }
 
-// The key moves to the first item running `cmd` (added to the File menu if there is none); any other
-// item that had that key loses it, so the key means only this command. An empty key removes it.
+// The key goes to the entry whose key commandShortcut reports (a button, a key without a button or a
+// context menu entry); without one, to the first button or menu entry running `cmd` (added to the File
+// menu if there is none). Any other entry that had that key loses it, so the key means only this
+// command. An empty key removes it (a key without a button goes as a whole).
 void setCommandShortcut(QJsonObject& cfg, const QString& cmd, const QString& key)
 {
     const QKeySequence want(key);
-    bool first = true;
-    forEachItem(cfg, [&](QJsonObject& o) {
+    bool placed = false;
+    if (commandShortcut(cfg, cmd).isEmpty() && !key.isEmpty())   // no key yet: the first button or menu entry
+        forEachItem(cfg, [&](QJsonObject& o) {
+            if (o.value("command").toString() != cmd || o.contains("type")) return false;
+            o["shortcut"] = key;
+            o.remove("keyDisabled");
+            placed = true;
+            return true;
+        });
+    const bool hasKey = !placed;
+    forEachKeyed(cfg, [&](QJsonObject& o) {
         const bool mine = o.value("command").toString() == cmd;
-        if (mine && first) {
-            first = false;
-            if (key.isEmpty()) o.remove("shortcut"); else o["shortcut"] = key;
+        const bool owner = mine && hasKey && !placed && !o.value("shortcut").toString().isEmpty() && isActive(o)
+                           && isKeyEnabled(o);
+        if (mine && !hasKey) return false;   // the one just given the key
+        if (owner) {
+            placed = true;
+            if (key.isEmpty()) { o.remove("shortcut"); o.remove("keyDisabled"); }
+            else o["shortcut"] = key;
         } else if (!key.isEmpty() && o.contains("shortcut") && QKeySequence(o.value("shortcut").toString()) == want) {
             o.remove("shortcut");
         }
         return false;
     });
-    if (first && !key.isEmpty()) {
-        addToMenu(cfg, "File", "file.copy", cmd, QString());
+    // a key without a button that lost its key is nothing any more
+    QJsonArray keys = cfg.value("hotkeys").toArray();
+    for (int i = int(keys.size()) - 1; i >= 0; --i)
+        if (keys[i].toObject().value("shortcut").toString().isEmpty()) keys.removeAt(i);
+    if (cfg.contains("hotkeys")) cfg["hotkeys"] = keys;
+    if (!placed && !key.isEmpty()) {
+        addToMenu(cfg, "File", Cmd::FileCopy, cmd, QString());
         setShortcutIfFree(cfg, cmd, key);
     }
 }
@@ -425,22 +474,38 @@ static void addHelpMenu(QJsonObject& cfg)
 {
     QJsonArray bars = cfg.value("toolbars").toArray();
     for (const QJsonValue& b : std::as_const(bars))
-        if (hasCommand(b.toObject().value("items").toArray(), "help.about")) return;
+        if (hasCommand(b.toObject().value("items").toArray(), Cmd::HelpAbout)) return;
     for (int b = 0; b < bars.size(); ++b) {
         QJsonObject bar = bars[b].toObject();
         if (bar.value("id").toString() != "menus") continue;
         QJsonArray items = bar.value("items").toArray();
-        const bool hasHelp = hasCommand(items, "Help");
+        const bool hasHelp = hasCommand(items, Cmd::Help);
         QJsonArray entries;
-        if (!hasHelp) entries << QJsonObject{{"command", "Help"}} << QJsonObject{{"type", "separator"}};
-        entries << QJsonObject{{"command", "help.about"}};
+        if (!hasHelp) entries << QJsonObject{{"command", Cmd::Help}} << QJsonObject{{"type", "separator"}};
+        entries << QJsonObject{{"command", Cmd::HelpAbout}};
         items << QJsonObject{{"type", "menu"}, {"label", "Help"}, {"items", entries}};
         bar["items"] = items;
         bars[b] = bar;
         cfg["toolbars"] = bars;
-        if (!hasHelp) setShortcutIfFree(cfg, "Help", "F1");
+        if (!hasHelp) setShortcutIfFree(cfg, Cmd::Help, "F1");
         return;
     }
+}
+
+// Version 39: a right-click on the empty space of the list opens the folder's menu (it did nothing). A
+// saved configuration has "nothing" written out (the old default), so it gets the new one; a command the
+// person chose stays.
+static void emptyRightMenu(QJsonObject& cfg)
+{
+    QJsonObject display = cfg.value("display").toObject();
+    QJsonObject mouse = display.value("mouse").toObject();
+    if (!mouse.contains("empty")) return;   // not written: the defaults apply anyway
+    QJsonObject empty = mouse.value("empty").toObject();
+    if (!empty.value("right").toObject().value("command").toString().isEmpty()) return;
+    empty["right"] = QJsonObject{{"command", QString(Cmd::FolderContextMenu)}};
+    mouse["empty"] = empty;
+    display["mouse"] = mouse;
+    cfg["display"] = display;
 }
 
 // 38: Ctrl+N makes a new folder (F7 still does, as a key of its own), Ctrl+Shift+N opens a new window.
@@ -453,26 +518,26 @@ static void newFolderKeys(QJsonObject& cfg)
         for (const QJsonValue& v : hotkeys) if (QKeySequence(v.toObject().value("shortcut").toString()) == k) return true;
         return false;
     };
-    if (QKeySequence(commandShortcut(cfg, "window.new")) != ctrlN || hotkeyUses(ctrlShiftN)
+    if (QKeySequence(commandShortcut(cfg, Cmd::WindowNew)) != ctrlN || hotkeyUses(ctrlShiftN)
         || forEachItem(cfg, [&](QJsonObject& o) { return QKeySequence(o.value("shortcut").toString()) == ctrlShiftN; }))
         return;
     forEachItem(cfg, [&](QJsonObject& o) {
-        if (o.value("command").toString() != QLatin1String("window.new") || QKeySequence(o.value("shortcut").toString()) != ctrlN) return false;
+        if (o.value("command").toString() != QLatin1String(Cmd::WindowNew) || QKeySequence(o.value("shortcut").toString()) != ctrlN) return false;
         o["shortcut"] = QStringLiteral("Ctrl+Shift+N");
         return true;
     });
     if (hotkeyUses(ctrlN)) return;
     bool hadF7 = false;
     const bool inMenu = forEachItem(cfg, [&](QJsonObject& o) {
-        if (o.value("command").toString() != QLatin1String("file.newFolder")) return false;
+        if (o.value("command").toString() != QLatin1String(Cmd::FileNewFolder)) return false;
         const QKeySequence old(o.value("shortcut").toString());
         if (!old.isEmpty() && old != f7) return true;   // a key of the user's own: it stays
         hadF7 = old == f7;
         o["shortcut"] = QStringLiteral("Ctrl+N");
         return true;
     });
-    if (!inMenu) hotkeys.append(QJsonObject{{"command", "file.newFolder"}, {"shortcut", "Ctrl+N"}});
-    if (hadF7 && !hotkeyUses(f7)) hotkeys.append(QJsonObject{{"command", "file.newFolder"}, {"shortcut", "F7"}});
+    if (!inMenu) hotkeys.append(QJsonObject{{"command", Cmd::FileNewFolder}, {"shortcut", "Ctrl+N"}});
+    if (hadF7 && !hotkeyUses(f7)) hotkeys.append(QJsonObject{{"command", Cmd::FileNewFolder}, {"shortcut", "F7"}});
     cfg["hotkeys"] = hotkeys;
 }
 
@@ -494,6 +559,7 @@ bool migrateConfig(QJsonObject& cfg)
     if (version < 36) addHelpMenu(cfg);   // Help > Help (F1 where free), About Directory Maestro
     if (version < 37) shellAliases(cfg);  // path aliases to "shell:" folders (follow a moved Downloads); more of them
     if (version < 38) newFolderKeys(cfg);  // Ctrl+N: new folder (F7 too), Ctrl+Shift+N: new window
+    if (version < 39) emptyRightMenu(cfg);  // right-click on empty space: the folder's menu
     cfg["configVersion"] = kConfigVersion;
     return true;
 }
@@ -580,6 +646,23 @@ bool platformMatches(const QJsonObject& o)
     return false;
 }
 
+static const QString kDisabled = QStringLiteral("disabled");
+static const QString kKeyDisabled = QStringLiteral("keyDisabled");
+
+bool isEnabled(const QJsonObject& o) { return !o.value(kDisabled).toBool(); }
+bool isKeyEnabled(const QJsonObject& o) { return !o.value(kKeyDisabled).toBool(); }
+bool isActive(const QJsonObject& o) { return isEnabled(o) && platformMatches(o); }
+
+void setEnabled(QJsonObject& o, bool on)
+{
+    if (on) o.remove(kDisabled); else o[kDisabled] = true;
+}
+
+void setKeyEnabled(QJsonObject& o, bool on)
+{
+    if (on) o.remove(kKeyDisabled); else o[kKeyDisabled] = true;
+}
+
 // Labels of the built-in bars are translated (see ToolbarTexts.cpp); your own stay as typed.
 static QString uiText(const QString& s)
 {
@@ -593,7 +676,7 @@ static QAction* makeAction(const QJsonObject& item, Window* l)
         item.value("command").toString(), args, l,
         uiText(item.value("label").toString()), item.value("icon").toString());
     if (const QString tip = item.value("tip").toString(); !tip.isEmpty()) a->setToolTip(tip);   // the button's own tooltip
-    l->claimShortcut(a, item.value("shortcut").toString());
+    if (isKeyEnabled(item)) l->claimShortcut(a, item.value("shortcut").toString());   // "keyDisabled": the button stays, its key does nothing
     return a;
 }
 
@@ -615,7 +698,7 @@ static void fillMenu(QMenu* m, const QJsonArray& items, Window* l, const QString
     if (style == QLatin1String("icon")) m->setToolTipsVisible(true);
     for (int i = 0; i < items.size(); ++i) {
         const QJsonObject o = items.at(i).toObject();
-        if (!platformMatches(o)) continue;
+        if (!isActive(o)) continue;   // switched off, or for another system
         const QString path = prefix + QString::number(i);
         const QString type = o.value("type").toString();
         QAction* a;
@@ -665,7 +748,7 @@ static void fillToolbar(QToolBar* tb, const QJsonArray& items, Window* l, const 
 {
     for (int i = 0; i < items.size(); ++i) {
         const QJsonObject o = items.at(i).toObject();
-        if (!platformMatches(o)) continue;
+        if (!isActive(o)) continue;   // switched off, or for another system
         const QString path = QString::number(i);
         const QString type = o.value("type").toString();
         QAction* a;
@@ -696,7 +779,7 @@ static void fillToolbar(QToolBar* tb, const QJsonArray& items, Window* l, const 
             MenuHover::attach(btn, menu);   // menu-bar behaviour: hover / arrow keys open the next menu
             a = tb->addWidget(btn);
         } else if (type == "serverBookmarks") {   // alone on a bar: a button that opens the bookmark menu
-            a = makeAction(QJsonObject{{"command", "nav.serverBookmarks"}}, l);
+            a = makeAction(QJsonObject{{"command", Cmd::NavServerBookmarks}}, l);
             tb->addAction(a);
         } else if (type == "drives" || type == "networkDrives") {
             // local (and removable, unless {"removable": false}) drives, or the network drives:
@@ -779,9 +862,10 @@ void build(Window* l)
     // has the same key, the button wins (it was claimed first)
     for (const QJsonValue& v : cfg.value("hotkeys").toArray()) {
         const QJsonObject o = v.toObject();
-        if (!platformMatches(o) || o.value("shortcut").toString().isEmpty() || o.value("command").toString().isEmpty()) continue;
+        if (!isActive(o) || o.value("shortcut").toString().isEmpty() || o.value("command").toString().isEmpty()) continue;
         makeAction(o, l);
     }
+    ContextMenu::registerKeys(l);   // the keys of the context menu entries (after the toolbars: theirs win)
 }
 
 static QIcon driveIcon(const VolumeInfo& v)

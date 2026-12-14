@@ -41,6 +41,8 @@ int main(int argc, char** argv)
     QApplication app(argc, argv);
     QApplication::setApplicationName("dirmaestro-i18ntest");
     QStandardPaths::setTestModeEnabled(true);
+    // Linux: the trash lives in the data folder, and moving to the trash fails while that folder is missing
+    QDir().mkpath(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation));
 
     // ------------------------------------------------------------ 1. the translation files
     {

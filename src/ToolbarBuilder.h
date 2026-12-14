@@ -48,6 +48,14 @@ void applyVisibility(Window* window);   // shows/hides the bars as configured (a
 void build(Window* window);
 // "platform": "windows" | "linux" | "macos" | "unix" (comma separated) of an item or bar; none = everywhere
 bool platformMatches(const QJsonObject& o);
+// Switching entries off without deleting them (toolbar and menu entries, keys without a button, context
+// menu entries): "disabled": true leaves the entry out; "keyDisabled": true keeps a button but its key
+// does nothing. Absent = on, so older files read as before.
+bool isEnabled(const QJsonObject& o);              // not "disabled"
+void setEnabled(QJsonObject& o, bool on);
+bool isKeyEnabled(const QJsonObject& o);           // not "keyDisabled" (the entry itself may still be off)
+void setKeyEnabled(QJsonObject& o, bool on);
+bool isActive(const QJsonObject& o);               // built at all: on, and for this platform
 // The context menus (ContextMenu.h) are kept in this file of the layout folder, as "contextMenus" in memory
 inline QString contextMenusFile() { return QStringLiteral("context_menus.json"); }
 // Keys without a button: {"hotkeys": [ {"command", "args", "shortcut", "label"}, ... ]} -> cfg["hotkeys"]

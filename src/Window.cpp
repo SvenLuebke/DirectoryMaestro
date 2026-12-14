@@ -1,3 +1,4 @@
+#include "Layouts.h"
 #include "Window.h"
 #include "Icons.h"
 #include "Archive.h"
@@ -157,7 +158,7 @@ Window::Window()
         m_split->addWidget(column);
         connect(area, &TabArea::newTabRequested, this, [this, side] {
             setActiveSide(side);
-            runCommand("tab.new", {});
+            runCommand(Cmd::TabNew, {});
         });
         connect(area, &TabArea::barPressed, this, [this, side] { setActiveSide(side); });
         connect(area, &TabArea::tabCloseRequested, this, [this, side](int i) { closeTabAt(side, i); });
@@ -321,7 +322,7 @@ void Window::runCommand(const QString& id, const QVariantMap& args)
         for (auto it = args.cbegin(); it != args.cend(); ++it) lineArgs.insert(it.key(), it.value());
         CommandRegistry::runFunction(this, {{lineId, lineArgs, 0}});
     } else if (CommandRegistry::isExternalLine(id)) {   // a program: "echo.exe {F!}"
-        CommandRegistry::runFunction(this, {{QStringLiteral("item.exec"), {{QStringLiteral("line"), id}}, 0}});
+        CommandRegistry::runFunction(this, {{QString(Cmd::ItemExec), {{QStringLiteral("line"), id}}, 0}});
     } else showMessage(tr("Unknown command: %1").arg(id));
 }
 
@@ -437,25 +438,25 @@ void Window::syncCheckedActions()
     const FilePane* p = source();
     for (QAction* a : std::as_const(m_actions)) {
         const QString id = a->property("commandId").toString();
-        if (id == QLatin1String("view.recursive")) {
+        if (id == QLatin1String(Cmd::ViewRecursive)) {
             const QSignalBlocker b(a);
             a->setChecked(p && p->isRecursive());
-        } else if (id == QLatin1String("view.foldersFirst")) {
+        } else if (id == QLatin1String(Cmd::ViewFoldersFirst)) {
             const QSignalBlocker b(a);
             a->setChecked(p && p->foldersFirst());
-        } else if (id == QLatin1String("view.details") || id == QLatin1String("view.list")
-                   || id == QLatin1String("view.smallIcons") || id == QLatin1String("view.thumbnails")) {
-            static const QHash<QString, QString> modeOf{{"view.details", "details"}, {"view.list", "list"},
-                                                        {"view.smallIcons", "icons"}, {"view.thumbnails", "thumbnails"}};
+        } else if (id == QLatin1String(Cmd::ViewDetails) || id == QLatin1String(Cmd::ViewList)
+                   || id == QLatin1String(Cmd::ViewSmallIcons) || id == QLatin1String(Cmd::ViewThumbnails)) {
+            static const QHash<QString, QString> modeOf{{Cmd::ViewDetails, "details"}, {Cmd::ViewList, "list"},
+                                                        {Cmd::ViewSmallIcons, "icons"}, {Cmd::ViewThumbnails, "thumbnails"}};
             const QSignalBlocker b(a);
             a->setChecked(p && p->viewMode() == modeOf.value(id));
-        } else if (id == QLatin1String("view.lockToolbars")) {
+        } else if (id == QLatin1String(Cmd::ViewLockToolbars)) {
             const QSignalBlocker b(a);
             a->setChecked(s_lockToolbars);
-        } else if (id == QLatin1String("view.preview")) {
+        } else if (id == QLatin1String(Cmd::ViewPreview)) {
             const QSignalBlocker b(a);
             a->setChecked(m_previewDock && !m_previewDock->isHidden());
-        } else if (id == QLatin1String("view.showHidden")) {
+        } else if (id == QLatin1String(Cmd::ViewShowHidden)) {
             const QSignalBlocker b(a);
             a->setChecked(m_showHidden);
         }
@@ -471,7 +472,7 @@ QMenu* Window::createPopupMenu()
     lock->setObjectName("lockToolbars");
     lock->setCheckable(true);
     lock->setChecked(s_lockToolbars);
-    connect(lock, &QAction::triggered, this, [this](bool on) { runCommand("view.lockToolbars", {{"checked", on}}); });
+    connect(lock, &QAction::triggered, this, [this](bool on) { runCommand(Cmd::ViewLockToolbars, {{"checked", on}}); });
     QAction* a = m->addAction(tr("Customize Toolbars..."));
     // Deferred: opening the dialog may rebuild the very menu this action lives in.
     connect(a, &QAction::triggered, this, [this] { QTimer::singleShot(0, this, [this] { openToolbarEditor(); }); });
@@ -1053,6 +1054,7 @@ void Window::closeEvent(QCloseEvent* e)
         s.setValue("window/geometry", saveGeometry());
         s.setValue("window/state", saveState());
         if (FilePane* p = source(); p && !p->isRemote()) s.setValue("window/lastFolder", p->path());   // the tray opens it again
+        if (!qApp->property("maestroSessionSaved").toBool()) Layouts::saveSession(this);   // both sides' folders, dual pane, view: back at the next start
         FolderTreeWindow::rememberOpen();
     }
     QMainWindow::closeEvent(e);

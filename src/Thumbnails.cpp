@@ -118,15 +118,22 @@ QSize Thumbnailer::imageSize(const QString& path)
     return s;
 }
 
-void Thumbnailer::learnAspect(const QString& key, const QString& path, QSize size)
+void Thumbnailer::learnAspect(const QString& key, const QString& path, QSize size, bool exact)
 {
-    m_aspectPending.remove(key);
+    if (exact) m_aspectPending.remove(key);
     if (size.isEmpty()) {   // unreadable (inside an archive, broken): not asked again; a preview may still tell
+        if (exact) m_aspectExact.insert(key);   // the header was read: a preview's shape stays, not asked again
         if (!m_aspects.contains(key)) m_aspects.insert(key, 0);
         return;
     }
-    if (m_aspects.value(key, 0) > 0) return;
-    m_aspects.insert(key, qreal(size.width()) / size.height());
+    // a picture's preview may come before its header (both are read at once): rounded (600 x 400 as
+    // 256 x 170), so the header's shape replaces it; the header's is never replaced
+    const qreal had = m_aspects.value(key, 0);
+    if ((m_aspectExact.contains(key) || !exact) && had > 0) return;
+    const qreal a = qreal(size.width()) / size.height();
+    if (exact) m_aspectExact.insert(key);
+    if (had == a) return;
+    m_aspects.insert(key, a);
     emit aspectReady(path);
 }
 
@@ -134,18 +141,23 @@ qreal Thumbnailer::aspect(const QString& path, const QString& stamp)
 {
     if (stamp.isEmpty()) return 0;
     const QString key = path + '|' + stamp;
-    if (auto it = m_aspects.constFind(key); it != m_aspects.constEnd()) return *it;
-    if (m_aspectPending.contains(key) || !isImageFile(path) || Remote::isRemote(path)) return 0;
+    const auto it = m_aspects.constFind(key);
+    const qreal known = it != m_aspects.constEnd() ? *it : 0;
+    // known from the header, or still being read: done. Known only from a preview (it came first): the
+    // header is read once still, its exact shape replaces the rounded one
+    if (m_aspectExact.contains(key) || m_aspectPending.contains(key)) return known;
+    if (!isImageFile(path) || Remote::isRemote(path)) return known;
+    if (it != m_aspects.constEnd() && known == 0) return 0;   // unreadable: not asked again
     m_aspectPending.insert(key);
     QPointer<Thumbnailer> self(this);
     // before every preview: reading a header is quick, and the layout settles before pictures arrive
     m_pool.start([self, path, key] {
         const QSize s = imageSize(path);
         QMetaObject::invokeMethod(self.data(), [self, path, key, s] {
-            if (self) self->learnAspect(key, path, s);
+            if (self) self->learnAspect(key, path, s, true);
         }, Qt::QueuedConnection);
     }, std::numeric_limits<int>::max() / 2);
-    return 0;
+    return known;
 }
 
 QImage Thumbnailer::get(const QString& path, const QString& stamp, int size)
@@ -167,7 +179,7 @@ QImage Thumbnailer::get(const QString& path, const QString& stamp, int size)
             else self->m_cache.insert(key, new QImage(img), qMax<qsizetype>(1, img.sizeInBytes() / 1024));
             emit self->ready(path);
             // videos, PDFs, ...: the preview tells the shape (pictures know it from their header already)
-            if (!img.isNull()) self->learnAspect(aspectKey, path, img.size());
+            if (!img.isNull()) self->learnAspect(aspectKey, path, img.size(), false);
         }, Qt::QueuedConnection);
     }, ++m_seq);
     return {};

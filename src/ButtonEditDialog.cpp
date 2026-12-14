@@ -1,6 +1,7 @@
 #include "ButtonEditDialog.h"
 #include "BarMenu.h"
 #include "CommandRegistry.h"
+#include "CommandCompleter.h"
 #include "Icons.h"
 #include "Window.h"
 #include "ToolbarEditor.h"
@@ -111,7 +112,9 @@ void ButtonEditDialog::build(bool topLevelButton)
     m_command->setToolTip(tr("The command, with its value after it: nav.goto D:\\Projects, item.run notepad.exe {path},\n"
                              "Go D:\\Projects NEWTAB. Several lines run one after the other.\n"
                              "A program with its arguments: echo.exe {F!}. Codes for the selection: {f} the first file,\n"
-                             "{F} all files, {d} {D} folders, {o} {O} both; ! needed, ? may be missing."));
+                             "{F} all files, {d} {D} folders, {o} {O} both; ! needed, ? may be missing.")
+                          + u'\n' + CommandCompleter::hint());
+    CommandCompleter::attach(m_command);
     auto* folder = new QToolButton;
     folder->setObjectName("buttonChooseFolder");
     folder->setIcon(Icons::get(QStringLiteral("folder-open")));
@@ -254,7 +257,7 @@ void ButtonEditDialog::chooseFolder()
     static const QStringList folderKeys{"path", "dir", "to"};
     QString key = parsed ? CommandRegistry::mainArgument(id) : QString();
     if (!folderKeys.contains(key)) key.clear();   // the command's main value is not a folder
-    if (key.isEmpty()) { id = QStringLiteral("nav.goto"); args.clear(); key = QStringLiteral("path"); }
+    if (key.isEmpty()) { id = QString(Cmd::NavGoto); args.clear(); key = QStringLiteral("path"); }
     const QString start = args.value(key).toString();
     const QString dir = QFileDialog::getExistingDirectory(this, tr("Folder"), start.isEmpty() ? QDir::homePath() : start);
     if (dir.isEmpty()) return;

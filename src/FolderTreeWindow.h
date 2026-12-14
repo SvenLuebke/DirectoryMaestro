@@ -1,8 +1,9 @@
 #pragma once
 #include <QPointer>
 #include <QDockWidget>
+#include <QElapsedTimer>
 
-class QFileSystemModel;
+class FolderTreeModel;
 class QTreeView;
 class Window;
 
@@ -38,13 +39,18 @@ private:
     ~FolderTreeWindow() override;
     void follow();                 // selects the SOURCE folder
     void reveal();                 // expands and scrolls to m_target as far as it is loaded
+    void keepInView();             // rows arrived: m_target back into view (only shortly after reveal)
+    void showLevel(const QModelIndex& idx);   // sideways: the row and two levels above it in view
     void openInSource(const QString& path);
+    void drivesChanged();          // the drive scan: network drives became reachable or not
 
     static QPointer<FolderTreeWindow> s_instance;
     static bool s_startDone;
-    QFileSystemModel* m_model;
+    FolderTreeModel* m_model;
     QTreeView* m_view;
     QString m_target;
     bool m_syncing = false;        // the tree is being moved to the SOURCE folder: no navigation back
     bool m_pending = false;        // follow() is already queued
+    QElapsedTimer m_keepSince;     // since the tree last went to m_target: rows loading above it push it away
+    bool m_keepQueued = false;     // a scroll back to it is queued
 };

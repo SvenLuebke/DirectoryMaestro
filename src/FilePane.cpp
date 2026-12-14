@@ -1,4 +1,5 @@
 #include "FilePane.h"
+#include "Commands.h"
 #include "FindResults.h"
 #include <QDateTime>
 #include <QElapsedTimer>
@@ -107,6 +108,29 @@ FilePane::FilePane(const QString& path, QWidget* parent)
     m_banner->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_banner->hide();
     lay->addWidget(m_banner);
+    {   // an error can be closed: an x at its right end (progress messages go away by themselves)
+        auto* bl = new QHBoxLayout(m_banner);
+        bl->setContentsMargins(0, 0, 2, 0);
+        bl->addStretch(1);
+        m_bannerAction = new QToolButton(m_banner);   // what can be done about it (setBannerAction)
+        m_bannerAction->setObjectName("bannerAction");
+        m_bannerAction->setCursor(Qt::ArrowCursor);
+        m_bannerAction->hide();
+        bl->addWidget(m_bannerAction, 0, Qt::AlignVCenter);
+        connect(m_bannerAction, &QToolButton::clicked, this, [this] {
+            const std::function<void()> run = m_bannerRun;   // it may show another message
+            m_banner->hide();
+            if (run) run();
+        });
+        auto* close = new QToolButton(m_banner);
+        close->setObjectName("bannerClose");
+        close->setText(QStringLiteral("\u2715"));
+        close->setAutoRaise(true);
+        close->setCursor(Qt::ArrowCursor);
+        close->setToolTip(tr("Close this message"));
+        bl->addWidget(close, 0, Qt::AlignVCenter);
+        connect(close, &QToolButton::clicked, m_banner, &QWidget::hide);
+    }
     connect(m_pathBar, &PathBar::navigateRequested, this, [this](const QString& p) {
         emit activated();
         navigate(p, true);
@@ -129,6 +153,7 @@ FilePane::FilePane(const QString& path, QWidget* parent)
             m_view->setCurrentDir(url);
             m_iconView->setCurrentDir(url);
             m_proxy->setRootPath(url);
+            m_failedPath.clear();
             if (!editingPath()) m_pathEdit->setText(url);
             m_pathBar->setPath(url);
             emit pathChanged(url);
@@ -332,10 +357,15 @@ FilePane::FilePane(const QString& path, QWidget* parent)
     connect(m_view, &QTreeView::activated, this, &FilePane::onItemActivated);   // double-click or Enter
     connect(m_view, &FileView::emptyDoubleClicked, this, [this] { runMouseAction("empty", "double"); });
     connect(m_pathEdit, &QLineEdit::returnPressed, this, [this] {
-        if (!navigate(m_pathEdit->text(), true))
-            m_pathEdit->setText(displayPath(m_path));
+        const QString typed = m_pathEdit->text();
+        if (!navigate(typed, true)) {   // the typed path stays, to be corrected
+            if (!m_banner->isVisible() || !m_banner->property("error").toBool())
+                showBanner(tr("%1 was not found").arg(typed.trimmed()), true);
+            keepFailedPath(typed);
+            return;
+        }
         showPathButtons();
-        currentView()->setFocus();
+        if (m_failedPath.isEmpty()) currentView()->setFocus();
     });
 
     m_slowTimer.setSingleShot(true);
@@ -368,7 +398,7 @@ FilePane::FilePane(const QString& path, QWidget* parent)
             if (path.isEmpty()) return;
             // after the editor is gone: the rename may reload the folder under it
             QTimer::singleShot(0, this, [this, path, name] {
-                emit commandRequested(QStringLiteral("file.rename"), {{"path", path}, {"name", name}});
+                emit commandRequested(QString(Cmd::FileRename), {{"path", path}, {"name", name}});
             });
         };
     }
@@ -420,23 +450,46 @@ QString FilePane::remoteError() const { return m_isRemote ? m_remote->error() : 
 
 void FilePane::showBanner(const QString& text, bool error)
 {
+    if (m_bannerAction && text != m_bannerActionFor) { m_bannerAction->hide(); m_bannerRun = nullptr; }
     m_banner->setText(text);
     m_banner->setProperty("error", error);
-    m_banner->setStyleSheet(error ? QStringLiteral("QLabel{background:#fde2e1;color:#8a1f11;padding:4px 6px;}")
+    m_banner->setStyleSheet(error ? QStringLiteral("QLabel{background:#fde2e1;color:#8a1f11;padding:4px %1px 4px 6px;}").arg(28 + (m_bannerAction && m_bannerAction->isVisibleTo(m_banner) ? m_bannerAction->sizeHint().width() + 6 : 0))
                                   : QStringLiteral("QLabel{background:palette(alternate-base);padding:4px 6px;}"));
+    if (auto* close = m_banner->findChild<QToolButton*>("bannerClose")) close->setVisible(error);
     m_banner->show();
 }
 
 void FilePane::editPath()
 {
-    m_pathEdit->setText(displayPath(m_path));
+    m_pathEdit->setText(m_failedPath.isEmpty() ? displayPath(m_path) : m_failedPath);
     m_pathStack->setCurrentWidget(m_pathEdit);
     m_pathEdit->setFocus();
     m_pathEdit->selectAll();
 }
 
+void FilePane::setBannerAction(const QString& label, std::function<void()> run)
+{
+    m_bannerActionFor = m_banner->text();
+    m_bannerRun = std::move(run);
+    m_bannerAction->setText(label);
+    m_bannerAction->show();
+    showBanner(m_banner->text(), m_banner->property("error").toBool());   // room for the button
+}
+
+void FilePane::keepFailedPath(const QString& typed)
+{
+    m_failedPath = typed;
+    m_pathEdit->setText(typed);
+    m_pathStack->setCurrentWidget(m_pathEdit);
+}
+
 void FilePane::showPathButtons()
 {
+    if (!m_failedPath.isEmpty()) {   // the path that did not open stays in the field
+        m_pathEdit->setText(m_failedPath);
+        m_pathStack->setCurrentWidget(m_pathEdit);
+        return;
+    }
     m_pathEdit->setText(displayPath(m_path));
     m_pathStack->setCurrentWidget(m_pathBar);
 }
@@ -671,10 +724,10 @@ void FilePane::showHeaderMenu(const QPoint& pos)
         c.sortColumn = mine.sortColumn;
         c.sortDescending = mine.sortDescending;
         c.foldersFirst = mine.foldersFirst;
-        emit commandRequested(QStringLiteral("settings.saveDisplay"), {{"display", c.toJson().toVariantMap()}});
+        emit commandRequested(QString(Cmd::SettingsSaveDisplay), {{"display", c.toJson().toVariantMap()}});
     });
     connect(menu.addAction(tr("Preferences...")), &QAction::triggered, this, [this] {
-        emit commandRequested(QStringLiteral("settings.preferences"), {{"page", "columns"}});
+        emit commandRequested(QString(Cmd::SettingsPreferences), {{"page", "columns"}});
     });
     menu.exec(h->mapToGlobal(pos));
 }
@@ -831,6 +884,7 @@ void FilePane::showVirtual(const QString& u, bool rec, const QString& waitText)
     m_remote->load(u);
     setRootIndex(QModelIndex());
     applyColumns(display().columns);   // the Location column for find results, or away again
+    m_failedPath.clear();
     m_pathEdit->setText(displayPath(u));
     m_pathBar->setPath(u);
     // A quick answer (connection already open, small archive) should not flash a banner.
@@ -879,6 +933,29 @@ bool FilePane::navigate(const QString& typed, bool record)
         return true;
     }
 
+    // A server path Qt's file model cannot show: it checks the server itself first, and some (WSL's
+    // \\wsl.localhost, \\wsl$) do not answer that, so the list would stay empty. Better said than shown empty.
+    if (p.startsWith(QLatin1String("//")) && !m_model->index(p).isValid()) {
+        const QString server = QStringLiteral("\\\\") + p.mid(2).section(u'/', 0, 0);
+        showBanner(tr("Folders on %1 can't be shown yet").arg(server), true);
+#ifdef Q_OS_WIN
+        // a drive letter for the share: Qt shows a drive (as net use W: \\wsl.localhost\Debian)
+        if (p.mid(2).count(u'/') >= 1) {
+            const QString share = QStringLiteral("//") + p.mid(2).section(u'/', 0, 1);
+            const QString rest = p.mid(share.size());
+            setBannerAction(tr("Open as Drive"), [this, share, rest] {
+                QString err;
+                const QString drive = Platform::driveForShare(share, &err);
+                if (drive.isEmpty()) {
+                    showBanner(tr("No drive letter for %1: %2").arg(QDir::toNativeSeparators(share), err), true);
+                    return;
+                }
+                navigate(drive + (rest.isEmpty() ? QStringLiteral("/") : rest), true);
+            });
+        }
+#endif
+        return false;
+    }
     setRemoteMode(false);
     m_path = p;
     m_view->setCurrentDir(p);
@@ -889,6 +966,7 @@ bool FilePane::navigate(const QString& typed, bool record)
     m_model->setRootPath(p);
     const QModelIndex root = m_proxy->mapFromSource(m_model->index(p));
     setRootIndex(root);
+    m_failedPath.clear();
     m_pathEdit->setText(QDir::toNativeSeparators(p));
     m_pathBar->setPath(p);
     if (m_recursive) {   // content that is cached already does not arrive as rowsInserted again
@@ -937,8 +1015,13 @@ void FilePane::goWhenReachable(const QString& path, const QString& root, bool re
             m_netChecked = false;
         }
         if (went) return;
+        // navigate() may have said why already (a server Qt cannot show); otherwise: not found / not reached
+        const QString why = m_banner->isVisible() && m_banner->property("error").toBool()
+                                ? m_banner->text()
+                                : reachable ? tr("%1 was not found").arg(shown) : tr("%1 cannot be reached").arg(shown);
         if (m_path.isEmpty()) navigate(QDir::homePath(), false);   // a new pane needs some folder
-        showBanner(reachable ? tr("%1 was not found").arg(shown) : tr("%1 cannot be reached").arg(shown), true);
+        showBanner(why, true);
+        keepFailedPath(shown);
     });
 }
 
@@ -1305,8 +1388,8 @@ void FilePane::runAction(const DisplayConfig::Action& a)
         return;
     }
     // Stand-alone pane (no window around it): the basic actions still work.
-    if (a.command == "nav.up") goUp();
-    else if (a.command == "item.toggleExpand") toggleExpandCurrent();
+    if (a.command == Cmd::NavUp) goUp();
+    else if (a.command == Cmd::ItemToggleExpand) toggleExpandCurrent();
     else if (a.command.startsWith("item.")) openCurrent();
 }
 
@@ -1416,6 +1499,7 @@ bool FilePane::eventFilter(QObject* obj, QEvent* ev)
     }
     // Esc in the path field: back to the current folder's path; a second Esc returns to the list.
     if (obj == m_pathEdit && ev->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(ev)->key() == Qt::Key_Escape) {
+        m_failedPath.clear();   // Esc gives the path that did not open up
         const QString current = displayPath(m_path);
         if (m_pathEdit->text() != current) {
             m_pathEdit->setText(current);

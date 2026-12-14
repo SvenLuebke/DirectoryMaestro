@@ -58,50 +58,13 @@ const Command* CommandRegistry::find(const QString& id) const
     return it == m_cmds.constEnd() ? nullptr : &it.value();
 }
 
-// What may follow a command's name on its line, so nobody has to write arguments as JSON:
-// the main value comes right after the name ("nav.goto D:\Projects"), switches are single words
-// ("Go D:\Projects NEWTAB"), anything else is NAME=value ("view.sortBy size order=descending").
-namespace {
-struct ArgSpec {
-    QString main;          // the value written without NAME= ("" = none)
-    QString rest;          // item.run: the words after the main value (a list)
-    QStringList switches;  // words that are on/off switches, not the main value
-    QStringList keys;      // other NAME=value arguments (for their spelling, e.g. "newWindow")
-    QString example;       // shown under the command in Customize Toolbars
-};
-}
-
-static const QHash<QString, ArgSpec>& argSpecs()
+// What may follow a command's name on its line (CommandList.h): the main value comes right after the name
+// ("nav.goto D:\Projects"), switches are single words ("Go D:\Projects NEWTAB"), anything else is NAME=value
+// ("view.sortBy size order=descending").
+static CommandArgs specOf(const QString& id)
 {
-    static const QHash<QString, ArgSpec> specs = {
-        {"nav.goto", {"path", {}, {}, {}, "nav.goto D:\\Projects"}},
-        {"file.getFolderSize", {"path", {}, {}, {}, "file.getFolderSize D:\\Projects"}},
-        {"file.find", {"name", {}, {}, {"text", "path"}, "file.find *.log text=error path=D:\\Logs"}},
-        {"tab.rename", {"name", {}, {}, {}, "tab.rename Work"}},
-        {"tab.lock", {{}, {}, {}, {"on"}, "tab.lock on=true"}},
-        {"view.filter", {"text", {}, {}, {}, "view.filter *.txt"}},
-        {"file.newFolder", {"name", {}, {"go"}, {}, "file.newFolder Photos\\2026 go"}},
-        {"item.run", {"program", "arguments", {}, {"workdir"}, "item.run notepad.exe {path}"}},
-        {"view.mode", {"mode", {}, {}, {"size"}, "view.mode thumbnails size=128"}},
-        {"view.sortBy", {"column", {}, {}, {"order"}, "view.sortBy size order=descending"}},
-        {"settings.preferences", {"page", {}, {}, {}, "settings.preferences filters"}},
-        {"edit.paste", {"dir", {}, {}, {}, "edit.paste D:\\Inbox"}},
-        {"app.adminMode", {"minutes", {}, {}, {}, "app.adminMode 15"}},
-        {"file.delete", {{}, {}, {}, {"confirm"}, "file.delete confirm=false"}},
-        {"file.deletePermanent", {{}, {}, {}, {"confirm"}, "file.deletePermanent confirm=false"}},
-        {"item.contextMenu", {{}, {}, {}, {"native"}, {}}},
-        {"folder.contextMenu", {{}, {}, {}, {"native"}, {}}},
-        // internal commands (Copy, Go, Select, ...)
-        {"Go", {"path", {}, {"up", "back", "forward", "root", "home", "newtab", "newwindow", "openindest"}, {"to"}, "Go D:\\Projects NEWTAB"}},
-        {"CreateFolder", {"name", {}, {"readauto", "go"}, {}, "CreateFolder Photos\\2026"}},
-        {"Select", {"pattern", {}, {"none", "invert", "filesonly", "dirsonly", "all", "deselect"}, {}, "Select *.jpg"}},
-        {"GetSizes", {"path", {}, {}, {}, "GetSizes D:\\Projects"}},
-        {"Prefs", {"page", {}, {}, {"pagename"}, "Prefs filters"}},
-        {"Copy", {"to", {}, {"here", "move"}, {"file"}, "Copy D:\\Backup MOVE"}},
-        {"Favorites", {"name", {}, {"add"}, {}, {}}},
-        {"Toolbar", {"name", {}, {"open", "close"}, {}, {}}},
-    };
-    return specs;
+    const Command* c = CommandRegistry::instance().find(id);
+    return c ? c->args : CommandArgs();
 }
 
 static bool isInternalId(const QString& id) { return !id.contains(u'.'); }
@@ -156,7 +119,7 @@ bool CommandRegistry::parseLine(const QString& line, QString* id, QVariantMap* a
     if (!r.find(name)) return false;
     *id = name;
     const bool internal = isInternalId(name);
-    const ArgSpec spec = argSpecs().value(name);
+    const CommandArgs spec = specOf(name);
     // the spelling of a known argument; unknown ones: lower case for internal commands, as typed otherwise
     auto keyOf = [&](const QString& k) {
         for (const QStringList* l : {&spec.switches, &spec.keys})
@@ -189,7 +152,8 @@ bool CommandRegistry::parseLine(const QString& line, QString* id, QVariantMap* a
 
 QString CommandRegistry::argumentExample(const QString& id)
 {
-    return argSpecs().value(id).example;
+    const QString e = specOf(id).example;   // what follows the name; the name is written in front
+    return e.isEmpty() ? e : id + u' ' + e;
 }
 
 void CommandRegistry::add(Command c)
@@ -234,7 +198,17 @@ QVariantMap CommandRegistry::normalizePathArgs(const QVariantMap& args)
 
 QString CommandRegistry::mainArgument(const QString& id)
 {
-    return argSpecs().value(id).main;
+    return specOf(id).main;
+}
+
+QStringList CommandRegistry::switchesOf(const QString& id)
+{
+    return specOf(id).switches;
+}
+
+QStringList CommandRegistry::keysOf(const QString& id)
+{
+    return specOf(id).keys;
 }
 
 // a value as one word of a command line: quoted where it has blanks, an =, or could be read as a switch
@@ -247,7 +221,7 @@ static QString lineWord(const QString& v, const QStringList& switches)
 
 QString CommandRegistry::formatLine(const QString& id, const QVariantMap& args, QVariantMap* notShown)
 {
-    const ArgSpec spec = argSpecs().value(id);
+    const CommandArgs spec = specOf(id);
     const bool internal = isInternalId(id);
     QStringList out{id};
     if (!spec.main.isEmpty() && args.contains(spec.main))
@@ -334,7 +308,7 @@ bool CommandRegistry::parseFunction(const QString& text, QList<FunctionLine>* li
         f.lineNo = i + 1;
         if (instance().find(line)) f.id = line;   // a plain command id ("file.copy")
         else if (!parseLine(line, &f.id, &f.args) && isExternalLine(line)) {   // a program: "echo.exe {F!}"
-            f.id = QStringLiteral("item.exec");
+            f.id = QString(Cmd::ItemExec);
             f.args = {{QStringLiteral("line"), line}};
         } else if (f.id.isEmpty()) {
             if (error) *error = QObject::tr("Line %1: unknown command: %2").arg(i + 1).arg(line);
@@ -358,11 +332,59 @@ const Command* CommandRegistry::leadCommand(const QString& text, QString* error)
     return instance().find(lines.first().id);
 }
 
+QString CommandRegistry::expandEnvironment(const QString& text)
+{
+#ifdef Q_OS_WIN
+    if (!text.contains(u'%')) return text;
+    static const QRegularExpression re(QStringLiteral("%([A-Za-z_][A-Za-z0-9_()]*)%"));
+#else
+    if (!text.contains(u'$')) return text;
+    static const QRegularExpression re(QStringLiteral("\\$\\{([A-Za-z_][A-Za-z0-9_]*)\\}|\\$([A-Za-z_][A-Za-z0-9_]*)"));
+#endif
+    QString out;
+    qsizetype last = 0;
+    for (auto it = re.globalMatch(text); it.hasNext();) {
+        const QRegularExpressionMatch m = it.next();
+        const QString name = m.captured(1).isEmpty() ? m.captured(2) : m.captured(1);
+        out += QStringView(text).mid(last, m.capturedStart() - last);
+        if (qEnvironmentVariableIsSet(name.toLocal8Bit().constData())) out += qEnvironmentVariable(name.toLocal8Bit().constData());
+        else out += m.captured(0);   // not set: stays as typed
+        last = m.capturedEnd();
+    }
+    out += QStringView(text).mid(last);
+    return out;
+}
+
+// every text value of the arguments (also in lists and maps); the switches' names stay
+static QVariant expandEnvValue(const QVariant& v)
+{
+    if (v.typeId() == QMetaType::QString) return CommandRegistry::expandEnvironment(v.toString());
+    if (v.typeId() == QMetaType::QStringList) {
+        QStringList l = v.toStringList();
+        for (QString& s : l) s = CommandRegistry::expandEnvironment(s);
+        return l;
+    }
+    if (v.typeId() == QMetaType::QVariantList) {
+        QVariantList l = v.toList();
+        for (QVariant& e : l) e = expandEnvValue(e);
+        return l;
+    }
+    if (v.typeId() == QMetaType::QVariantMap) {
+        QVariantMap m = v.toMap();
+        for (auto it = m.begin(); it != m.end(); ++it) it.value() = expandEnvValue(it.value());
+        return m;
+    }
+    return v;
+}
+
 void CommandRegistry::runFunction(Window* l, const QList<FunctionLine>& lines)
 {
     QPointer<Window> guard(l);
-    // the selection codes of every line, filled from the selection as it is now (before line 1 runs)
     QList<FunctionLine> run = lines;
+    // environment variables (%NAME% on Windows, $NAME / ${NAME} elsewhere) first: what the selection
+    // codes put in below (file names) is not looked at
+    for (FunctionLine& f : run) f.args = expandEnvValue(f.args).toMap();
+    // the selection codes of every line, filled from the selection as it is now (before line 1 runs)
     QString err;
     if (!expandSelectionCodes(&run, l, &err)) {
         if (l) l->showMessage(err);
@@ -471,6 +493,28 @@ static bool isScriptKey(const QString& key)
 }
 
 bool CommandRegistry::hasSelectionCodes(const QString& text) { return text.contains(selectionCodeRe()); }
+
+QList<CommandRegistry::SelectionCode> CommandRegistry::selectionCodes()
+{
+    static const char* const codes[][2] = {
+        {"{f!}", QT_TRANSLATE_NOOP("SelectionCodes", "The first selected file")},
+        {"{F!}", QT_TRANSLATE_NOOP("SelectionCodes", "All selected files")},
+        {"{d!}", QT_TRANSLATE_NOOP("SelectionCodes", "The first selected folder")},
+        {"{D!}", QT_TRANSLATE_NOOP("SelectionCodes", "All selected folders")},
+        {"{o!}", QT_TRANSLATE_NOOP("SelectionCodes", "The first selected file or folder")},
+        {"{O!}", QT_TRANSLATE_NOOP("SelectionCodes", "All selected files and folders")},
+        {"{f?}", QT_TRANSLATE_NOOP("SelectionCodes", "The first selected file, if there is one")},
+        {"{F?}", QT_TRANSLATE_NOOP("SelectionCodes", "All selected files, if there are any")},
+        {"{d?}", QT_TRANSLATE_NOOP("SelectionCodes", "The first selected folder, if there is one")},
+        {"{D?}", QT_TRANSLATE_NOOP("SelectionCodes", "All selected folders, if there are any")},
+        {"{o?}", QT_TRANSLATE_NOOP("SelectionCodes", "The first selected file or folder, if there is one")},
+        {"{O?}", QT_TRANSLATE_NOOP("SelectionCodes", "All selected files and folders, if there are any")},
+    };
+    QList<SelectionCode> out;
+    for (const auto& c : codes)
+        out << SelectionCode{QString::fromLatin1(c[0]), QCoreApplication::translate("SelectionCodes", c[1])};
+    return out;
+}
 
 bool CommandRegistry::hasSelectionCodes(const QVariantMap& args)
 {
@@ -591,7 +635,7 @@ bool CommandRegistry::expandSelectionCodes(QList<FunctionLine>* lines, Window* l
     if (!any) return true;
     const Picked p = picked(l);
     for (FunctionLine& f : *lines) {
-        if (f.id == QLatin1String("item.exec")) {   // a program's command line: paths with blanks get quotes
+        if (f.id == QLatin1String(Cmd::ItemExec)) {   // a program's command line: paths with blanks get quotes
             QString line = f.args.value(QStringLiteral("line")).toString();
             if (!expandSelectionCodes(&line, p, true, error)) return false;
             f.args[QStringLiteral("line")] = line;
@@ -630,7 +674,7 @@ QAction* CommandRegistry::createAction(const QString& id, const QVariantMap& arg
             return a;
         }
         const Command* lead = find(lines.first().id);   // name and icon, unless the item has its own
-        const QString program = lead->id == QLatin1String("item.exec") ? externalProgram(id) : QString();
+        const QString program = lead->id == QLatin1String(Cmd::ItemExec) ? externalProgram(id) : QString();
         a->setText(!textOverride.isEmpty() ? textOverride : program.isEmpty() ? lead->text : QFileInfo(program).completeBaseName());
         a->setToolTip(program.isEmpty() ? a->text() : id.section(u'\n', 0, 0).trimmed());
         QIcon icon = Icons::get(iconOverride);
@@ -681,331 +725,469 @@ QAction* CommandRegistry::createAction(const QString& id, const QVariantMap& arg
     return a;
 }
 
+// ------------------------------------------------------------------ command handlers (see CommandList.h)
+
+// --- application / window / tabs ---
+// every window closes; then Directory Maestro ends, also when it would keep running in the tray
+void CmdRun::AppQuit(Window*, Args)
+{
+    Tray::quit();
+}
+
+void CmdRun::WindowNew(Window* l, Args)
+{
+    Window::openNew(l->source() ? l->source()->path() : QDir::homePath());
+}
+
+void CmdRun::WindowClose(Window* l, Args)
+{
+    l->close();
+}
+
+void CmdRun::TabNew(Window* l, Args)
+{
+    l->newTab(l->source() ? l->source()->path() : QDir::homePath());
+}
+
+void CmdRun::TabClose(Window* l, Args)
+{
+    l->closeCurrentTab();
+}
+
+// Tab context menu (right-click on a tab makes that tab current first)
+void CmdRun::TabRename(Window* l, Args a)
+{
+    FolderTab* t = l->currentTab();
+    if (!t) return;
+    QString name = a.value("name").toString();
+    if (!a.contains("name")) {
+        bool ok = false;
+        name = QInputDialog::getText(l, QObject::tr("Rename Tab"),
+                                     QObject::tr("Tab name (empty: the folder's name):"), QLineEdit::Normal,
+                                     t->label().isEmpty() ? t->folderName() : t->label(), &ok);
+        if (!ok) return;
+    }
+    name = name.trimmed();
+    t->setLabel(name == t->folderName() ? QString() : name);
+}
+
+void CmdRun::TabResetName(Window* l, Args)
+{
+    if (FolderTab* t = l->currentTab()) t->setLabel(QString());
+}
+
+void CmdRun::TabDuplicate(Window* l, Args)
+{
+    FolderTab* t = l->currentTab();
+    if (!t) return;
+    auto* copy = new FolderTab(t->pane()->path(), l->showHidden());
+    copy->setLabel(t->label());   // the copy is not locked: it is the one to wander off with
+    l->adoptTab(copy, l->tabs()->indexOf(t) + 1);
+}
+
+void CmdRun::TabLock(Window* l, Args a)
+{
+    FolderTab* t = l->currentTab();
+    if (!t) return;
+    t->setLocked(a.contains("on") ? a.value("on").toBool() : !t->isLocked());
+}
+
+void CmdRun::TabCloseOthers(Window* l, Args)
+{
+    FolderTab* keep = l->currentTab();
+    for (int i = l->tabs()->count() - 1; i >= 0; --i) {
+        auto* t = qobject_cast<FolderTab*>(l->tabs()->widget(i));
+        if (t && t != keep && !t->isLocked()) emit l->tabs()->tabCloseRequested(i);
+    }
+}
+
+void CmdRun::TabCloseRight(Window* l, Args)
+{
+    const int from = l->tabs()->currentIndex();
+    for (int i = l->tabs()->count() - 1; i > from; --i) {
+        auto* t = qobject_cast<FolderTab*>(l->tabs()->widget(i));
+        if (t && !t->isLocked()) emit l->tabs()->tabCloseRequested(i);
+    }
+}
+
+void CmdRun::TabContextMenu(Window* l, Args)
+{
+    FolderTab* t = l->currentTab();
+    if (!t) return;
+    // the entries come from context_menus.json ("tab"; Customize Toolbars > Context Menus)
+    QMenu* m = ContextMenu::buildForTab(l, t, l);
+    m->setAttribute(Qt::WA_DeleteOnClose);
+    InternalCommands::popupMenu(m);
+}
+
+// --- layout ---
+void CmdRun::LayoutSingle(Window* l, Args)
+{
+    l->setDual(false);
+}
+
+void CmdRun::LayoutDual(Window* l, Args)
+{
+    l->setDual(true);
+}
+
+void CmdRun::LayoutToggleDual(Window* l, Args)
+{
+    l->setDual(!l->isDual());
+}
+
+// --- navigation (always acts on the SOURCE pane) ---
+void CmdRun::NavUp(Window* l, Args)
+{
+    if (auto* p = l->source()) p->goUp();
+}
+
+void CmdRun::NavBack(Window* l, Args)
+{
+    if (auto* p = l->source()) p->goBack();
+}
+
+void CmdRun::NavForward(Window* l, Args)
+{
+    if (auto* p = l->source()) p->goForward();
+}
+
+void CmdRun::NavHome(Window* l, Args)
+{
+    if (auto* p = l->source()) p->goTo(QDir::homePath());
+}
+
+void CmdRun::NavRefresh(Window* l, Args)
+{
+    if (auto* p = l->source()) p->refresh();
+}
+
+void CmdRun::NavRoot(Window* l, Args)
+{
+    if (auto* p = l->source()) p->goTo(QDir::rootPath());
+}
+
+void CmdRun::NavGoto(Window* l, Args a)
+{
+    if (auto* p = l->source()) p->goTo(a.value("path").toString());
+}
+
+void CmdRun::ItemOpen(Window* l, Args)
+{
+    if (auto* p = l->source()) p->openCurrent();
+}
+
+// Right-click menus: Explorer's on Windows, Directory Maestro's own elsewhere (or with args {"native": false}).
+void CmdRun::ItemContextMenu(Window* l, Args a)
+{
+    ContextMenu::showForSelection(l, a.value("native", true).toBool());
+}
+
+void CmdRun::FolderContextMenu(Window* l, Args a)
+{
+    ContextMenu::showForFolder(l, a.value("native", true).toBool());
+}
+
+// Starts a program for the focused item, e.g. from a file type's mouse button:
+// {"program": "notepad.exe", "arguments": ["{path}"], "workdir": "{dir}"}. Without a program the
+// item opens in its default application. The program runs on its own (not waited for).
+void CmdRun::ItemRun(Window* l, Args a)
+{
+    FilePane* p = l->source();
+    if (!p) return;
+    const QString focused = p->currentItemPath().isEmpty() ? p->selectedOrCurrentPaths().value(0) : p->currentItemPath();
+    const QString program = a.value("program").toString();
+    if (program.isEmpty()) {
+        if (!focused.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(focused));
+        return;
+    }
+    QStringList args;
+    const QVariant spec = a.value("arguments", QStringList{QStringLiteral("{path}")});
+    if (spec.typeId() == QMetaType::QString) args = QProcess::splitCommand(spec.toString());
+    else args = spec.toStringList();
+    const FilePane* d = l->dest();
+    args = CommandRegistry::expandRunArguments(args, focused, p->selectedOrCurrentPaths(), d ? d->path() : QString());
+    QString dir = CommandRegistry::expandRunArguments({a.value("workdir", QStringLiteral("{dir}")).toString()}, focused, {}, {}).value(0);
+    if (dir.isEmpty()) dir = p->isResults() ? Vfs::parentOf(focused) : p->path();   // find results: the item's folder
+    if (!QProcess::startDetached(program, args, dir))
+        l->showMessage(QObject::tr("Could not start %1").arg(program));
+}
+
+// A program's command line, as typed in a button or a function: "echo.exe {F!}" (see isExternalLine).
+// Selection codes are filled before it runs (runFunction).
+void CmdRun::ItemExec(Window* l, Args a)
+{
+    CommandRegistry::runExternal(l, a.value("line").toString());
+}
+
+void CmdRun::ItemToggleExpand(Window* l, Args)
+{
+    if (auto* p = l->source()) p->toggleExpandCurrent();
+}
+
+// --- edit / view ---
+void CmdRun::EditSelectAll(Window* l, Args)
+{
+    if (auto* p = l->source()) p->selectAll();
+}
+
+void CmdRun::EditInvertSelection(Window* l, Args)
+{
+    if (auto* p = l->source()) p->invertSelection();
+}
+
+void CmdRun::ViewShowHidden(Window* l, Args a)
+{
+    l->setShowHidden(a.value("checked").toBool());
+}
+
+void CmdRun::ViewPreview(Window* l, Args a)
+{
+    l->setPreviewVisible(a.contains("checked") ? a.value("checked").toBool() : l->previewDock()->isHidden());
+}
+
+// Window > Folder Tree: a window of its own that follows the SOURCE folder (FolderTreeWindow.h)
+void CmdRun::ViewFolderTree(Window* l, Args)
+{
+    FolderTreeWindow::showWindow(l);
+}
+
+// Settings > Lock Toolbars: no grips, toolbars stay where they are (Preferences > Toolbars too)
+void CmdRun::ViewLockToolbars(Window*, Args a)
+{
+    DisplayConfig c = DisplayConfig::load();
+    c.lockToolbars = a.contains("checked") ? a.value("checked").toBool() : !c.lockToolbars;
+    DisplayConfig::save(c);
+    c.applyGlobal();
+    Window::applyDisplayToAll(c);
+}
+
+// {"name": "x"} creates it without asking, {"go": true} goes into it afterwards
+void CmdRun::FileNewFolder(Window* l, Args a)
+{
+    FilePane* p = l->source();
+    if (!p) return;
+    if (p->isArchive()) { l->showMessage(Archive::readOnlyMessage()); return; }
+    if (p->isResults()) { l->showMessage(FindResults::notAFolderMessage()); return; }
+    bool ok = a.contains("name");
+    QString name = a.value("name").toString();
+    if (!ok) name = QInputDialog::getText(l, QObject::tr("New Folder"),
+                                          QObject::tr("Name (a\\b\\c creates the folders inside each other):"),
+                                          QLineEdit::Normal, QString(), &ok);
+    if (!ok) return;
+    // "a\b\c" or "a/b/c": the folders inside each other, the missing ones are created
+    QStringList parts;
+#ifdef Q_OS_WIN
+    static const QRegularExpression sep(QStringLiteral("[/\\\\]"));   // \ and / on Windows
+#else
+    static const QRegularExpression sep(QStringLiteral("/"));          // a \ is part of a name elsewhere
+#endif
+    for (const QString& s : name.split(sep, Qt::SkipEmptyParts))
+        if (!s.trimmed().isEmpty()) parts << s.trimmed();
+    if (parts.isEmpty()) return;
+    if (parts.contains(QStringLiteral(".")) || parts.contains(QStringLiteral(".."))) {
+        l->showMessage(QObject::tr("A folder name cannot be \".\" or \"..\""));
+        return;
+    }
+    const QString shown = parts.join(QLatin1Char('/'));
+    if (Remote::isRemote(p->path())) {
+        const QString url = Remote::join(p->path(), shown);
+        QStringList levels;   // every level, outermost first: made one after the other
+        for (int i = 1; i <= parts.size(); ++i) levels << Remote::Location::parse(Remote::join(p->path(), parts.mid(0, i).join('/'))).path;
+        runRemote(l, url, QObject::tr("Could not create folder \"%1\"").arg(shown),
+                  [url, levels](Remote::Connection* c, const QString&, QString* err) {
+                      bool done = true, made = false;
+                      for (const QString& level : levels) {
+                          if (c->lstat(level)) continue;   // there already
+                          if (!c->mkdir(level, err)) { done = false; break; }
+                          made = true;
+                      }
+                      if (done && !made) { *err = QObject::tr("it already exists"); done = false; }
+                      FileLog::add(QStringLiteral("newFolder"), QString(), url, done ? QStringLiteral("ok") : QStringLiteral("failed"), done ? QString() : *err);
+                      return done;
+                  });
+        return;
+    }
+    const QString made = QDir::cleanPath(QDir(p->path()).filePath(shown));
+    QList<QPair<QString, QString>> created;   // for Undo: the new levels, innermost first
+    for (int i = parts.size(); i >= 1; --i) {
+        const QString level = QDir::cleanPath(QDir(p->path()).filePath(parts.mid(0, i).join('/')));
+        if (!QFileInfo::exists(level)) created << qMakePair(QString(), level);
+    }
+    const bool done = !created.isEmpty() && QDir(p->path()).mkpath(shown);
+    FileLog::add(QStringLiteral("newFolder"), QString(), made, done ? QStringLiteral("ok") : QStringLiteral("failed"));
+    if (!done) {
+        l->showMessage(created.isEmpty() ? QObject::tr("\"%1\" already exists").arg(shown)
+                                         : QObject::tr("Could not create folder \"%1\"").arg(shown));
+        return;
+    }
+    Undo::push(Undo::make(Undo::NewFolder, created));
+    if (a.value("go").toBool()) p->goTo(made);
+    else p->selectPath(QDir::cleanPath(QDir(p->path()).filePath(parts.first())));   // the one in this folder
+}
+
+// --- settings ---
+// Opens the folder with setup.json and the toolbar_*.json files (creating them if needed).
+void CmdRun::SettingsEditToolbars(Window* l, Args)
+{
+    const QString path = ToolbarBuilder::ensureUserConfig();
+    if (path.isEmpty()) { l->showMessage(QObject::tr("Cannot create the user configuration files")); return; }
+    QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+}
+
+// Deferred with a 0 ms timer: the toolbars/menus that triggered the command are about to be deleted.
+void CmdRun::SettingsReloadToolbars(Window* l, Args)
+{
+    QTimer::singleShot(0, l, [l] { l->reloadToolbars(); });
+}
+
+void CmdRun::SettingsCustomizeToolbars(Window* l, Args)
+{
+    QTimer::singleShot(0, l, [l] { l->openToolbarEditor(); });
+}
+
+void CmdRun::ViewRecursive(Window* l, Args a)
+{
+    if (auto* p = l->source()) p->setRecursive(a.value("checked").toBool());
+}
+
+// Opens the filter bar of the SOURCE pane; args: {"text": "*.txt"} to start with a filter.
+void CmdRun::ViewFilter(Window* l, Args a)
+{
+    if (auto* p = l->source()) p->openFilterBar(a.contains("text") ? a.value("text").toString() : QString());
+}
+
+void CmdRun::ViewFoldersFirst(Window* l, Args a)
+{
+    if (auto* p = l->source()) p->setFoldersFirst(a.value("checked").toBool());
+}
+
+// View modes of the SOURCE pane. view.mode {"mode": "details"|"list"|"icons"|"thumbnails", "size": 160}
+void CmdRun::ViewMode(Window* l, Args a)
+{
+    FilePane* p = l->source();
+    if (!p) return;
+    if (a.contains("size")) p->setThumbnailSize(a.value("size").toInt());
+    if (a.contains("mode")) p->setViewMode(a.value("mode").toString());
+}
+
+// args: {"column": "size", "order": "ascending"|"descending"}; without "order" a second click reverses
+void CmdRun::ViewSortBy(Window* l, Args a)
+{
+    FilePane* p = l->source();
+    if (!p) return;
+    const QString o = a.value("order").toString();
+    p->sortBy(a.value("column", QStringLiteral("name")).toString(), o == "ascending" ? 0 : o == "descending" ? 1 : -1);
+}
+
+void CmdRun::SettingsPreferences(Window* l, Args a)
+{
+    const QString page = a.value("page").toString();
+    QTimer::singleShot(0, l, [l, page] { l->openPreferences(page); });
+}
+
+// Writes the display section of the config (args: {"display": {...}}) and applies it everywhere.
+void CmdRun::SettingsSaveDisplay(Window* l, Args a)
+{
+    const DisplayConfig c = DisplayConfig::fromJson(QJsonObject::fromVariantMap(a.value("display").toMap()));
+    if (!DisplayConfig::save(c)) { l->showMessage(QObject::tr("Could not write the configuration")); return; }
+    Window::applyDisplayToAll(c);
+    l->showMessage(QObject::tr("Display settings saved"));
+}
+
+void CmdRun::ViewJobs(Window* l, Args)
+{
+    l->showJobs();
+}
+
+// the find panel (Ctrl+F); "file.find *.txt" fills the name in and starts at once
+void CmdRun::FileFind(Window* l, Args a)
+{
+    // Ctrl+F (no arguments) in the preview pane, or while File Find is open already: find in the preview
+    if (a.isEmpty()) {
+        PreviewPane* pv = l->preview();
+        QWidget* focus = QApplication::focusWidget();
+        const bool inPreview = pv && focus && pv->isAncestorOf(focus);
+        const bool findOpen = l->findPanel() && l->findPanel()->isVisible();
+        if (pv && pv->isVisible() && pv->canFind() && (inPreview || findOpen)) { pv->openFind(); return; }
+    }
+    FindPanel* f = l->showFind();
+    if (a.contains("path")) f->setFolder(a.value("path").toString());
+    if (a.contains("name")) { f->setPattern(a.value("name").toString(), a.value("text").toString()); f->start(); }
+}
+
+void CmdRun::ViewFileLog(Window*, Args)
+{
+    FileLogWindow::showWindow(FileLogWindow::FileActions);
+}
+
+void CmdRun::ViewOutput(Window*, Args)
+{
+    FileLogWindow::showWindow(FileLogWindow::Output);
+}
+
+// --- items: what double-click / Enter can run (configurable in Preferences > Mouse) ---
+// They act on the focused item of the SOURCE pane. For files, every "open" variant opens the file.
+static void folderOrOpen(Window* l, const std::function<void(Window*, const QString&)>& onFolder)
+{
+    FilePane* p = l->source();
+    if (!p) return;
+    const QString item = p->currentItemPath();
+    if (item.isEmpty()) return;
+    if (p->currentIsDir()) onFolder(l, item);
+    else p->openCurrent();
+}
+
+void CmdRun::ItemOpenInNewTab(Window* l, Args)
+{
+    folderOrOpen(l, [](Window* l, const QString& dir) { l->newTab(dir); });
+}
+
+void CmdRun::ItemOpenInNewWindow(Window* l, Args)
+{
+    folderOrOpen(l, [](Window*, const QString& dir) { Window::openNew(dir); });
+}
+
+void CmdRun::ItemOpenInDest(Window* l, Args)
+{
+    folderOrOpen(l, [](Window* l, const QString& dir) {
+        if (FilePane* d = l->dest()) d->goTo(dir);
+        else l->newTab(dir);   // no destination anywhere: a new tab is the next best thing
+    });
+}
+
+// The view modes of the SOURCE pane, like radio buttons: a click never turns one off
+void CmdRun::ViewDetails(Window* l, Args) { if (auto* p = l->source()) p->setViewMode(QStringLiteral("details")); }
+void CmdRun::ViewList(Window* l, Args) { if (auto* p = l->source()) p->setViewMode(QStringLiteral("list")); }
+void CmdRun::ViewSmallIcons(Window* l, Args) { if (auto* p = l->source()) p->setViewMode(QStringLiteral("icons")); }
+void CmdRun::ViewThumbnails(Window* l, Args) { if (auto* p = l->source()) p->setViewMode(QStringLiteral("thumbnails")); }
+
+// Every command of CommandList.h, then one per script file
 void CommandRegistry::registerBuiltins()
 {
-    using Args = const QVariantMap&;
-    auto add = [this](const QString& id, const QString& text, const QString& icon,
-                      std::function<void(Window*, Args)> fn, bool checkable = false) {
-        this->add(Command{id, QCoreApplication::translate("Commands", text.toUtf8().constData()), icon, checkable, std::move(fn)});
+    struct Entry {
+        const char* id;
+        const char* text;
+        const char* icon;
+        int flags;
+        CommandArgs args;
+        void (*run)(Window*, const QVariantMap&);
     };
-
-    // --- application / window / tabs ---
-    // every window closes; then Directory Maestro ends, also when it would keep running in the tray
-    add("app.quit", QT_TRANSLATE_NOOP("Commands", "Quit"), "application-exit", [](Window*, Args) { Tray::quit(); });
-    add("window.new", QT_TRANSLATE_NOOP("Commands", "New Window"), "window-new", [](Window* l, Args) {
-        Window::openNew(l->source() ? l->source()->path() : QDir::homePath());
-    });
-    add("window.close", QT_TRANSLATE_NOOP("Commands", "Close Window"), "window-close", [](Window* l, Args) { l->close(); });
-    add("tab.new", QT_TRANSLATE_NOOP("Commands", "New Tab"), "tab-new", [](Window* l, Args) {
-        l->newTab(l->source() ? l->source()->path() : QDir::homePath());
-    });
-    add("tab.close", QT_TRANSLATE_NOOP("Commands", "Close Tab"), "tab-close", [](Window* l, Args) { l->closeCurrentTab(); });
-    // Tab context menu (right-click on a tab makes that tab current first)
-    add("tab.rename", QT_TRANSLATE_NOOP("Commands", "Rename Tab..."), "edit-rename", [](Window* l, Args a) {
-        FolderTab* t = l->currentTab();
-        if (!t) return;
-        QString name = a.value("name").toString();
-        if (!a.contains("name")) {
-            bool ok = false;
-            name = QInputDialog::getText(l, QObject::tr("Rename Tab"),
-                                         QObject::tr("Tab name (empty: the folder's name):"), QLineEdit::Normal,
-                                         t->label().isEmpty() ? t->folderName() : t->label(), &ok);
-            if (!ok) return;
-        }
-        name = name.trimmed();
-        t->setLabel(name == t->folderName() ? QString() : name);
-    });
-    add("tab.resetName", QT_TRANSLATE_NOOP("Commands", "Reset Tab Name"), "edit-undo", [](Window* l, Args) {
-        if (FolderTab* t = l->currentTab()) t->setLabel(QString());
-    });
-    add("tab.duplicate", QT_TRANSLATE_NOOP("Commands", "Duplicate Tab"), "tab-duplicate", [](Window* l, Args) {
-        FolderTab* t = l->currentTab();
-        if (!t) return;
-        auto* copy = new FolderTab(t->pane()->path(), l->showHidden());
-        copy->setLabel(t->label());   // the copy is not locked: it is the one to wander off with
-        l->adoptTab(copy, l->tabs()->indexOf(t) + 1);
-    });
-    add("tab.lock", QT_TRANSLATE_NOOP("Commands", "Lock Tab"), "builtin:lock", [](Window* l, Args a) {
-        FolderTab* t = l->currentTab();
-        if (!t) return;
-        t->setLocked(a.contains("on") ? a.value("on").toBool() : !t->isLocked());
-    });
-    add("tab.closeOthers", QT_TRANSLATE_NOOP("Commands", "Close Other Tabs"), "tab-close-other", [](Window* l, Args) {
-        FolderTab* keep = l->currentTab();
-        for (int i = l->tabs()->count() - 1; i >= 0; --i) {
-            auto* t = qobject_cast<FolderTab*>(l->tabs()->widget(i));
-            if (t && t != keep && !t->isLocked()) emit l->tabs()->tabCloseRequested(i);
-        }
-    });
-    add("tab.closeRight", QT_TRANSLATE_NOOP("Commands", "Close Tabs to the Right"), "tab-close", [](Window* l, Args) {
-        const int from = l->tabs()->currentIndex();
-        for (int i = l->tabs()->count() - 1; i > from; --i) {
-            auto* t = qobject_cast<FolderTab*>(l->tabs()->widget(i));
-            if (t && !t->isLocked()) emit l->tabs()->tabCloseRequested(i);
-        }
-    });
-    add("tab.contextMenu", QT_TRANSLATE_NOOP("Commands", "Tab Menu"), "", [](Window* l, Args) {
-        FolderTab* t = l->currentTab();
-        if (!t) return;
-        // the entries come from context_menus.json ("tab"; Customize Toolbars > Context Menus)
-        QMenu* m = ContextMenu::buildForTab(l, t, l);
-        m->setAttribute(Qt::WA_DeleteOnClose);
-        InternalCommands::popupMenu(m);
-    });
-
-    // --- layout ---
-    add("layout.single", QT_TRANSLATE_NOOP("Commands", "Single Pane"), "builtin:layout-single", [](Window* l, Args) {
-        l->setDual(false);
-    });
-    add("layout.dual", QT_TRANSLATE_NOOP("Commands", "Dual Pane"), "builtin:layout-dual", [](Window* l, Args) {
-        l->setDual(true);
-    });
-    add("layout.toggleDual", QT_TRANSLATE_NOOP("Commands", "Toggle Dual Pane"), "view-split-left-right", [](Window* l, Args) {
-        l->setDual(!l->isDual());
-    });
-
-    // --- navigation (always acts on the SOURCE pane) ---
-    add("nav.up", QT_TRANSLATE_NOOP("Commands", "Parent Folder"), "go-up", [](Window* l, Args) { if (auto* p = l->source()) p->goUp(); });
-    add("nav.back", QT_TRANSLATE_NOOP("Commands", "Back"), "go-previous", [](Window* l, Args) { if (auto* p = l->source()) p->goBack(); });
-    add("nav.forward", QT_TRANSLATE_NOOP("Commands", "Forward"), "go-next", [](Window* l, Args) { if (auto* p = l->source()) p->goForward(); });
-    add("nav.home", QT_TRANSLATE_NOOP("Commands", "Home"), "go-home", [](Window* l, Args) { if (auto* p = l->source()) p->goTo(QDir::homePath()); });
-    add("nav.refresh", QT_TRANSLATE_NOOP("Commands", "Refresh"), "view-refresh", [](Window* l, Args) { if (auto* p = l->source()) p->refresh(); });
-    add("nav.root", QT_TRANSLATE_NOOP("Commands", "Root"), "drive-harddisk", [](Window* l, Args) { if (auto* p = l->source()) p->goTo(QDir::rootPath()); });
-    add("nav.goto", QT_TRANSLATE_NOOP("Commands", "Go To..."), "folder-open", [](Window* l, Args a) {
-        if (auto* p = l->source()) p->goTo(a.value("path").toString());
-    });
-
-    // --- items: what double-click / Enter can run (configurable in Preferences > Mouse) ---
-    // They act on the focused item of the SOURCE pane. For files, every "open" variant opens the file.
-    auto folderOrOpen = [](Window* l, const std::function<void(Window*, const QString&)>& onFolder) {
-        FilePane* p = l->source();
-        if (!p) return;
-        const QString item = p->currentItemPath();
-        if (item.isEmpty()) return;
-        if (p->currentIsDir()) onFolder(l, item);
-        else p->openCurrent();
+    auto words = [](const char* list) { return QString::fromLatin1(list).split(u' ', Qt::SkipEmptyParts); };
+#define NOARGS ARGS("", "", "", "", "")
+#define ARGS(main, rest, switches, keys, example) \
+    CommandArgs{QStringLiteral(main), QStringLiteral(rest), words(switches), words(keys), QStringLiteral(example)}
+#define CMD(name, id, text, icon, flags, args) {id, text, icon, CommandFlags::flags, args, &CmdRun::name},
+    const Entry entries[] = {
+#include "CommandList.h"
     };
-    add("item.open", QT_TRANSLATE_NOOP("Commands", "Open"), "document-open", [](Window* l, Args) { if (auto* p = l->source()) p->openCurrent(); });
-    add("item.openInNewTab", QT_TRANSLATE_NOOP("Commands", "Open in New Tab"), "tab-new", [folderOrOpen](Window* l, Args) {
-        folderOrOpen(l, [](Window* l, const QString& dir) { l->newTab(dir); });
-    });
-    add("item.openInNewWindow", QT_TRANSLATE_NOOP("Commands", "Open in New Window"), "window-new", [folderOrOpen](Window* l, Args) {
-        folderOrOpen(l, [](Window*, const QString& dir) { Window::openNew(dir); });
-    });
-    add("item.openInDest", QT_TRANSLATE_NOOP("Commands", "Open in Destination"), "go-jump", [folderOrOpen](Window* l, Args) {
-        folderOrOpen(l, [](Window* l, const QString& dir) {
-            if (FilePane* d = l->dest()) d->goTo(dir);
-            else l->newTab(dir);   // no destination anywhere: a new tab is the next best thing
-        });
-    });
-    // Right-click menus: Explorer's on Windows, Directory Maestro's own elsewhere (or with args {"native": false}).
-    add("item.contextMenu", QT_TRANSLATE_NOOP("Commands", "Context Menu"), "", [](Window* l, Args a) {
-        ContextMenu::showForSelection(l, a.value("native", true).toBool());
-    });
-    add("folder.contextMenu", QT_TRANSLATE_NOOP("Commands", "Folder Context Menu"), "", [](Window* l, Args a) {
-        ContextMenu::showForFolder(l, a.value("native", true).toBool());
-    });
-    // Starts a program for the focused item, e.g. from a file type's mouse button:
-    // {"program": "notepad.exe", "arguments": ["{path}"], "workdir": "{dir}"}. Without a program the
-    // item opens in its default application. The program runs on its own (not waited for).
-    add("item.run", QT_TRANSLATE_NOOP("Commands", "Run Program..."), "system-run", [](Window* l, Args a) {
-        FilePane* p = l->source();
-        if (!p) return;
-        const QString focused = p->currentItemPath().isEmpty() ? p->selectedOrCurrentPaths().value(0) : p->currentItemPath();
-        const QString program = a.value("program").toString();
-        if (program.isEmpty()) {
-            if (!focused.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(focused));
-            return;
-        }
-        QStringList args;
-        const QVariant spec = a.value("arguments", QStringList{QStringLiteral("{path}")});
-        if (spec.typeId() == QMetaType::QString) args = QProcess::splitCommand(spec.toString());
-        else args = spec.toStringList();
-        const FilePane* d = l->dest();
-        args = expandRunArguments(args, focused, p->selectedOrCurrentPaths(), d ? d->path() : QString());
-        QString dir = expandRunArguments({a.value("workdir", QStringLiteral("{dir}")).toString()}, focused, {}, {}).value(0);
-        if (dir.isEmpty()) dir = p->isResults() ? Vfs::parentOf(focused) : p->path();   // find results: the item's folder
-        if (!QProcess::startDetached(program, args, dir))
-            l->showMessage(QObject::tr("Could not start %1").arg(program));
-    });
-    // A program's command line, as typed in a button or a function: "echo.exe {F!}" (see isExternalLine).
-    // Selection codes are filled before it runs (runFunction).
-    add("item.exec", QT_TRANSLATE_NOOP("Commands", "Run Command Line"), "system-run", [](Window* l, Args a) {
-        runExternal(l, a.value("line").toString());
-    });
-    add("item.toggleExpand", QT_TRANSLATE_NOOP("Commands", "Expand / Collapse Folder"), "", [](Window* l, Args) {
-        if (auto* p = l->source()) p->toggleExpandCurrent();
-    });
-
-    // --- edit / view ---
-    add("edit.selectAll", QT_TRANSLATE_NOOP("Commands", "Select All"), "edit-select-all", [](Window* l, Args) { if (auto* p = l->source()) p->selectAll(); });
-    add("edit.invertSelection", QT_TRANSLATE_NOOP("Commands", "Invert Selection"), "", [](Window* l, Args) { if (auto* p = l->source()) p->invertSelection(); });
-    add("view.showHidden", QT_TRANSLATE_NOOP("Commands", "Show Hidden Files"), "view-visible", [](Window* l, Args a) {
-        l->setShowHidden(a.value("checked").toBool());
-    }, /*checkable=*/true);
-
-    add("view.preview", QT_TRANSLATE_NOOP("Commands", "Preview Pane"), "view-preview", [](Window* l, Args a) {
-        l->setPreviewVisible(a.contains("checked") ? a.value("checked").toBool() : l->previewDock()->isHidden());
-    }, /*checkable=*/true);
-    // Window > Folder Tree: a window of its own that follows the SOURCE folder (FolderTreeWindow.h)
-    add("view.folderTree", QT_TRANSLATE_NOOP("Commands", "Folder Tree"), "view-list-tree", [](Window* l, Args) {
-        FolderTreeWindow::showWindow(l);
-    });
-
-    // Settings > Lock Toolbars: no grips, toolbars stay where they are (Preferences > Toolbars too)
-    add("view.lockToolbars", QT_TRANSLATE_NOOP("Commands", "Lock Toolbars"), "object-locked", [](Window*, Args a) {
-        DisplayConfig c = DisplayConfig::load();
-        c.lockToolbars = a.contains("checked") ? a.value("checked").toBool() : !c.lockToolbars;
-        DisplayConfig::save(c);
-        c.applyGlobal();
-        Window::applyDisplayToAll(c);
-    }, /*checkable=*/true);
-
-    // --- file operations ---
-    registerFileCommands(*this);
-    RemoteUi::registerCommands();    // nav.connect
-    registerInternalCommands(*this);     // Copy, Go, Select, Set, ... (the internal commands)
-    Layouts::registerCommands();     // window.saveLayout, window.loadLayout, window.layouts
-    Scripting::registerCommands();   // script.run, settings.reloadScripts, ... and one command per script
-    // {"name": "x"} creates it without asking, {"go": true} goes into it afterwards
-    add("file.newFolder", QT_TRANSLATE_NOOP("Commands", "New Folder..."), "folder-new", [](Window* l, Args a) {
-        FilePane* p = l->source();
-        if (!p) return;
-        if (p->isArchive()) { l->showMessage(Archive::readOnlyMessage()); return; }
-        if (p->isResults()) { l->showMessage(FindResults::notAFolderMessage()); return; }
-        bool ok = a.contains("name");
-        QString name = a.value("name").toString();
-        if (!ok) name = QInputDialog::getText(l, QObject::tr("New Folder"),
-                                              QObject::tr("Name (a\\b\\c creates the folders inside each other):"),
-                                              QLineEdit::Normal, QString(), &ok);
-        if (!ok) return;
-        // "a\b\c" or "a/b/c": the folders inside each other, the missing ones are created
-        QStringList parts;
-#ifdef Q_OS_WIN
-        static const QRegularExpression sep(QStringLiteral("[/\\\\]"));   // \ and / on Windows
-#else
-        static const QRegularExpression sep(QStringLiteral("/"));          // a \ is part of a name elsewhere
-#endif
-        for (const QString& s : name.split(sep, Qt::SkipEmptyParts))
-            if (!s.trimmed().isEmpty()) parts << s.trimmed();
-        if (parts.isEmpty()) return;
-        if (parts.contains(QStringLiteral(".")) || parts.contains(QStringLiteral(".."))) {
-            l->showMessage(QObject::tr("A folder name cannot be \".\" or \"..\""));
-            return;
-        }
-        const QString shown = parts.join(QLatin1Char('/'));
-        if (Remote::isRemote(p->path())) {
-            const QString url = Remote::join(p->path(), shown);
-            QStringList levels;   // every level, outermost first: made one after the other
-            for (int i = 1; i <= parts.size(); ++i) levels << Remote::Location::parse(Remote::join(p->path(), parts.mid(0, i).join('/'))).path;
-            runRemote(l, url, QObject::tr("Could not create folder \"%1\"").arg(shown),
-                      [url, levels](Remote::Connection* c, const QString&, QString* err) {
-                          bool done = true, made = false;
-                          for (const QString& level : levels) {
-                              if (c->lstat(level)) continue;   // there already
-                              if (!c->mkdir(level, err)) { done = false; break; }
-                              made = true;
-                          }
-                          if (done && !made) { *err = QObject::tr("it already exists"); done = false; }
-                          FileLog::add(QStringLiteral("newFolder"), QString(), url, done ? QStringLiteral("ok") : QStringLiteral("failed"), done ? QString() : *err);
-                          return done;
-                      });
-            return;
-        }
-        const QString made = QDir::cleanPath(QDir(p->path()).filePath(shown));
-        QList<QPair<QString, QString>> created;   // for Undo: the new levels, innermost first
-        for (int i = parts.size(); i >= 1; --i) {
-            const QString level = QDir::cleanPath(QDir(p->path()).filePath(parts.mid(0, i).join('/')));
-            if (!QFileInfo::exists(level)) created << qMakePair(QString(), level);
-        }
-        const bool done = !created.isEmpty() && QDir(p->path()).mkpath(shown);
-        FileLog::add(QStringLiteral("newFolder"), QString(), made, done ? QStringLiteral("ok") : QStringLiteral("failed"));
-        if (!done) {
-            l->showMessage(created.isEmpty() ? QObject::tr("\"%1\" already exists").arg(shown)
-                                             : QObject::tr("Could not create folder \"%1\"").arg(shown));
-            return;
-        }
-        Undo::push(Undo::make(Undo::NewFolder, created));
-        if (a.value("go").toBool()) p->goTo(made);
-        else p->selectPath(QDir::cleanPath(QDir(p->path()).filePath(parts.first())));   // the one in this folder
-    });
-
-    // --- settings ---
-    // Opens the folder with setup.json and the toolbar_*.json files (creating them if needed).
-    add("settings.editToolbars", QT_TRANSLATE_NOOP("Commands", "Open Configuration Folder..."), "folder-open", [](Window* l, Args) {
-        const QString path = ToolbarBuilder::ensureUserConfig();
-        if (path.isEmpty()) { l->showMessage(QObject::tr("Cannot create the user configuration files")); return; }
-        QDesktopServices::openUrl(QUrl::fromLocalFile(path));
-    });
-    // Deferred with a 0 ms timer: the toolbars/menus that triggered the command are about to be deleted.
-    add("settings.reloadToolbars", QT_TRANSLATE_NOOP("Commands", "Reload Toolbars"), "view-refresh", [](Window* l, Args) {
-        QTimer::singleShot(0, l, [l] { l->reloadToolbars(); });
-    });
-    add("settings.customizeToolbars", QT_TRANSLATE_NOOP("Commands", "Customize Toolbars..."), "configure-toolbars", [](Window* l, Args) {
-        QTimer::singleShot(0, l, [l] { l->openToolbarEditor(); });
-    });
-    add("view.recursive", QT_TRANSLATE_NOOP("Commands", "Recursive View"), "builtin:recursive", [](Window* l, Args a) {
-        if (auto* p = l->source()) p->setRecursive(a.value("checked").toBool());
-    }, /*checkable=*/true);
-    // Opens the filter bar of the SOURCE pane; args: {"text": "*.txt"} to start with a filter.
-    add("view.filter", QT_TRANSLATE_NOOP("Commands", "Filter..."), "builtin:filter", [](Window* l, Args a) {
-        if (auto* p = l->source()) p->openFilterBar(a.contains("text") ? a.value("text").toString() : QString());
-    });
-    add("view.foldersFirst", QT_TRANSLATE_NOOP("Commands", "Folders First"), "folder", [](Window* l, Args a) {
-        if (auto* p = l->source()) p->setFoldersFirst(a.value("checked").toBool());
-    }, /*checkable=*/true);
-    // View modes of the SOURCE pane. view.mode {"mode": "details"|"list"|"icons"|"thumbnails", "size": 160}
-    add("view.mode", QT_TRANSLATE_NOOP("Commands", "View Mode..."), "view-list-icons", [](Window* l, Args a) {
-        FilePane* p = l->source();
-        if (!p) return;
-        if (a.contains("size")) p->setThumbnailSize(a.value("size").toInt());
-        if (a.contains("mode")) p->setViewMode(a.value("mode").toString());
-    });
-    const QList<std::array<const char*, 4>> modes{{{"view.details", "Details", "view-list-details", "details"}},
-                                                  {{"view.list", "List", "view-list-text", "list"}},
-                                                  {{"view.smallIcons", "Small Icons", "view-list-icons", "icons"}},
-                                                  {{"view.thumbnails", "Thumbnails", "view-preview", "thumbnails"}}};
-    for (const auto& m : modes) {
-        const QString mode = QLatin1String(m[3]);
-        add(QLatin1String(m[0]), QLatin1String(m[1]), QLatin1String(m[2]), [mode](Window* l, Args) {
-            if (auto* p = l->source()) p->setViewMode(mode);   // like radio buttons: a click never turns it off
-        }, /*checkable=*/true);
-    }
-    // args: {"column": "size", "order": "ascending"|"descending"}; without "order" a second click reverses
-    add("view.sortBy", QT_TRANSLATE_NOOP("Commands", "Sort By..."), "view-sort", [](Window* l, Args a) {
-        FilePane* p = l->source();
-        if (!p) return;
-        const QString o = a.value("order").toString();
-        p->sortBy(a.value("column", QStringLiteral("name")).toString(), o == "ascending" ? 0 : o == "descending" ? 1 : -1);
-    });
-    add("settings.preferences", QT_TRANSLATE_NOOP("Commands", "Preferences..."), "preferences-system", [](Window* l, Args a) {
-        const QString page = a.value("page").toString();
-        QTimer::singleShot(0, l, [l, page] { l->openPreferences(page); });
-    });
-    // Writes the display section of the config (args: {"display": {...}}) and applies it everywhere.
-    add("settings.saveDisplay", QT_TRANSLATE_NOOP("Commands", "Save Display Settings"), "document-save", [](Window* l, Args a) {
-        const DisplayConfig c = DisplayConfig::fromJson(QJsonObject::fromVariantMap(a.value("display").toMap()));
-        if (!DisplayConfig::save(c)) { l->showMessage(QObject::tr("Could not write the configuration")); return; }
-        Window::applyDisplayToAll(c);
-        l->showMessage(QObject::tr("Display settings saved"));
-    });
-    add("view.jobs", QT_TRANSLATE_NOOP("Commands", "Show Job Queue"), "view-task", [](Window* l, Args) { l->showJobs(); });
-    // the find panel (Ctrl+F); "file.find *.txt" fills the name in and starts at once
-    add("file.find", QT_TRANSLATE_NOOP("Commands", "Find Files..."), "edit-find", [](Window* l, Args a) {
-        // Ctrl+F (no arguments) in the preview pane, or while File Find is open already: find in the preview
-        if (a.isEmpty()) {
-            PreviewPane* pv = l->preview();
-            QWidget* focus = QApplication::focusWidget();
-            const bool inPreview = pv && focus && pv->isAncestorOf(focus);
-            const bool findOpen = l->findPanel() && l->findPanel()->isVisible();
-            if (pv && pv->isVisible() && pv->canFind() && (inPreview || findOpen)) { pv->openFind(); return; }
-        }
-        FindPanel* f = l->showFind();
-        if (a.contains("path")) f->setFolder(a.value("path").toString());
-        if (a.contains("name")) { f->setPattern(a.value("name").toString(), a.value("text").toString()); f->start(); }
-    });
-    add("view.fileLog", QT_TRANSLATE_NOOP("Commands", "Log"), "view-history", [](Window*, Args) { FileLogWindow::showWindow(FileLogWindow::FileActions); });
-    add("view.output", QT_TRANSLATE_NOOP("Commands", "Output Messages"), "utilities-terminal", [](Window*, Args) { FileLogWindow::showWindow(FileLogWindow::Output); });
+#undef CMD
+#undef ARGS
+#undef NOARGS
+    for (const Entry& e : entries)
+        add(Command{QString::fromLatin1(e.id), QCoreApplication::translate("Commands", e.text), QString::fromLatin1(e.icon),
+                     (e.flags & CommandFlags::Checkable) != 0, e.run, e.args});
+    Scripting::registerCommands();   // one command per script file
 }
 
 QString CommandRegistry::category(const QString& id)

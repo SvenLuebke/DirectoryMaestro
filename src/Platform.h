@@ -39,4 +39,10 @@ QString knownFolder(const QString& name);
 // The names knownFolder() understands on this system, as Explorer writes them.
 QStringList knownFolderNames();
 
+// Windows: a drive letter ("W:") for a share (\\server\share): one that points there already, else the
+// last free letter is mapped to it (until sign-out, like "net use W: \\server\share"). For shares Qt's
+// file model cannot open by their \\server path (\\wsl.localhost\Debian). "" and *error on failure;
+// "" elsewhere.
+QString driveForShare(const QString& share, QString* error = nullptr);
+
 }

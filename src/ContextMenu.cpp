@@ -75,7 +75,7 @@ struct Target
 
 bool holds(const QJsonObject& o, const Target& t)
 {
-    if (!ToolbarBuilder::platformMatches(o)) return false;
+    if (!ToolbarBuilder::isActive(o)) return false;   // switched off, or for another system
     const int n = int(t.paths.size());
     const bool allFolders = n > 0 && !t.folders.contains(false);
     const bool allFiles = n > 0 && !t.folders.contains(true);
@@ -184,13 +184,16 @@ void fill(QMenu* m, const QJsonArray& items, const Target& t)
         if (cmd.trimmed().isEmpty()) continue;
         const Command* lead = leadCommand(cmd);
         QString text = uiText(o.value("label").toString());
-        if (text.isEmpty() && lead && lead->id == QLatin1String("item.exec"))   // a program: its name
+        if (text.isEmpty() && lead && lead->id == QLatin1String(Cmd::ItemExec))   // a program: its name
             text = QFileInfo(CommandRegistry::externalProgram(cmd)).completeBaseName();
         if (text.isEmpty()) text = lead ? lead->text : cmd.section(u'\n', 0, 0).trimmed();
-        if (o.value("label").toString().isEmpty() && lead && lead->id == QLatin1String("edit.copyPath") && t.paths.size() > 1)
+        if (o.value("label").toString().isEmpty() && lead && lead->id == QLatin1String(Cmd::EditCopyPath) && t.paths.size() > 1)
             text = QCoreApplication::translate("ContextMenu", "Copy Paths");
         QIcon icon = Icons::get(o.value("icon").toString());
         if (icon.isNull() && lead) icon = Icons::get(lead->iconName);
+        const QString key = o.value("shortcut").toString();
+        if (!key.isEmpty() && ToolbarBuilder::isKeyEnabled(o))   // shown only: the window's action has the key
+            text += u'\t' + QKeySequence(key).toString(QKeySequence::NativeText);
         QAction* a = m->addAction(icon, text);
         a->setObjectName(o.contains("id") ? o.value("id").toString() : cmd);
         if (!lead) {
@@ -250,13 +253,55 @@ QMenu* buildForTab(Window* l, FolderTab* tab, QWidget* parent)
     const QList<QAction*> all = m->findChildren<QAction*>();
     for (QAction* a : all) {
         const QString id = a->objectName();
-        if (id == QLatin1String("tab.resetName")) a->setEnabled(tab && !tab->label().isEmpty());
-        else if (id == QLatin1String("tab.lock")) { a->setCheckable(true); a->setChecked(locked); }
-        else if (id == QLatin1String("tab.close")) a->setEnabled(!locked);
-        else if (id == QLatin1String("tab.closeOthers")) a->setEnabled(n > 1);
-        else if (id == QLatin1String("tab.closeRight")) a->setEnabled(i >= 0 && i < n - 1);
+        if (id == QLatin1String(Cmd::TabResetName)) a->setEnabled(tab && !tab->label().isEmpty());
+        else if (id == QLatin1String(Cmd::TabLock)) { a->setCheckable(true); a->setChecked(locked); }
+        else if (id == QLatin1String(Cmd::TabClose)) a->setEnabled(!locked);
+        else if (id == QLatin1String(Cmd::TabCloseOthers)) a->setEnabled(n > 1);
+        else if (id == QLatin1String(Cmd::TabCloseRight)) a->setEnabled(i >= 0 && i < n - 1);
     }
     return m;
+}
+
+// The keys of the context menu entries: they run the entry for what the menu would be for now
+void registerKeys(Window* l)
+{
+    QPointer<Window> window(l);
+    std::function<void(const QString&, const QJsonArray&)> walk = [&](const QString& id, const QJsonArray& items) {
+        for (const QJsonValue& v : items) {
+            const QJsonObject o = v.toObject();
+            if (!ToolbarBuilder::isActive(o)) continue;   // switched off (a menu: with all of its entries)
+            if (o.value("type").toString() == QLatin1String("menu")) { walk(id, o.value("items").toArray()); continue; }
+            const QString key = o.value("shortcut").toString();
+            const QString cmd = o.value("command").toString();
+            if (key.isEmpty() || cmd.trimmed().isEmpty() || !ToolbarBuilder::isKeyEnabled(o)) continue;
+            auto* a = new QAction(l);
+            a->setObjectName(QStringLiteral("contextKey.") + id + u'.' + (o.contains("id") ? o.value("id").toString() : cmd));
+            l->registerAction(a);
+            l->claimShortcut(a, key);   // a toolbar or menu entry with the same key wins (claimed first)
+            QObject::connect(a, &QAction::triggered, l, [window, id, o, cmd] {
+                FilePane* p = window ? window->source() : nullptr;
+                if (!p) return;
+                Target t;
+                t.window = window;
+                if (id == QLatin1String("files") || id == QLatin1String("windowsFiles")) {   // the selection
+                    t.paths = p->selectedOrCurrentPaths();
+                    for (const QString& s : std::as_const(t.paths)) t.folders << p->isFolder(s);
+                } else {   // the tab, the empty space, a drive, the folder tree: the current folder
+                    t.paths = {p->path()};
+                    t.folders = {true};
+                }
+                if (!holds(o, t)) return;   // its "when" does not hold now: as if it were not in the menu
+                if (id == QLatin1String("tab") && window->currentTab() && window->currentTab()->isLocked()
+                    && cmd == QLatin1String(Cmd::TabClose))
+                    return;   // the menu shows Close disabled for a locked tab
+                window->runCommand(cmd, expand(o.value("args").toObject().toVariantMap(), t).toMap());
+            });
+        }
+    };
+    const QJsonObject all = ToolbarBuilder::loadConfig().value("contextMenus").toObject();
+    const QJsonObject builtIn = ToolbarBuilder::defaultConfig().value("contextMenus").toObject();
+    for (const QString& id : menuIds())
+        walk(id, (all.contains(id) ? all : builtIn).value(id).toObject().value("items").toArray());
 }
 
 void exec(QMenu* m)

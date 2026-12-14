@@ -528,6 +528,25 @@ Ein Programm mit seinen Argumenten: echo.exe {F!}. Codes für die Auswahl: {f} d
     </message>
 </context>
 <context>
+    <name>CommandCompleter</name>
+    <message>
+        <source>While typing, commands and their switches are proposed (Ctrl+Space: always).</source>
+        <translation>Beim Tippen werden Befehle und ihre Schalter vorgeschlagen (Strg+Leertaste: jederzeit).</translation>
+    </message>
+    <message>
+        <source>switch</source>
+        <translation>Schalter</translation>
+    </message>
+    <message>
+        <source>followed by a value</source>
+        <translation>mit einem Wert dahinter</translation>
+    </message>
+    <message>
+        <source>For example: %1</source>
+        <translation>Zum Beispiel: %1</translation>
+    </message>
+</context>
+<context>
     <name>CommandList</name>
     <message>
         <source>Function</source>
@@ -739,6 +758,54 @@ Ein Programm mit seinen Argumenten: echo.exe {F!}. Codes für die Auswahl: {f} d
     <message>
         <source>Rename...</source>
         <translation>Umbenennen...</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>Details</translation>
+    </message>
+    <message>
+        <source>List</source>
+        <translation>Liste</translation>
+    </message>
+    <message>
+        <source>Small Icons</source>
+        <translation>Kleine Symbole</translation>
+    </message>
+    <message>
+        <source>Thumbnails</source>
+        <translation>Miniaturansichten</translation>
+    </message>
+    <message>
+        <source>Save Layout...</source>
+        <translation>Layout speichern...</translation>
+    </message>
+    <message>
+        <source>Load Layout</source>
+        <translation>Layout laden</translation>
+    </message>
+    <message>
+        <source>Layouts...</source>
+        <translation>Layouts...</translation>
+    </message>
+    <message>
+        <source>Run Script...</source>
+        <translation>Skript ausführen...</translation>
+    </message>
+    <message>
+        <source>Reload Scripts</source>
+        <translation>Skripte neu laden</translation>
+    </message>
+    <message>
+        <source>Open Scripts Folder...</source>
+        <translation>Skriptordner öffnen...</translation>
+    </message>
+    <message>
+        <source>Connect to Server...</source>
+        <translation>Mit Server verbinden...</translation>
+    </message>
+    <message>
+        <source>SFTP Bookmarks</source>
+        <translation>SFTP-Lesezeichen</translation>
     </message>
     <message>
         <source>Copy Files</source>
@@ -1388,6 +1455,20 @@ des Laufwerks bei einer Laufwerksschaltfläche), {targets} alle davon.</translat
         <translation>Beschriftung</translation>
     </message>
     <message>
+        <source>A key for this entry: it runs the entry for what the menu would be for now
+(Tabs: the current tab; Files: the selection; the others: the current folder)</source>
+        <translation>Eine Taste für diesen Eintrag: Sie führt ihn für das aus, wofür das Menü jetzt wäre
+(Tabs: der aktuelle Tab; Dateien: die Auswahl; die anderen: der aktuelle Ordner)</translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation>Leeren</translation>
+    </message>
+    <message>
+        <source>Shortcut</source>
+        <translation>Tastenkürzel</translation>
+    </message>
+    <message>
         <source>Names</source>
         <translation>Namen</translation>
     </message>
@@ -1772,6 +1853,10 @@ des Laufwerks bei einer Laufwerksschaltfläche), {targets} alle davon.</translat
         <translation>Zuletzt besuchte Ordner (Alt+Unten)</translation>
     </message>
     <message>
+        <source>Close this message</source>
+        <translation>Diese Meldung schließen</translation>
+    </message>
+    <message>
         <source>Ctrl+L</source>
         <translation>Ctrl+L</translation>
     </message>
@@ -1834,6 +1919,18 @@ des Laufwerks bei einer Laufwerksschaltfläche), {targets} alle davon.</translat
     <message>
         <source>%1 was not found</source>
         <translation>%1 wurde nicht gefunden</translation>
+    </message>
+    <message>
+        <source>Folders on %1 can&apos;t be shown yet</source>
+        <translation>Ordner auf %1 können noch nicht angezeigt werden</translation>
+    </message>
+    <message>
+        <source>Open as Drive</source>
+        <translation>Als Laufwerk öffnen</translation>
+    </message>
+    <message>
+        <source>No drive letter for %1: %2</source>
+        <translation>Kein Laufwerksbuchstabe für %1: %2</translation>
     </message>
     <message>
         <source>%1 cannot be reached</source>
@@ -2057,6 +2154,10 @@ des Laufwerks bei einer Laufwerksschaltfläche), {targets} alle davon.</translat
 <context>
     <name>FolderTreeWindow</name>
     <message>
+        <source>Network drive: not reachable (yet). It opens once its server answers.</source>
+        <translation>Netzlaufwerk: (noch) nicht erreichbar. Es lässt sich öffnen, sobald sein Server antwortet.</translation>
+    </message>
+    <message>
         <source>Folder Tree</source>
         <translation>Ordnerbaum</translation>
     </message>
@@ -2131,6 +2232,18 @@ Die Symbolnamen, die Directory Maestro verwendet:
     <message>
         <source>Shortcut</source>
         <translation>Tastenkürzel</translation>
+    </message>
+    <message>
+        <source>On: uncheck to leave this entry out (it stays here)</source>
+        <translation>Ein: Haken entfernen, um den Eintrag wegzulassen (er bleibt hier erhalten)</translation>
+    </message>
+    <message>
+        <source>Off: left out of the menu or toolbar; check to use it again</source>
+        <translation>Aus: fehlt im Menü bzw. in der Symbolleiste; anhaken, um ihn wieder zu verwenden</translation>
+    </message>
+    <message>
+        <source>Off: left out of the menu or toolbar (Expert mode in Preferences &gt; Appearance shows the switches)</source>
+        <translation>Aus: nicht im Menü oder in der Symbolleiste (der Expertenmodus unter Einstellungen &gt; Erscheinungsbild zeigt die Schalter)</translation>
     </message>
 </context>
 <context>
@@ -3164,6 +3277,18 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
         <translation>Tooltip-Verzögerung</translation>
     </message>
     <message>
+        <source>Expert mode: switches to turn entries off without deleting them</source>
+        <translation>Expertenmodus: Schalter, um Einträge auszuschalten, ohne sie zu löschen</translation>
+    </message>
+    <message>
+        <source>Shows check boxes in front of toolbar, menu and context menu entries, keys, file types and path aliases. Without it, entries that are switched off stay grey and struck through.</source>
+        <translation>Zeigt Kontrollkästchen vor Einträgen von Symbolleisten, Menüs und Kontextmenüs, vor Tastenkürzeln, Dateitypen und Pfad-Aliasen. Ohne ihn bleiben ausgeschaltete Einträge grau und durchgestrichen.</translation>
+    </message>
+    <message>
+        <source>Expert mode</source>
+        <translation>Expertenmodus</translation>
+    </message>
+    <message>
         <source>&lt;small&gt;Every copy, move, delete, rename and new folder, with its result. Tools &gt; Log shows them.&lt;/small&gt;</source>
         <translation>&lt;small&gt;Jedes Kopieren, Verschieben, Löschen, Umbenennen und jeder neue Ordner, mit Ergebnis. Extras &gt; Protokoll zeigt sie.&lt;/small&gt;</translation>
     </message>
@@ -3246,6 +3371,14 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
     <message>
         <source>Short names for folders. Type an alias into the path field (Ctrl+L) instead of the whole path: &quot;docs&quot;, &quot;docs/2024&quot; or &quot;/docs&quot;. While you type, the matching alias, file or folder is shown in gray; Tab takes it, Up and Down show the other matches. A path may start with ~ (your home folder), be an sftp:// address, or name a Windows folder as Explorer does: shell:Downloads, shell:Documents, shell:Local AppData. Those are looked up each time, so they follow a folder that was moved.</source>
         <translation>Kurznamen für Ordner. Tippen Sie einen Alias statt des ganzen Pfads in das Pfadfeld (Strg+L): &quot;docs&quot;, &quot;docs/2024&quot; oder &quot;/docs&quot;. Beim Tippen wird der passende Alias, die Datei oder der Ordner grau angezeigt; Tab übernimmt ihn, Auf und Ab zeigen die anderen Treffer. Ein Pfad kann mit ~ (Ihr Benutzerordner) beginnen, eine sftp://-Adresse sein oder einen Windows-Ordner so nennen wie der Explorer: shell:Downloads, shell:Documents, shell:Local AppData. Diese werden bei jeder Verwendung nachgeschlagen und folgen so einem verschobenen Ordner.</translation>
+    </message>
+    <message>
+        <source>Uncheck to switch the alias off without deleting it</source>
+        <translation>Haken entfernen, um den Alias auszuschalten, ohne ihn zu löschen</translation>
+    </message>
+    <message>
+        <source>Off: the path field does not know this alias</source>
+        <translation>Aus: das Pfadfeld kennt diesen Alias nicht</translation>
     </message>
     <message>
         <source>&lt;small&gt;Loaded %1 %2 from %3&lt;/small&gt;</source>
@@ -4212,6 +4345,14 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
         <translation>&lt;small&gt;Bearbeiten &gt; Rückgängig (Strg+Z) nimmt die letzte Dateiaktion zurück, Bearbeiten &gt; Rückgängig-Verlauf... jede der letzten (und alle neueren): Umbenennen, neue Ordner, Kopieren (die Kopien kommen in den Papierkorb), Verschieben (zurückverschoben) und Löschen in den Papierkorb (zurück aus dem Papierkorb). Nicht möglich: endgültiges Löschen (Umschalt+Entf), Aktionen auf SFTP-Servern oder in Archiven und überschriebene Dateien, außer die Option oben ist an. Der Verlauf bleibt, bis Directory Maestro beendet wird.&lt;/small&gt;</translation>
     </message>
     <message>
+        <source>Uncheck to switch the type off without deleting it</source>
+        <translation>Haken entfernen, um den Typ auszuschalten, ohne ihn zu löschen</translation>
+    </message>
+    <message>
+        <source>Off: no file counts as this type</source>
+        <translation>Aus: keine Datei gilt als dieser Typ</translation>
+    </message>
+    <message>
         <source>value after the command</source>
         <translation>Wert hinter dem Befehl</translation>
     </message>
@@ -4946,10 +5087,6 @@ ein Programm und seine Argumente für Programm ausführen (notepad.exe {path}), 
         <translation>Layout „%1“</translation>
     </message>
     <message>
-        <source>Save Layout...</source>
-        <translation>Layout speichern...</translation>
-    </message>
-    <message>
         <source>Save Layout</source>
         <translation>Layout speichern</translation>
     </message>
@@ -4966,28 +5103,12 @@ ein Programm und seine Argumente für Programm ausführen (notepad.exe {path}), 
         <translation>%1 konnte nicht geschrieben werden</translation>
     </message>
     <message>
-        <source>Load Layout</source>
-        <translation>Layout laden</translation>
-    </message>
-    <message>
-        <source>Layouts...</source>
-        <translation>Layouts...</translation>
-    </message>
-    <message>
         <source>Script</source>
         <translation>Skript</translation>
     </message>
     <message>
-        <source>Run Script...</source>
-        <translation>Skript ausführen...</translation>
-    </message>
-    <message>
         <source>script.run needs {&quot;file&quot;: &quot;name.js&quot;}</source>
         <translation>script.run braucht {&quot;file&quot;: &quot;name.js&quot;}</translation>
-    </message>
-    <message>
-        <source>Reload Scripts</source>
-        <translation>Skripte neu laden</translation>
     </message>
     <message numerus="yes">
         <source>%n script(s) loaded</source>
@@ -4995,10 +5116,6 @@ ein Programm und seine Argumente für Programm ausführen (notepad.exe {path}), 
             <numerusform>%n Skript geladen</numerusform>
             <numerusform>%n Skripte geladen</numerusform>
         </translation>
-    </message>
-    <message>
-        <source>Open Scripts Folder...</source>
-        <translation>Skriptordner öffnen...</translation>
     </message>
     <message>
         <source>Script: %1</source>
@@ -5075,10 +5192,6 @@ Vergleichen Sie ihn mit dem, den Ihnen der Administrator des Servers gegeben hat
         <translation>Vertrauen und verbinden</translation>
     </message>
     <message>
-        <source>Connect to Server...</source>
-        <translation>Mit Server verbinden...</translation>
-    </message>
-    <message>
         <source>Connect to Server</source>
         <translation>Mit Server verbinden</translation>
     </message>
@@ -5148,10 +5261,6 @@ Vergleichen Sie ihn mit dem, den Ihnen der Administrator des Servers gegeben hat
     <message>
         <source>No SFTP bookmark called &quot;%1&quot;</source>
         <translation>Kein SFTP-Lesezeichen namens &quot;%1&quot;</translation>
-    </message>
-    <message>
-        <source>SFTP Bookmarks</source>
-        <translation>SFTP-Lesezeichen</translation>
     </message>
     <message>
         <source>Rename Tab</source>
@@ -5498,6 +5607,10 @@ Vergleichen Sie ihn mit dem, den Ihnen der Administrator des Servers gegeben hat
         <translation>Ohne Schaltfläche</translation>
     </message>
     <message>
+        <source>Context menu: %1</source>
+        <translation>Kontextmenü: %1</translation>
+    </message>
+    <message>
         <source>Could not save the host key: %1</source>
         <translation>Der Hostschlüssel konnte nicht gespeichert werden: %1</translation>
     </message>
@@ -5715,6 +5828,57 @@ Vergleichen Sie ihn mit dem, den Ihnen der Administrator des Servers gegeben hat
     <message>
         <source>no credential store on this system</source>
         <translation>kein Anmeldeinformationsspeicher auf diesem System</translation>
+    </message>
+</context>
+<context>
+    <name>SelectionCodes</name>
+    <message>
+        <source>The first selected file</source>
+        <translation>Die erste ausgewählte Datei</translation>
+    </message>
+    <message>
+        <source>All selected files</source>
+        <translation>Alle ausgewählten Dateien</translation>
+    </message>
+    <message>
+        <source>The first selected folder</source>
+        <translation>Der erste ausgewählte Ordner</translation>
+    </message>
+    <message>
+        <source>All selected folders</source>
+        <translation>Alle ausgewählten Ordner</translation>
+    </message>
+    <message>
+        <source>The first selected file or folder</source>
+        <translation>Die erste ausgewählte Datei oder der erste Ordner</translation>
+    </message>
+    <message>
+        <source>All selected files and folders</source>
+        <translation>Alle ausgewählten Dateien und Ordner</translation>
+    </message>
+    <message>
+        <source>The first selected file, if there is one</source>
+        <translation>Die erste ausgewählte Datei, falls vorhanden</translation>
+    </message>
+    <message>
+        <source>All selected files, if there are any</source>
+        <translation>Alle ausgewählten Dateien, falls vorhanden</translation>
+    </message>
+    <message>
+        <source>The first selected folder, if there is one</source>
+        <translation>Der erste ausgewählte Ordner, falls vorhanden</translation>
+    </message>
+    <message>
+        <source>All selected folders, if there are any</source>
+        <translation>Alle ausgewählten Ordner, falls vorhanden</translation>
+    </message>
+    <message>
+        <source>The first selected file or folder, if there is one</source>
+        <translation>Die erste ausgewählte Datei oder der erste Ordner, falls vorhanden</translation>
+    </message>
+    <message>
+        <source>All selected files and folders, if there are any</source>
+        <translation>Alle ausgewählten Dateien und Ordner, falls vorhanden</translation>
     </message>
 </context>
 <context>
@@ -6476,6 +6640,10 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
         <translation>   ⚠ unbekannter Befehl</translation>
     </message>
     <message>
+        <source>%1 (off)</source>
+        <translation>%1 (aus)</translation>
+    </message>
+    <message>
         <source>(menu)</source>
         <translation>(Menü)</translation>
     </message>
@@ -6490,54 +6658,6 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
     <message>
         <source>Insert a code for the selected files and folders</source>
         <translation>Einen Code für die ausgewählten Dateien und Ordner einfügen</translation>
-    </message>
-    <message>
-        <source>The first selected file</source>
-        <translation>Die erste ausgewählte Datei</translation>
-    </message>
-    <message>
-        <source>All selected files</source>
-        <translation>Alle ausgewählten Dateien</translation>
-    </message>
-    <message>
-        <source>The first selected folder</source>
-        <translation>Der erste ausgewählte Ordner</translation>
-    </message>
-    <message>
-        <source>All selected folders</source>
-        <translation>Alle ausgewählten Ordner</translation>
-    </message>
-    <message>
-        <source>The first selected file or folder</source>
-        <translation>Die erste ausgewählte Datei oder der erste Ordner</translation>
-    </message>
-    <message>
-        <source>All selected files and folders</source>
-        <translation>Alle ausgewählten Dateien und Ordner</translation>
-    </message>
-    <message>
-        <source>The first selected file, if there is one</source>
-        <translation>Die erste ausgewählte Datei, falls vorhanden</translation>
-    </message>
-    <message>
-        <source>All selected files, if there are any</source>
-        <translation>Alle ausgewählten Dateien, falls vorhanden</translation>
-    </message>
-    <message>
-        <source>The first selected folder, if there is one</source>
-        <translation>Der erste ausgewählte Ordner, falls vorhanden</translation>
-    </message>
-    <message>
-        <source>All selected folders, if there are any</source>
-        <translation>Alle ausgewählten Ordner, falls vorhanden</translation>
-    </message>
-    <message>
-        <source>The first selected file or folder, if there is one</source>
-        <translation>Die erste ausgewählte Datei oder der erste Ordner, falls vorhanden</translation>
-    </message>
-    <message>
-        <source>All selected files and folders, if there are any</source>
-        <translation>Alle ausgewählten Dateien und Ordner, falls vorhanden</translation>
     </message>
     <message>
         <source>! = needed: without such an item nothing runs.   ? = may be missing.</source>
@@ -6582,6 +6702,30 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
     <message>
         <source>A key without a button goes; a button or menu entry only loses its key</source>
         <translation>Eine Taste ohne Schaltfläche wird entfernt; eine Schaltfläche oder ein Menüeintrag verliert nur die Taste</translation>
+    </message>
+    <message>
+        <source>Clone...</source>
+        <translation>Klonen...</translation>
+    </message>
+    <message>
+        <source>A new key without a button for the same command: choose its key in the Command Editor</source>
+        <translation>Eine neue Taste ohne Schaltfläche für denselben Befehl: ihre Taste im Befehlseditor wählen</translation>
+    </message>
+    <message>
+        <source>The button or menu entry is switched off, so its key does nothing</source>
+        <translation>Die Schaltfläche bzw. der Menüeintrag ist ausgeschaltet, daher bewirkt die Taste nichts</translation>
+    </message>
+    <message>
+        <source>On: uncheck to switch the key off (it is kept)</source>
+        <translation>Ein: Haken entfernen, um die Taste auszuschalten (sie bleibt erhalten)</translation>
+    </message>
+    <message>
+        <source>Off: the key does nothing; check to use it again</source>
+        <translation>Aus: die Taste bewirkt nichts; anhaken, um sie wieder zu verwenden</translation>
+    </message>
+    <message>
+        <source>Off: the key does nothing (Expert mode in Preferences &gt; Appearance shows the switches)</source>
+        <translation>Aus: das Tastenkürzel bewirkt nichts (der Expertenmodus unter Einstellungen &gt; Erscheinungsbild zeigt die Schalter)</translation>
     </message>
     <message>
         <source>%1 is also used by: %2</source>

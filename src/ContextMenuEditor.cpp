@@ -11,11 +11,13 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QKeySequenceEdit>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 static bool isMenuItem(const QJsonObject& o) { return o.value("type").toString() == QLatin1String("menu"); }
@@ -137,6 +139,18 @@ ContextMenuPage::ContextMenuPage(QWidget* parent)
     m_patterns->setPlaceholderText(tr("e.g. *.txt;*.md (empty = every name)"));
     form->addRow(tr("Command"), m_command);
     form->addRow(tr("Label"), m_label);
+    m_shortcut = new QKeySequenceEdit;
+    m_shortcut->setObjectName("contextShortcut");
+    m_shortcut->setToolTip(tr("A key for this entry: it runs the entry for what the menu would be for now\n"
+                              "(Tabs: the current tab; Files: the selection; the others: the current folder)"));
+    auto* clearKey = new QToolButton;
+    clearKey->setText(tr("Clear"));
+    auto* keyRow = new QHBoxLayout;
+    keyRow->addWidget(m_shortcut, 1);
+    keyRow->addWidget(clearKey);
+    form->addRow(tr("Shortcut"), keyRow);
+    connect(m_shortcut, &QKeySequenceEdit::keySequenceChanged, this, &ContextMenuPage::applyEdit);
+    connect(clearKey, &QToolButton::clicked, m_shortcut, &QKeySequenceEdit::clear);
     form->addRow(tr("Icon"), m_icon);
     form->addRow(tr("Shown for"), m_when);
     form->addRow(QString(), m_clipboard);
@@ -244,6 +258,31 @@ bool ContextMenuPage::selectMenu(const QString& id)
     return true;
 }
 
+bool ContextMenuPage::selectEntry(const QString& id, const QString& path)
+{
+    if (!selectMenu(id)) return false;
+    QTreeWidgetItem* it = nullptr;
+    for (const QString& n : path.split(u'/')) {
+        const int i = n.toInt();
+        if (it ? i >= it->childCount() : i >= m_tree->topLevelItemCount()) return false;
+        it = it ? it->child(i) : m_tree->topLevelItem(i);
+    }
+    if (!it) return false;
+    m_tree->setCurrentItem(it);
+    return true;
+}
+
+void ContextMenuPage::setKeyEnabled(const QString& id, const QString& path, bool on)
+{
+    if (!selectEntry(id, path)) return;
+    QTreeWidgetItem* it = m_tree->currentItem();
+    QJsonObject o = objOf(it);
+    ToolbarBuilder::setKeyEnabled(o, on);
+    it->setData(0, Qt::UserRole, o.toVariantMap());
+    refreshText(it);
+    commit();
+}
+
 void ContextMenuPage::commit()
 {
     if (m_cur.isEmpty()) return;
@@ -322,6 +361,7 @@ QTreeWidgetItem* ContextMenuPage::makeItem(const QJsonObject& o)
     if (isMenuItem(o)) f |= Qt::ItemIsDropEnabled;
     it->setFlags(f);
     refreshText(it);
+    ItemTree::showEnabled(it);
     return it;
 }
 
@@ -339,6 +379,9 @@ void ContextMenuPage::refreshText(QTreeWidgetItem* it)
     QString text = o.value("label").toString();
     if (text.isEmpty()) text = c ? c->text : cmd.section(u'\n', 0, 0);
     if (isMenuItem(o)) text += QStringLiteral("  ▸");
+    const QString key = QKeySequence(o.value("shortcut").toString()).toString(QKeySequence::NativeText);
+    if (!key.isEmpty())
+        text += QStringLiteral("    ") + (ToolbarBuilder::isKeyEnabled(o) ? key : ToolbarEditor::tr("%1 (off)").arg(key));
     it->setText(1, text);
     it->setToolTip(1, cmd);
     QIcon icon = Icons::get(o.value("icon").toString());
@@ -370,7 +413,9 @@ void ContextMenuPage::onSelected()
     const bool entry = it && !isSeparator(o);
     m_props->setEnabled(entry);
     m_loading = true;
-    const QSignalBlocker b1(m_command), b2(m_label), b3(m_icon), b4(m_when), b5(m_clipboard), b6(m_patterns);
+    const QSignalBlocker b1(m_command), b2(m_label), b3(m_icon), b4(m_when), b5(m_clipboard), b6(m_patterns), b7(m_shortcut);
+    m_shortcut->setKeySequence(QKeySequence(o.value("shortcut").toString()));
+    m_shortcut->setEnabled(entry && !isMenuItem(o));
     m_command->setText(entry && !isMenuItem(o) ? ToolbarEditor::commandText(o) : QString());
     m_command->setEnabled(entry && !isMenuItem(o));
     m_label->setText(o.value("label").toString());
@@ -410,6 +455,8 @@ void ContextMenuPage::applyEdit()
     setOrRemove("label", m_label->text());
     setOrRemove("icon", m_icon->text());
     setOrRemove("patterns", m_patterns->text());
+    if (!isMenuItem(o))   // only the first chord, as for toolbar items
+        setOrRemove("shortcut", m_shortcut->keySequence().toString(QKeySequence::PortableText).section(u',', 0, 0));
     QStringList when = m_when->currentIndex() < whenTitles().size() ? whenPresets().value(m_when->currentIndex()) : conditions(o);
     if (m_clipboard->isChecked()) when << QStringLiteral("clipboard");
     if (when.isEmpty()) o.remove("when"); else o["when"] = QJsonArray::fromStringList(when);

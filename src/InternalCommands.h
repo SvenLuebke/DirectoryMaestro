@@ -10,11 +10,9 @@
 class CommandRegistry;
 class QMenu;
 
-// The internal commands (Copy, Go, Select, Set, ...), so buttons can be written
-// in two ways: as an id with JSON args ({"command": "Copy", "args": {"move": true}})
-// or as one line, "Copy MOVE TO=D:\\Backup" (CommandRegistry::parseLine). Most of them hand over to
-// Directory Maestro's own commands; the rest (Find, Show, Image, Join, Split, SetAttr, Undo, ...) are here.
-void registerInternalCommands(CommandRegistry& r);
+// The internal commands (Copy, Go, Select, Set, ...; listed in CommandList.h, their actions are in
+// InternalCommands.cpp), so buttons can be written in two ways: as an id with JSON args
+// ({"command": "Copy", "args": {"move": true}}) or as one line, "Copy MOVE TO=D:\\Backup" (CommandRegistry::parseLine).
 
 // Folders visited lately (every window), newest first; kept in the settings between runs.
 namespace RecentFolders {

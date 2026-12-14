@@ -38,9 +38,13 @@ class ItemTree : public QTreeWidget
     Q_OBJECT
 public:
     explicit ItemTree(QWidget* parent = nullptr);
+    // The check box of an entry (column 0) and its look, from its "disabled" (struck out and grey when off).
+    // Call after the entry's text is set; a click on the box changes "disabled" and emits entryToggled.
+    static void showEnabled(QTreeWidgetItem* it);
 
 signals:
     void commandDropped(const QString& commandId, QTreeWidgetItem* parent, int row);   // parent == nullptr: top level
+    void entryToggled(QTreeWidgetItem* it);
 
 protected:
     QStringList mimeTypes() const override;
@@ -74,7 +78,12 @@ public:
     // button, or on the row's entry; OK puts the result into this editor (saved with OK / Apply here).
     class ButtonEditDialog* newShortcut();
     class ButtonEditDialog* editShortcut(QTreeWidgetItem* row);
+    // Clone...: the Command Editor on a new key without a button with the row's command and name (no key)
+    class ButtonEditDialog* cloneShortcut(QTreeWidgetItem* row);
     void removeShortcut(QTreeWidgetItem* row);   // a key without a button goes; a button only loses its key
+    // The row's check box: a key without a button on/off ("disabled"), a button's key on/off ("keyDisabled");
+    // the table is filled again right after
+    void setShortcutEnabled(QTreeWidgetItem* row, bool on);
     QTreeWidget* shortcutTable() const { return m_keys; }
     // Who uses `key` in cfg (toolbars, menus and keys without a button), as "Action (where)", without the
     // entry at bar/path, or hotkey number skipHotkey
@@ -106,7 +115,8 @@ private:
     QTreeWidget* m_keys;            // the Shortcuts tab
     QLineEdit* m_keyFilter;
     QLabel* m_keySummary;
-    class QPushButton *m_keyEdit = nullptr, *m_keyRemove = nullptr;
+    class QPushButton *m_keyEdit = nullptr, *m_keyClone = nullptr, *m_keyRemove = nullptr;
+    class ButtonEditDialog* openShortcut(QTreeWidgetItem* row, bool clone);
     QJsonArray m_hotkeys;           // keys without a button (hotkeys.json)
     QListWidget* m_barList;
     ItemTree* m_tree;

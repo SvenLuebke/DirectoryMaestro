@@ -37,8 +37,11 @@ bool remove(const QString& name);                           // not Default, not 
 bool rename(const QString& from, const QString& to);        // not Default
 void apply(Window* l, const QJsonObject& layout);           // the window part only
 bool load(Window* l, const QString& name, bool newWindow = false);   // false if unknown
-
-void registerCommands();   // window.saveLayout, window.loadLayout, window.layouts
+// The session: what the window showed when it was closed (both sides' tabs, single or dual pane, view,
+// toolbars), in <config>/session.json; a start without a folder on the command line brings it back.
+QString sessionFile();
+void saveSession(Window* l);
+bool restoreSession(Window* l);                             // false if there is none
 
 }
 

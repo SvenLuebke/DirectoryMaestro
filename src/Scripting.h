@@ -14,7 +14,7 @@ namespace Scripting {
 
 bool available();
 QString scriptsDir();                 // <config>/scripts
-void registerCommands();              // fixed commands + one per script file
+void registerCommands();              // one command per script file (the fixed ones: CommandList.h)
 void reload();                        // re-reads the folder (new / removed scripts), rebuilds the toolbars
 // Runs a script file (path, or a name in the scripts folder) for a window. Returns false on an error;
 // *error gets the message with the line number. Errors are also shown to the user unless quiet.

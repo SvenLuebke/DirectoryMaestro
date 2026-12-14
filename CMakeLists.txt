@@ -35,6 +35,7 @@ add_library(maestro_core OBJECT
     src/PreviewPane.cpp
     src/FolderTreeWindow.cpp
     src/ButtonEditDialog.cpp
+    src/CommandCompleter.cpp
     src/Job.cpp
     src/FileLog.cpp
     src/Platform.cpp
@@ -268,7 +269,7 @@ if(UNIX AND NOT APPLE)
     set(CPACK_DEBIAN_PACKAGE_SECTION "utils")
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)   # Depends: from the libraries the program links (Qt, libssh)
     # loaded at run time, not linked: SVG icons (Qt plugin), archives (7z.so of 7zip), rar (libunrar from non-free)
-    set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "qt6-svg-plugins, 7zip")
+    set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "qt6-svg-plugins | libqt6svg6, 7zip")
     set(CPACK_DEBIAN_PACKAGE_SUGGESTS "7zip-rar, libunrar5t64")
     set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
     include(CPack)

@@ -1,4 +1,8 @@
 // Headless test of the toolbar editor: load/save roundtrip and effect on live toolbars.
+#include "../src/TabArea.h"
+#include "../src/Layouts.h"
+#include "../src/FolderTab.h"
+#include "../src/FilePane.h"
 #include "../src/CommandRegistry.h"
 #include "../src/DisplayConfig.h"
 #include "../src/Window.h"
@@ -7,6 +11,7 @@
 #include "../src/ContextMenu.h"
 #include "../src/ContextMenuEditor.h"
 #include "../src/ButtonEditDialog.h"
+#include "../src/CommandCompleter.h"
 #include <QDialogButtonBox>
 #include <QFile>
 #include <QCheckBox>
@@ -25,6 +30,7 @@
 #include <QPushButton>
 #include <functional>
 #include <QLabel>
+#include <QToolButton>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QSettings>
@@ -46,6 +52,8 @@ int main(int argc, char** argv)
     // Test mode redirects config/settings to a separate location (works on every platform);
     // start from a clean slate so no earlier run can influence this one.
     QStandardPaths::setTestModeEnabled(true);
+    // Linux: the trash lives in the data folder, and moving to the trash fails while that folder is missing
+    QDir().mkpath(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation));
     QDir(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)).removeRecursively();
     QSettings().clear();
     CommandRegistry::instance().registerBuiltins();
@@ -84,7 +92,7 @@ int main(int argc, char** argv)
         CHECK(added && tree->indexOfTopLevelItem(added) == 1);
 
         auto* label = ed.findChild<QLineEdit*>("labelEdit");
-        auto* shortcut = ed.findChild<QKeySequenceEdit*>();
+        auto* shortcut = ed.findChild<QKeySequenceEdit*>("shortcutEdit");
         CHECK(!ed.findChild<QLineEdit*>("argsEdit"));   // no JSON field any more: arguments follow the command
         label->setText("Ren");
         emit label->editingFinished();
@@ -274,6 +282,43 @@ int main(int argc, char** argv)
             cmd->setPlainText("file.copy");
             CHECK(!size->data(0, Qt::UserRole).toMap().contains("args") && hint->isHidden());
         }
+
+        // proposals while typing: commands for the first word, the command's switches and NAME= after it
+        auto* comp = cmd->findChild<CommandCompleter*>();
+        CHECK(comp != nullptr);
+        if (comp) {
+            auto at = [&](const QString& text) {   // the cursor at the end
+                cmd->setPlainText(text);
+                cmd->moveCursor(QTextCursor::End);
+                return comp->proposals();
+            };
+            QStringList p = at("nav.go");
+            CHECK(!p.isEmpty() && p.first() == "nav.goto ");   // takes a value: a blank after it
+            p = at("goto");
+            CHECK(p.contains("nav.goto "));                     // the part after the dot
+            p = at("Go D:\\Work new");
+            CHECK(p == (QStringList{"NEWTAB", "NEWWINDOW"}));
+            p = at("Go D:\\Work NEWTAB n");
+            CHECK(p == (QStringList{"NEWWINDOW"}));             // not twice
+            p = at("view.sortBy size o");
+            CHECK(p == (QStringList{"order="}));
+            p = at("echo.exe {F");
+            CHECK(p == (QStringList{"{F!}", "{F?}"}));          // a program: the codes only
+            CHECK(at("echo.exe -n").isEmpty());
+            p = at("item.run notepad.exe {f");
+            CHECK(p == (QStringList{"{f!}", "{f?}"}));
+            CHECK(at("// nav").isEmpty() && at("nav.goto \"D:\\My go").isEmpty() && at("view.sortBy order=desc").isEmpty());
+            CHECK(at("nav.goto D:\\x\n/* a\nnav").isEmpty() && !at("nav.goto D:\\x\n/* a */\nnav").isEmpty());
+            // taking one replaces the whole word, also the part after the cursor
+            cmd->setPlainText("view.sortBy size\nnav.go");
+            cmd->moveCursor(QTextCursor::End);
+            cmd->moveCursor(QTextCursor::Left);
+            comp->insert("nav.goto ");
+            CHECK(cmd->toPlainText() == "view.sortBy size\nnav.goto ");
+            cmd->setReadOnly(true);
+            CHECK(at("nav.go").isEmpty());
+            cmd->setReadOnly(false);
+        }
     }
 
     // 6. The Shortcuts tab: every key in one table; a key used twice is a conflict; double-click goes to the item
@@ -307,7 +352,7 @@ int main(int argc, char** argv)
         ed.findChild<QListWidget*>("barList")->setCurrentRow(1);
         auto* tree = ed.findChild<QTreeWidget*>("itemTree");
         tree->setCurrentItem(tree->topLevelItem(0));
-        ed.findChild<QKeySequenceEdit*>()->setKeySequence(QKeySequence(Qt::Key_F5));
+        ed.findChild<QKeySequenceEdit*>("shortcutEdit")->setKeySequence(QKeySequence(Qt::Key_F5));
         tabs->setCurrentIndex(0);
         tabs->setCurrentIndex(1);   // filled again from the editor, not yet saved
         int red = 0;
@@ -340,7 +385,7 @@ int main(int argc, char** argv)
         const QString f7 = QKeySequence("F7").toString(QKeySequence::NativeText);
         auto keyRow = [&]() -> QTreeWidgetItem* {   // the new key without a button
             for (int i = 0; i < table->topLevelItemCount(); ++i)
-                if (table->topLevelItem(i)->text(3) == "No button" && table->topLevelItem(i)->text(0) != f7) return table->topLevelItem(i);
+                if (table->topLevelItem(i)->text(3) == "No button" && table->topLevelItem(i)->text(2) == "nav.up") return table->topLevelItem(i);
             return nullptr;
         };
         auto* newBtn = ed.findChild<QPushButton*>("shortcutNew");
@@ -369,10 +414,11 @@ int main(int argc, char** argv)
             CHECK(f.open(QIODevice::ReadOnly));
             keysFile = QJsonDocument::fromJson(f.readAll()).object();
         }
-        CHECK(keysFile.value("hotkeys").toArray().size() == 2
+        const qsizetype shippedKeys = ToolbarBuilder::defaultConfig().value("hotkeys").toArray().size();
+        CHECK(keysFile.value("hotkeys").toArray().size() == shippedKeys + 1
               && keysFile.value("hotkeys").toArray().first().toObject().value("shortcut") == "F7"
               && keysFile.value("hotkeys").toArray().last().toObject().value("shortcut") == "Ctrl+Alt+U");
-        CHECK(ToolbarBuilder::loadConfig().value("hotkeys").toArray().size() == 2);
+        CHECK(ToolbarBuilder::loadConfig().value("hotkeys").toArray().size() == shippedKeys + 1);
         bool keyWorks = false;   // the window has an action for it
         for (QAction* a : window->findChildren<QAction*>())
             keyWorks |= a->shortcut() == QKeySequence("Ctrl+Alt+U") && a->text() == "Up quickly";
@@ -385,6 +431,33 @@ int main(int argc, char** argv)
               && keyDlg->findChild<QPlainTextEdit*>("buttonCommand")->toPlainText() == "nav.up");
         if (keyDlg) keyDlg->reject();
         settle();
+        // Clone...: a new key without a button for the same command; the original keeps its key
+        {
+            auto* cloneBtn = ed.findChild<QPushButton*>("shortcutClone");
+            CHECK(cloneBtn);
+            const int rowsBefore = table->topLevelItemCount();
+            table->setCurrentItem(rowOf("nav.refresh"));
+            if (cloneBtn) cloneBtn->click();
+            auto* cloneDlg = ed.findChild<ButtonEditDialog*>();
+            CHECK(cloneDlg && cloneDlg->kind() == ButtonEditDialog::Kind::Key
+                  && cloneDlg->findChild<QPlainTextEdit*>("buttonCommand")->toPlainText() == "nav.refresh"
+                  && cloneDlg->findChild<QKeySequenceEdit*>("buttonShortcut")->keySequence().isEmpty());
+            if (cloneDlg) {
+                cloneDlg->findChild<QKeySequenceEdit*>("buttonShortcut")->setKeySequence(QKeySequence("Ctrl+Alt+R"));
+                okOf(cloneDlg)->click();
+            }
+            settle();
+            const QString ctrlAltR = QKeySequence("Ctrl+Alt+R").toString(QKeySequence::NativeText);
+            QTreeWidgetItem* copy = nullptr;
+            for (int i = 0; i < table->topLevelItemCount(); ++i)
+                if (table->topLevelItem(i)->text(0) == ctrlAltR) copy = table->topLevelItem(i);
+            CHECK(copy && copy->text(2) == "nav.refresh" && copy->text(3) == "No button" && table->currentItem() == copy);
+            int refreshRows = 0;   // the button's row is still there
+            for (int i = 0; i < table->topLevelItemCount(); ++i) refreshRows += table->topLevelItem(i)->text(2) == "nav.refresh";
+            CHECK(table->topLevelItemCount() == rowsBefore + 1 && refreshRows == 2);
+            if (copy) { table->setCurrentItem(copy); ed.findChild<QPushButton*>("shortcutRemove")->click(); }
+            CHECK(table->topLevelItemCount() == rowsBefore);
+        }
         // Delete: the key without a button goes; a button only loses its key
         table->setCurrentItem(keyRow());
         ed.findChild<QPushButton*>("shortcutRemove")->click();
@@ -393,8 +466,8 @@ int main(int argc, char** argv)
         const int before = table->topLevelItemCount();
         ed.findChild<QPushButton*>("shortcutRemove")->click();
         CHECK(!rowOf("nav.refresh") && table->topLevelItemCount() == before - 1);
-        CHECK(ed.currentConfig().value("hotkeys").toArray() == ToolbarBuilder::defaultConfig().value("hotkeys").toArray());   // F7 only
-        CHECK(ed.save() && ToolbarBuilder::loadConfig().value("hotkeys").toArray().size() == 1);
+        CHECK(ed.currentConfig().value("hotkeys").toArray() == ToolbarBuilder::defaultConfig().value("hotkeys").toArray());   // the shipped keys
+        CHECK(ed.save() && ToolbarBuilder::loadConfig().value("hotkeys").toArray().size() == shippedKeys);
         // the toolbars as before for the next sections
         CHECK(ToolbarBuilder::saveUserConfig(ToolbarBuilder::defaultConfig()));
         Window::reloadAllToolbars();
@@ -465,6 +538,305 @@ int main(int argc, char** argv)
         page->restoreDefaults();
         CHECK(page->menus() == builtIn);
         CHECK(ed.save() && ToolbarBuilder::loadConfig().value("contextMenus").toObject() == builtIn);
+    }
+
+    // 8. Switching entries off without deleting them: "disabled" (the entry), "keyDisabled" (a button's key)
+    {
+        DisplayConfig::setExpert(true);   // the check boxes are shown in expert mode only
+        QJsonObject o{{"command", "nav.up"}};
+        CHECK(ToolbarBuilder::isActive(o) && ToolbarBuilder::isKeyEnabled(o));
+        ToolbarBuilder::setEnabled(o, false);
+        CHECK(o.value("disabled").toBool() && !ToolbarBuilder::isActive(o));
+        ToolbarBuilder::setEnabled(o, true);
+        CHECK(!o.contains("disabled"));   // on is the default: not written
+
+        // a toolbar entry: unchecked in the items tree -> left out of the bar, kept in the file
+        ToolbarEditor ed(window);
+        auto* bars = ed.findChild<QListWidget*>("barList");
+        auto* tree = ed.findChild<QTreeWidget*>("itemTree");
+        auto* tabs = ed.findChild<QTabWidget*>("editorTabs");
+        CHECK(bars && tree && tabs);
+        bars->setCurrentRow(1);
+        const QString barId = ed.currentConfig().value("toolbars").toArray().at(1).toObject().value("id").toString();
+        auto builtAt = [&](const QString& path) {   // the bar in the window has an entry from that place
+            auto* tb = window->findChild<QToolBar*>(barId);
+            if (!tb) return false;
+            for (QAction* a : tb->actions())
+                if (a->property("cfgPath").toString() == path) return true;
+            return false;
+        };
+        QTreeWidgetItem* first = tree->topLevelItem(0);
+        CHECK(first && (first->flags() & Qt::ItemIsUserCheckable) && first->checkState(0) == Qt::Checked);
+        CHECK(builtAt("0"));
+        if (first) first->setCheckState(0, Qt::Unchecked);
+        CHECK(first && first->data(0, Qt::UserRole).toMap().value("disabled").toBool());
+        CHECK(ed.save());
+        settle();
+        CHECK(!builtAt("0"));
+        const QJsonObject saved = ToolbarBuilder::loadConfig().value("toolbars").toArray().at(1).toObject();
+        CHECK(saved.value("items").toArray().at(0).toObject().value("disabled").toBool());   // still in the file
+        if (first) first->setCheckState(0, Qt::Checked);
+        CHECK(ed.save());
+        settle();
+        CHECK(builtAt("0"));
+
+        // keys: the Shortcuts tab's check box. A key without a button goes off as a whole ...
+        tabs->setCurrentIndex(1);
+        auto* table = ed.shortcutTable();
+        auto rowOf = [&](const QString& command) -> QTreeWidgetItem* {
+            for (int i = 0; i < table->topLevelItemCount(); ++i)
+                if (table->topLevelItem(i)->text(2) == command) return table->topLevelItem(i);
+            return nullptr;
+        };
+        auto keyRowOf = [&](const QString& command) -> QTreeWidgetItem* {   // the key without a button
+            for (int i = 0; i < table->topLevelItemCount(); ++i)
+                if (table->topLevelItem(i)->text(2) == command && table->topLevelItem(i)->text(3) == "No button")
+                    return table->topLevelItem(i);
+            return nullptr;
+        };
+        QTreeWidgetItem* f7 = keyRowOf("file.newFolder");
+        CHECK(f7 && f7->checkState(0) == Qt::Checked);
+        ed.setShortcutEnabled(f7, false);
+        settle();
+        CHECK(ed.currentConfig().value("hotkeys").toArray().at(0).toObject().value("disabled").toBool());
+        f7 = keyRowOf("file.newFolder");
+        CHECK(f7 && f7->checkState(0) == Qt::Unchecked && f7->font(0).strikeOut());
+        // ... a button keeps its place, only its key goes off; it clashes with nothing then
+        QTreeWidgetItem* refresh = rowOf("nav.refresh");
+        CHECK(refresh && refresh->text(3) != "No button");
+        ed.setShortcutEnabled(refresh, false);
+        settle();
+        refresh = rowOf("nav.refresh");
+        CHECK(refresh && refresh->checkState(0) == Qt::Unchecked);
+        CHECK(ToolbarEditor::keyUsers(ed.currentConfig(), "F5").isEmpty());   // switched off: used by nobody
+        CHECK(tree->currentItem() && tree->currentItem()->data(0, Qt::UserRole).toMap().value("keyDisabled").toBool()
+              && tree->currentItem()->text(2).endsWith("(off)"));
+        CHECK(ed.save());
+        settle();
+        bool f5Works = false;
+        for (QAction* a : window->findChildren<QAction*>())
+            f5Works |= a->shortcut() == QKeySequence(Qt::Key_F5) && a->isEnabled() && a->parent();
+        CHECK(!f5Works);
+        CHECK(ToolbarBuilder::saveUserConfig(ToolbarBuilder::defaultConfig()));
+        Window::reloadAllToolbars();
+        settle();
+    }
+
+    // 9. Context menu entries, file types and path aliases switched off
+    {
+        QJsonObject cfg = ToolbarBuilder::loadConfig();
+        QJsonObject menus = cfg.value("contextMenus").toObject();
+        QJsonObject files = menus.value("files").toObject();
+        QJsonArray items = files.value("items").toArray();
+        QJsonObject open = items.at(0).toObject();
+        CHECK(open.value("command") == "item.open");
+        ToolbarBuilder::setEnabled(open, false);
+        items[0] = open;
+        files["items"] = items;
+        menus["files"] = files;
+        cfg["contextMenus"] = menus;
+        CHECK(ToolbarBuilder::saveUserConfig(cfg));
+        QFile f(work.path() + "/a.txt");
+        CHECK(f.open(QIODevice::WriteOnly));
+        f.close();
+        QMenu* m = ContextMenu::buildMenu(window, "files", {work.path() + "/a.txt"}, nullptr);
+        bool hasOpen = false, hasCopy = false;
+        for (QAction* a : m ? m->actions() : QList<QAction*>()) {
+            hasOpen |= a->objectName() == "item.open";
+            hasCopy |= a->objectName() == "edit.copyFiles";
+        }
+        CHECK(m && !hasOpen && hasCopy);
+        delete m;
+        {   // the editor shows it unchecked
+            ToolbarEditor ed(window);
+            auto* page = ed.contextMenuPage();
+            auto* tree = ed.findChild<QTreeWidget*>("contextItemTree");
+            CHECK(page && tree && page->selectMenu("files") && tree->topLevelItem(0)->checkState(0) == Qt::Unchecked);
+        }
+        {   // without expert mode: no check boxes; the entry that is off stays grey and struck through
+            DisplayConfig::setExpert(false);
+            ToolbarEditor ed(window);
+            auto* page = ed.contextMenuPage();
+            auto* tree = ed.findChild<QTreeWidget*>("contextItemTree");
+            QTreeWidgetItem* it = page && tree && page->selectMenu("files") ? tree->topLevelItem(0) : nullptr;
+            CHECK(it && !(it->flags() & Qt::ItemIsUserCheckable) && !it->data(0, Qt::CheckStateRole).isValid());
+            CHECK(it && it->font(0).strikeOut() && it->toolTip(0).contains("Expert mode"));
+            QTreeWidgetItem* on = tree ? tree->topLevelItem(1) : nullptr;
+            CHECK(on && !on->data(0, Qt::CheckStateRole).isValid() && !on->font(0).strikeOut());
+            DisplayConfig::setExpert(true);
+        }
+        CHECK(ToolbarBuilder::saveUserConfig(ToolbarBuilder::defaultConfig()));
+        Window::reloadAllToolbars();
+        settle();
+
+        // a key for a context menu entry (Tabs > Duplicate): set in the editor, works in the window
+        {
+            ToolbarEditor ed(window);
+            auto* page = ed.contextMenuPage();
+            auto* tree = ed.findChild<QTreeWidget*>("contextItemTree");
+            auto* keyEdit = ed.findChild<QKeySequenceEdit*>("contextShortcut");
+            CHECK(page && tree && keyEdit && page->selectMenu("tab"));
+            int dup = -1;
+            for (int i = 0; tree && i < tree->topLevelItemCount(); ++i)
+                if (tree->topLevelItem(i)->data(0, Qt::UserRole).toMap().value("command") == "tab.duplicate") dup = i;
+            CHECK(dup >= 0 && page->selectEntry("tab", QString::number(dup)));
+            if (keyEdit) keyEdit->setKeySequence(QKeySequence("Ctrl+Alt+D"));
+            CHECK(tree && tree->currentItem()->data(0, Qt::UserRole).toMap().value("shortcut") == "Ctrl+Alt+D");
+            CHECK(ed.currentConfig().value("contextMenus").toObject().value("tab").toObject().value("items").toArray()
+                      .at(dup).toObject().value("shortcut") == "Ctrl+Alt+D");
+            // listed on the Shortcuts tab, where it clashes like any other key
+            CHECK(ToolbarEditor::keyUsers(ed.currentConfig(), "Ctrl+Alt+D").size() == 1);
+            CHECK(ed.save());
+        }
+        settle();
+        QAction* dupKey = nullptr;
+        for (QAction* a : window->actions())
+            if (a->shortcut() == QKeySequence("Ctrl+Alt+D")) dupKey = a;
+        CHECK(dupKey);
+        const int tabsBefore = window->tabs()->count();
+        if (dupKey) dupKey->trigger();
+        settle();
+        CHECK(window->tabs()->count() == tabsBefore + 1);
+        QMenu* tm = ContextMenu::buildForTab(window, window->currentTab(), nullptr);
+        bool shown = false;
+        for (QAction* a : tm->actions()) shown |= a->objectName() == "tab.duplicate" && a->text().contains('\t');
+        CHECK(shown);   // the menu shows the key
+        delete tm;
+        {   // switched off on the Shortcuts tab: the key does nothing, the entry stays
+            ToolbarEditor ed(window);
+            ed.findChild<QTabWidget*>("editorTabs")->setCurrentIndex(1);
+            auto* table = ed.shortcutTable();
+            QTreeWidgetItem* row = nullptr;
+            for (int i = 0; i < table->topLevelItemCount(); ++i)
+                if (table->topLevelItem(i)->text(0) == QKeySequence("Ctrl+Alt+D").toString(QKeySequence::NativeText))
+                    row = table->topLevelItem(i);
+            CHECK(row && row->text(3).startsWith("Context menu"));
+            ed.setShortcutEnabled(row, false);
+            settle();
+            CHECK(ToolbarEditor::keyUsers(ed.currentConfig(), "Ctrl+Alt+D").isEmpty());
+            CHECK(ed.save());
+        }
+        settle();
+        dupKey = nullptr;
+        for (QAction* a : window->actions())
+            if (a->shortcut() == QKeySequence("Ctrl+Alt+D")) dupKey = a;
+        CHECK(!dupKey);
+        CHECK(ToolbarBuilder::saveUserConfig(ToolbarBuilder::defaultConfig()));
+        Window::reloadAllToolbars();
+        settle();
+
+        // environment variables in commands: filled in when the command runs; one not set stays as typed
+        {
+            qputenv("DM_TEST_DIR", QDir::toNativeSeparators(work.path()).toLocal8Bit());
+#ifdef Q_OS_WIN
+            const QString var = "%DM_TEST_DIR%", unset = "%DM_NOT_SET_X%";
+#else
+            const QString var = "$DM_TEST_DIR", unset = "${DM_NOT_SET_X}";
+#endif
+            CHECK(CommandRegistry::expandEnvironment("a " + var + " " + unset + " 50%")
+                  == "a " + QDir::toNativeSeparators(work.path()) + " " + unset + " 50%");
+            window->runCommand("nav.goto " + var, {});
+            settle();
+            CHECK(QDir(window->source()->path()) == QDir(work.path()));
+            window->runCommand(QStringLiteral("nav.goto"), {{"path", QDir::homePath()}});
+            settle();
+        }
+
+        // a typed path that does not open stays in the path field (to be corrected), until a folder opens
+        {
+            FilePane* p = window->source();
+            auto* edit = p->findChild<QLineEdit*>("pathEdit");
+            CHECK(edit);
+            if (edit) {
+                const QString before = p->path();
+                const QString bad = QDir::toNativeSeparators(work.path() + "/does-not-exist");
+                p->editPath();
+                edit->setText(bad);
+                emit edit->returnPressed();
+                settle();
+                CHECK(p->path() == before && p->editingPath() && edit->text() == bad);
+                p->showPathButtons();   // leaving the field (focus elsewhere) keeps it too
+                CHECK(p->editingPath() && edit->text() == bad);
+                auto* banner = p->findChild<QLabel*>("remoteBanner");
+                CHECK(banner && banner->isVisible() && banner->text().contains("not found"));
+                edit->setText(QDir::toNativeSeparators(work.path()));
+                emit edit->returnPressed();
+                settle();
+                CHECK(!p->editingPath() && QDir(p->path()) == QDir(work.path()));
+            }
+        }
+
+#ifdef Q_OS_WIN
+        // a WSL folder: Qt's file model cannot show it, so it is refused with a message, not shown empty
+        // (only where WSL has a distribution)
+        {
+            QString wsl;
+            for (const QString& d : {"Debian", "Ubuntu", "kali-linux", "openSUSE-Leap-15.6"})
+                if (QFileInfo("//wsl.localhost/" + d).isDir()) { wsl = "\\\\wsl.localhost\\" + d; break; }
+            if (!wsl.isEmpty()) {
+                FilePane* p = window->source();
+                auto* edit = p->findChild<QLineEdit*>("pathEdit");
+                auto* banner = p->findChild<QLabel*>("remoteBanner");
+                const QString before = p->path();
+                p->editPath();
+                edit->setText(wsl);
+                emit edit->returnPressed();
+                for (int i = 0; i < 100 && !(banner->isVisible() && banner->text().contains("can't be shown")); ++i) settle();
+                CHECK(banner->isVisible() && banner->text().contains("can't be shown"));
+                CHECK(p->path() == before && edit->text() == wsl);
+                auto* action = banner->findChild<QToolButton*>("bannerAction");   // not clicked: it would map a drive here
+                CHECK(action && action->isVisibleTo(banner) && action->text() == "Open as Drive");
+                edit->setText(QDir::toNativeSeparators(before));
+                emit edit->returnPressed();
+                settle();
+            } else {
+                std::printf("(no WSL distribution: WSL check skipped)\n");
+            }
+        }
+#endif
+
+        // the message above the list ("... cannot be reached") can be closed
+        {
+            auto* banner = window->source()->findChild<QLabel*>("remoteBanner");
+            auto* close = banner ? banner->findChild<QToolButton*>("bannerClose") : nullptr;
+            CHECK(banner && close);
+            if (banner && close) {
+                banner->show();
+                close->click();
+                CHECK(banner->isHidden());
+            }
+        }
+
+        // the session: both sides' folders and dual pane, saved on close, back in a new window
+        {
+            window->setDual(true);
+            window->newTab(work.path(), 1);
+            settle();
+            Layouts::saveSession(window);
+            CHECK(QFile::exists(Layouts::sessionFile()));
+            Window* w2 = Window::openNew(QDir::homePath());
+            CHECK(Layouts::restoreSession(w2));
+            settle();
+            CHECK(w2->isDual() && w2->tabs(1)->count() == window->tabs(1)->count()
+                  && w2->tabs(0)->count() == window->tabs(0)->count());
+            CHECK(w2->currentTab(1) && QDir(w2->currentTab(1)->pane()->path()) == QDir(work.path()));
+            w2->close();
+            settle();
+            window->setDual(false);
+        }
+
+        DisplayConfig dc;
+        DisplayConfig::FileType t;
+        t.name = "XYZ";
+        t.patterns = {"*.xyz"};
+        t.mouse["double"] = DisplayConfig::Action{"nav.up", {}};
+        dc.fileTypes = {t};
+        CHECK(dc.fileAction("a.xyz", "double").command == "nav.up");
+        dc.fileTypes[0].enabled = false;   // kept, but no file is of this type
+        CHECK(dc.fileAction("a.xyz", "double").command != "nav.up");
+        const QJsonObject j = dc.toJson();
+        CHECK(j.value("fileTypes").toArray().at(0).toObject().value("disabled").toBool());
+        CHECK(DisplayConfig::fromJson(j).fileTypes == dc.fileTypes);
     }
 
     std::printf(failures ? "%d FAILURE(S)\n" : "all editor tests passed\n", failures);

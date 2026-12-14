@@ -61,8 +61,8 @@
       {"command": "tab.duplicate"},
       {"command": "tab.lock"},
       {"type": "separator"},
-      {"command": "tab.new"},
-      {"command": "tab.close"},
+      {"command": "tab.new", "shortcut": "Ctrl+T"},
+      {"command": "tab.close", "shortcut": "Ctrl+W"},
       {"command": "tab.closeOthers"},
       {"command": "tab.closeRight"}
     ]

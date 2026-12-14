@@ -25,6 +25,8 @@ public:
     QJsonObject menus();                   // what is shown now
     void restoreDefaults();                // the built-in menus (not saved yet)
     bool selectMenu(const QString& id);
+    bool selectEntry(const QString& id, const QString& path);   // path: indexes, "2/0" = first entry of the 3rd
+    void setKeyEnabled(const QString& id, const QString& path, bool on);   // the entry's "keyDisabled"
 
     // "when" presets of the editor: index -> tokens ("clipboard" is a checkbox of its own)
     static QList<QStringList> whenPresets();
@@ -49,6 +51,7 @@ private:
     ItemTree* m_tree;
     QGroupBox* m_props;
     QLineEdit *m_command, *m_label, *m_icon, *m_patterns;
+    class QKeySequenceEdit* m_shortcut = nullptr;   // the entry's key ("shortcut")
     QComboBox* m_when;
     QCheckBox* m_clipboard;
     QLineEdit* m_search;

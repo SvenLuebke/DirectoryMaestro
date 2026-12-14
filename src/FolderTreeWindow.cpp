@@ -2,9 +2,13 @@
 #include "FilePane.h"
 #include "Window.h"
 #include "ContextMenu.h"
+#include "MountWatcher.h"
+#include "Platform.h"
 
 #include <QDir>
+#include <QScrollBar>
 #include <QFileSystemModel>
+#include <QSet>
 #include <QHeaderView>
 #include <QSettings>
 #include <QTimer>
@@ -19,12 +23,77 @@ static constexpr Qt::CaseSensitivity kCase = Qt::CaseInsensitive;
 static constexpr Qt::CaseSensitivity kCase = Qt::CaseSensitive;
 #endif
 
+// The drive letter's root ("O:/") of a path on a drive, else empty
+static QString driveRoot(const QString& path)
+{
+#ifdef Q_OS_WIN
+    if (path.size() >= 2 && path.at(1) == u':' && path.at(0).isLetter()) return path.left(2).toUpper() + u'/';
+#else
+    Q_UNUSED(path)
+#endif
+    return {};
+}
+
+// The tree's folders, with one difference to Qt's model: a network drive whose server is not known to
+// answer is greyed and cannot be opened. The first access to an unreachable share makes Windows try to
+// reconnect it and wait for the time-out (2-3 s), and Qt's model does some of its checks on the GUI
+// thread: the window froze. The drive scan (MountWatcher, in a worker) finds out which drives answer;
+// until then and while a server does not answer, the tree leaves the drive alone.
+class FolderTreeModel : public QFileSystemModel
+{
+public:
+    using QFileSystemModel::QFileSystemModel;
+
+    // the drive scan's result: which network drives wait (not reachable, or not scanned yet).
+    // True when that changed.
+    bool updateWaiting()
+    {
+        QSet<QString> waiting;
+#ifdef Q_OS_WIN
+        QSet<QString> reachable;
+        for (const VolumeInfo& v : MountWatcher::instance().volumes())
+            if (v.kind == VolumeInfo::Network) reachable.insert(driveRoot(v.rootPath));
+        for (const QFileInfo& d : QDir::drives()) {   // drive letters only: no disk access
+            const QString root = driveRoot(d.filePath());
+            if (!root.isEmpty() && Platform::isNetworkPath(root) && !reachable.contains(root)) waiting.insert(root);
+        }
+#endif
+        if (waiting == m_waiting) return false;
+        m_waiting = waiting;
+        return true;
+    }
+    bool waits(const QString& path) const { return !m_waiting.isEmpty() && m_waiting.contains(driveRoot(path)); }
+    bool waits(const QModelIndex& i) const
+    { return !m_waiting.isEmpty() && i.isValid() && !i.parent().isValid() && waits(filePath(i)); }
+
+    Qt::ItemFlags flags(const QModelIndex& i) const override
+    {
+        const Qt::ItemFlags f = QFileSystemModel::flags(i);
+        return waits(i) ? f & ~(Qt::ItemIsEnabled | Qt::ItemIsSelectable) : f;
+    }
+    bool hasChildren(const QModelIndex& i) const override { return !waits(i) && QFileSystemModel::hasChildren(i); }
+    bool canFetchMore(const QModelIndex& i) const override { return !waits(i) && QFileSystemModel::canFetchMore(i); }
+    void fetchMore(const QModelIndex& i) override { if (!waits(i)) QFileSystemModel::fetchMore(i); }
+    // the view asks again whether the drives can be opened (their rows stay)
+    void drivesRedone() { emit layoutAboutToBeChanged(); emit layoutChanged(); }
+    QVariant data(const QModelIndex& i, int role) const override
+    {
+        if (role == Qt::ToolTipRole && waits(i))
+            return FolderTreeWindow::tr("Network drive: not reachable (yet). It opens once its server answers.");
+        return QFileSystemModel::data(i, role);
+    }
+
+private:
+    QSet<QString> m_waiting;   // drive roots, "O:/"
+};
+
 FolderTreeWindow::FolderTreeWindow(QWidget* parent)
     : QDockWidget(tr("Folder Tree"), parent)
 {
     setObjectName("folderTree");   // the window keeps where it is docked with its window state
     setAttribute(Qt::WA_DeleteOnClose);
-    m_model = new QFileSystemModel(this);
+    m_model = new FolderTreeModel(this);
+    m_model->updateWaiting();   // before the first rows: network drives wait for the drive scan
     m_model->setFilter(QDir::AllDirs | QDir::Drives | QDir::NoDotAndDotDot);
     m_model->setRootPath(QString());   // every drive (Windows) / the root folder
     m_view = new QTreeView(this);
@@ -44,7 +113,7 @@ FolderTreeWindow::FolderTreeWindow(QWidget* parent)
     connect(m_view, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
         const QModelIndex idx = m_view->indexAt(pos);
         Window* l = Window::sourceWindow();
-        if (!idx.isValid() || !l) return;
+        if (!idx.isValid() || !l || m_model->waits(idx)) return;   // a waiting drive: nothing to open
         ContextMenu::showForTreeFolder(l, QDir::cleanPath(m_model->filePath(idx)));
     });
     // a folder chosen in the tree (click or keys) opens in the SOURCE pane
@@ -56,6 +125,13 @@ FolderTreeWindow::FolderTreeWindow(QWidget* parent)
         const QString d = QDir::cleanPath(dir);
         if (!m_target.isEmpty() && (m_target.startsWith(d, kCase) || d.isEmpty())) reveal();
     });
+    // other folders keep loading after the tree reached the folder; their rows push it out of view
+    connect(m_model, &QAbstractItemModel::rowsInserted, this, &FolderTreeWindow::keepInView);
+    connect(m_model, &QAbstractItemModel::layoutChanged, this, &FolderTreeWindow::keepInView);
+    // scrolling by hand ends that
+    connect(m_view->verticalScrollBar(), &QAbstractSlider::actionTriggered, this, [this] { m_keepSince.invalidate(); });
+    connect(&MountWatcher::instance(), &MountWatcher::volumesChanged, this, &FolderTreeWindow::drivesChanged);
+    MountWatcher::instance().refresh();
 }
 
 FolderTreeWindow::~FolderTreeWindow() = default;
@@ -141,13 +217,47 @@ void FolderTreeWindow::follow()
 
 void FolderTreeWindow::reveal()
 {
+    if (m_model->waits(m_target)) return;   // on a network drive not known to answer: later (drivesChanged)
     const QModelIndex idx = m_model->index(m_target);
     if (!idx.isValid()) return;
     m_syncing = true;
     for (QModelIndex up = idx.parent(); up.isValid(); up = up.parent()) m_view->expand(up);
     m_view->setCurrentIndex(idx);
-    m_view->scrollTo(idx);
+    m_view->scrollTo(idx, QAbstractItemView::PositionAtCenter);
+    showLevel(idx);
     m_syncing = false;
+    m_keepSince.start();
+}
+
+// Sideways: scrollTo() moves only when the row is out of view entirely, so after a deep folder a shallow
+// one stays cut off at the left. The row from its branch arrow on, with two levels of context; all the
+// way left when it fits.
+void FolderTreeWindow::showLevel(const QModelIndex& idx)
+{
+    QScrollBar* h = m_view->horizontalScrollBar();
+    const QRect r = m_view->visualRect(idx);
+    if (!r.isValid()) return;
+    const int ind = m_view->indentation();
+    const int start = h->value() + r.x() - ind;   // where the row's arrow starts, in content coordinates
+    const int end = h->value() + r.x() + qMin(r.width(), m_view->fontMetrics().horizontalAdvance(idx.data().toString()) + 40);
+    h->setValue(end <= m_view->viewport()->width() ? 0 : qMax(0, start - 2 * ind));
+}
+
+void FolderTreeWindow::keepInView()
+{
+    if (m_keepQueued || !m_keepSince.isValid() || m_keepSince.elapsed() > 3000) return;
+    m_keepQueued = true;
+    QTimer::singleShot(50, this, [this] {   // once per burst of rows, after the view laid them out
+        m_keepQueued = false;
+        const QModelIndex cur = m_view->currentIndex();
+        if (!m_keepSince.isValid() || !cur.isValid()
+            || QDir::cleanPath(m_model->filePath(cur)).compare(m_target, kCase) != 0)
+            return;
+        if (!m_view->viewport()->rect().contains(m_view->visualRect(cur))) {
+            m_view->scrollTo(cur, QAbstractItemView::PositionAtCenter);
+            showLevel(cur);
+        }
+    });
 }
 
 void FolderTreeWindow::openInSource(const QString& path)
@@ -171,4 +281,11 @@ void FolderTreeWindow::restoreAtStart(Window* first)
     if (s_startDone) return;   // later windows: the tree stays closed when it was closed
     s_startDone = true;
     if (QSettings().value("window/folderTree").toBool() && !s_instance) attachTo(first);
+}
+
+void FolderTreeWindow::drivesChanged()
+{
+    if (!m_model->updateWaiting()) return;
+    m_model->drivesRedone();
+    if (!m_target.isEmpty() && !m_model->waits(m_target)) reveal();   // the folder followed may be there now
 }

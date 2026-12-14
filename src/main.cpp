@@ -1,3 +1,4 @@
+#include "Layouts.h"
 #include "AdminMode.h"
 #include <cstdio>
 #include "SettingsSets.h"
@@ -70,6 +71,7 @@ int main(int argc, char** argv)
     RemoteUi::install();   // passwords and host keys of sftp:// folders are asked in dialogs
 
     QString start = QDir::homePath();
+    bool startGiven = false;   // a folder on the command line: that one, not the last session
     QString screenshot;
     bool dual = false, editor = false;
     QString prefsPage, prefsSearch;
@@ -89,10 +91,11 @@ int main(int argc, char** argv)
             if (colon > 0) a = QJsonDocument::fromJson(spec.mid(colon + 1).toUtf8()).object().toVariantMap();
             commands.append({spec.left(colon > 0 ? colon : spec.size()), a});
         }
-        else start = args[i];
+        else { start = args[i]; startGiven = true; }
     }
 
     Window* l = Window::openNew(start);
+    if (!startGiven && screenshot.isEmpty()) Layouts::restoreSession(l);   // the folders of the last session
     if (dual) l->setDual(true);
     int delay = 400;
     for (const auto& c : std::as_const(commands)) {   // run commands one after another, giving models time to load

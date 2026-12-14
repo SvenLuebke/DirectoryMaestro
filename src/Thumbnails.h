@@ -41,8 +41,10 @@ signals:
     void aspectReady(const QString& path);   // aspect() of `path` is known now
 
 private:
-    void learnAspect(const QString& key, const QString& path, QSize size);
+    // exact: from the file's header; a preview's shape is rounded and gives way to the header's
+    void learnAspect(const QString& key, const QString& path, QSize size, bool exact);
     QHash<QString, qreal> m_aspects;         // path|stamp -> width / height
+    QSet<QString> m_aspectExact;             // keys whose shape came from the header
     QSet<QString> m_aspectPending;
     QCache<QString, QImage> m_cache{120 * 1024};   // cost = KB
     QSet<QString> m_pending;

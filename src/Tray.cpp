@@ -1,3 +1,4 @@
+#include "Layouts.h"
 #include "Tray.h"
 #include "Window.h"
 
@@ -89,7 +90,13 @@ void activate()
 
 void quit()
 {
+    // the session is the window in use (closing the others one by one would leave the last one closed)
+    Window* active = qobject_cast<Window*>(QApplication::activeWindow());
+    if (!active && !Window::all().isEmpty()) active = Window::all().first();
+    if (active && !qApp->property("maestroNoStateSave").toBool()) Layouts::saveSession(active);
+    qApp->setProperty("maestroSessionSaved", true);
     QApplication::closeAllWindows();
+    qApp->setProperty("maestroSessionSaved", false);   // a window stayed open: closing it later saves again
     for (Window* l : Window::all())
         if (l->isVisible()) return;   // one stayed open (running jobs, unsaved text): no quitting
     QApplication::quit();

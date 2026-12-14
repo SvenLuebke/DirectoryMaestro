@@ -127,6 +127,8 @@ int main(int argc, char** argv)
     QApplication::setOrganizationName("dirmaestro-test");
     QApplication::setApplicationName("dirmaestro-dnd-test");
     QStandardPaths::setTestModeEnabled(true);   // never touch the real user's config or settings
+    // Linux: the trash lives in the data folder, and moving to the trash fails while that folder is missing
+    QDir().mkpath(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation));
     QDir(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)).removeRecursively();
     QSettings().clear();
     CommandRegistry::instance().registerBuiltins();

@@ -357,44 +357,70 @@ bool load(Window* l, const QString& name, bool newWindow)
     return true;
 }
 
-void registerCommands()
+QString sessionFile() { return ToolbarBuilder::configDir() + QStringLiteral("/session.json"); }
+
+void saveSession(Window* l)
 {
-    auto& reg = CommandRegistry::instance();
-    using Args = const QVariantMap&;
-    // {"name": "Work", "tabs": true} saves without asking
-    reg.add({"window.saveLayout", QObject::tr("Save Layout..."), "document-save-as", false, [](Window* l, Args a) {
-        QString name = a.value("name").toString();
-        bool withTabs = a.value("tabs").toBool();
-        if (name.isEmpty()) {
-            SaveLayoutDialog dlg(l);
-            if (dlg.exec() != QDialog::Accepted) return;
-            name = dlg.name();
-            withTabs = dlg.withTabs();
-            if (!existing(name).isEmpty()
-                && QMessageBox::question(l, QObject::tr("Save Layout"), QObject::tr("Replace the layout \"%1\"?").arg(name)) != QMessageBox::Yes)
-                return;
-        }
-        if (!isValidName(name)) { l->showMessage(QObject::tr("\"%1\" cannot be a layout name (no \\ / : * ? \" < > |)").arg(name)); return; }
-        if (save(name, capture(l, withTabs))) l->showMessage(QObject::tr("Layout \"%1\" saved").arg(name));
-        else l->showMessage(QObject::tr("Could not write %1").arg(QDir::toNativeSeparators(folderOf(name))));
-    }});
-    // {"name": "Work"} loads it; without a name a menu of the saved layouts appears; "newWindow": true
-    reg.add({"window.loadLayout", QObject::tr("Load Layout"), "document-open", false, [](Window* l, Args a) {
-        const bool fresh = a.value("newWindow").toBool();
-        const QString name = a.value("name").toString();
-        if (!name.isEmpty()) { load(l, name, fresh); return; }
-        const QStringList all = names();
-        if (all.isEmpty()) { l->showMessage(QObject::tr("No layouts saved yet (Settings > Save Layout...)")); return; }
-        QMenu m(l);
-        for (const QString& n : all) m.addAction(n)->setData(n);
-        if (QAction* chosen = m.exec(QCursor::pos())) load(l, chosen->data().toString(), fresh);
-    }});
-    reg.add({"window.layouts", QObject::tr("Layouts..."), "view-list-details", false, [](Window* l, Args) {
-        showSingle<LayoutsDialog>([l] { return new LayoutsDialog(l); });   // not modal, once
-    }});
+    QDir().mkpath(ToolbarBuilder::configDir());
+    QSaveFile f(sessionFile());
+    if (!f.open(QIODevice::WriteOnly)) return;
+    f.write(QJsonDocument(capture(l, true)).toJson());
+    f.commit();
+}
+
+bool restoreSession(Window* l)
+{
+    QFile f(sessionFile());
+    if (!f.open(QIODevice::ReadOnly)) return false;
+    const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+    if (o.value("tabs").toArray().isEmpty()) return false;
+    apply(l, o);
+    return true;
 }
 
 } // namespace Layouts
+
+// ------------------------------------------------------------------ command handlers (see CommandList.h)
+
+// {"name": "Work", "tabs": true} saves without asking
+void CmdRun::WindowSaveLayout(Window* l, Args a)
+{
+    using namespace Layouts;
+    QString name = a.value("name").toString();
+    bool withTabs = a.value("tabs").toBool();
+    if (name.isEmpty()) {
+        SaveLayoutDialog dlg(l);
+        if (dlg.exec() != QDialog::Accepted) return;
+        name = dlg.name();
+        withTabs = dlg.withTabs();
+        if (!existing(name).isEmpty()
+            && QMessageBox::question(l, QObject::tr("Save Layout"), QObject::tr("Replace the layout \"%1\"?").arg(name)) != QMessageBox::Yes)
+            return;
+    }
+    if (!isValidName(name)) { l->showMessage(QObject::tr("\"%1\" cannot be a layout name (no \\ / : * ? \" < > |)").arg(name)); return; }
+    if (save(name, capture(l, withTabs))) l->showMessage(QObject::tr("Layout \"%1\" saved").arg(name));
+    else l->showMessage(QObject::tr("Could not write %1").arg(QDir::toNativeSeparators(folderOf(name))));
+}
+
+// {"name": "Work"} loads it; without a name a menu of the saved layouts appears; "newWindow": true
+void CmdRun::WindowLoadLayout(Window* l, Args a)
+{
+    using namespace Layouts;
+    const bool fresh = a.value("newWindow").toBool();
+    const QString name = a.value("name").toString();
+    if (!name.isEmpty()) { load(l, name, fresh); return; }
+    const QStringList all = names();
+    if (all.isEmpty()) { l->showMessage(QObject::tr("No layouts saved yet (Settings > Save Layout...)")); return; }
+    QMenu m(l);
+    for (const QString& n : all) m.addAction(n)->setData(n);
+    if (QAction* chosen = m.exec(QCursor::pos())) load(l, chosen->data().toString(), fresh);
+}
+
+void CmdRun::WindowLayouts(Window* l, Args)
+{
+    using namespace Layouts;
+    showSingle<LayoutsDialog>([l] { return new LayoutsDialog(l); });   // not modal, once
+}
 
 // ------------------------------------------------------------------ dialogs
 

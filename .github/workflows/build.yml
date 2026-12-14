@@ -1,0 +1,175 @@
+# Builds and tests Directory Maestro on Windows and Linux at every push and pull request.
+# Downloads (Actions > a run > Artifacts): a Windows zip (program + Qt + libssh + 7z.dll) and the Linux .deb.
+# A tag "v<version>" (git tag v0.2.0 && git push origin v0.2.0) also makes a GitHub release (pre-release)
+# with both attached.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:   # "Run workflow" button on the Actions page
+
+concurrency:   # a newer push to the same branch cancels the run still going
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # the newest 6.10: aqtinstall 3.3.0 can't read the 6.11 versions on Qt's server (a new folder layout,
+  # "Failed to locate XML data"). Go to "6.11.*" once a newer aqtinstall can. The code needs Qt 6.5+.
+  QT_VERSION: "6.10.*"
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    env:
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\vcpkg-cache
+    steps:
+      - uses: actions/checkout@v4
+
+      # Qt with aqtinstall run directly (install-qt-action hid its error message), cached in C:\Qt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"   # aqtinstall recommends 3.14+ (zip handling)
+      - name: Qt version
+        id: qtver
+        shell: pwsh
+        run: |
+          python -m pip install --quiet --upgrade aqtinstall
+          $v = (python -m aqt list-qt windows desktop --spec $env:QT_VERSION.Replace('.*', '') --latest-version).Trim()
+          if (-not $v) { throw "no Qt $env:QT_VERSION for Windows desktop" }
+          "Qt $v"
+          "version=$v" >> $env:GITHUB_OUTPUT
+      - name: Qt (cache)
+        id: qtcache
+        uses: actions/cache@v4
+        with:
+          path: C:\Qt
+          key: qt-${{ steps.qtver.outputs.version }}-win64_msvc2022_64-v1
+      - name: Qt
+        if: steps.qtcache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: python -m aqt install-qt windows desktop ${{ steps.qtver.outputs.version }} win64_msvc2022_64 --outputdir C:\Qt
+      - name: Qt (paths)
+        shell: pwsh
+        run: |
+          $qt = "C:\Qt\${{ steps.qtver.outputs.version }}\msvc2022_64"
+          if (-not (Test-Path "$qt\bin\qmake.exe")) { Get-ChildItem C:\Qt -Depth 2 | Format-Table FullName; throw "Qt not in $qt" }
+          "$qt\bin" >> $env:GITHUB_PATH
+          "Qt6_DIR=$qt\lib\cmake\Qt6" >> $env:GITHUB_ENV
+          "QT_ROOT_DIR=$qt" >> $env:GITHUB_ENV
+
+      # libssh for sftp:// folders, built once by vcpkg and then taken from the cache
+      - name: libssh (cache)
+        uses: actions/cache@v4
+        with:
+          path: vcpkg-cache
+          key: vcpkg-libssh-x64-windows-v1
+      - name: libssh
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install libssh:x64-windows
+          "VCPKG_ROOT_X64=$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows" >> $env:GITHUB_ENV
+
+      - name: 7-Zip source (cache)
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: 7zip-src-${{ hashFiles('CMakeLists.txt') }}
+
+      - name: Configure
+        shell: pwsh
+        run: >
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+          "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT\scripts\buildsystems\vcpkg.cmake"
+          -DVCPKG_TARGET_TRIPLET=x64-windows -DVCPKG_MANIFEST_MODE=OFF
+          "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR"
+          -DDIRMAESTRO_DIST_DIR=
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $env:PATH = "$env:VCPKG_ROOT_X64\bin;$env:PATH"
+          ctest --test-dir build -C Release --output-on-failure --timeout 300
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $out = "DirectoryMaestro-windows-x64"
+          New-Item -ItemType Directory $out | Out-Null
+          Copy-Item build\Release\DirectoryMaestro.exe $out
+          windeployqt --release --no-compiler-runtime --dir $out "$out\DirectoryMaestro.exe"
+          Copy-Item "$env:VCPKG_ROOT_X64\bin\*.dll" $out                           # libssh + OpenSSL + zlib
+          Copy-Item "C:\Program Files\7-Zip\7z.dll" $out -ErrorAction SilentlyContinue   # archives as folders
+          Copy-Item README.md, LICENSE* $out -ErrorAction SilentlyContinue
+          Compress-Archive -Path "$out\*" -DestinationPath "$out.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DirectoryMaestro-windows-x64
+          path: DirectoryMaestro-windows-x64.zip
+
+  # Debian 13 (Qt 6.8) in a container: Ubuntu 24.04's Qt 6.4 is too old for the code (e.g.
+  # QRegularExpression::matchView is Qt 6.5). The .deb is for Debian 13 and systems with Qt 6.5 or newer.
+  linux:
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    steps:
+      # the same packages as packaging/build-deb.sh --deps; git for the checkout, a font for the tests
+      - name: Packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            git build-essential cmake ninja-build pkg-config dpkg-dev file ca-certificates \
+            qt6-base-dev qt6-declarative-dev qt6-tools-dev qt6-l10n-tools qt6-tools-dev-tools \
+            libssh-dev qt6-svg-plugins 7zip fonts-dejavu-core
+
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDIRMAESTRO_DIST_DIR=
+          cmake --build build --parallel
+
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --test-dir build --output-on-failure --timeout 300
+
+      - name: Package (.deb)
+        env:
+          DIRMAESTRO_DEB_BUILD: ${{ github.workspace }}/build-deb
+          DIRMAESTRO_7ZIP_SOURCE: ${{ github.workspace }}/build/_deps/7zip-src
+        run: bash packaging/build-deb.sh   # with bash: git from Windows keeps no "executable" flag
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DirectoryMaestro-linux-deb
+          path: packages/*.deb
+
+  # only for a tag v*: a GitHub release (pre-release) with the zip and the .deb
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          prerelease: true
+          generate_release_notes: true
+          files: |
+            dist/*.zip
+            dist/*.deb

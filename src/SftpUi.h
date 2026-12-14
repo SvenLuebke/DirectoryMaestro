@@ -21,7 +21,6 @@ class QWidget;
 namespace RemoteUi {
 
 void install();            // password and host key questions as dialogs; logins from bookmarks
-void registerCommands();   // nav.connect {"url": ...} / {"bookmark": name}, nav.serverBookmarks
 
 // configDir()/servers.json. Passwords and passphrases are not in it: they are in the system's
 // credential store (Secrets.h) under "sftp/<id>/password" and "sftp/<id>/passphrase".

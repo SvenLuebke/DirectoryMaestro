@@ -3,6 +3,26 @@
         {
             "command": "file.newFolder",
             "shortcut": "F7"
+        },
+        {
+            "command": "file.deletePermanent",
+            "label": "Delete",
+            "shortcut": "Shift+Del"
+        },
+        {
+            "command": "file.delete",
+            "label": "Delete",
+            "shortcut": "Del"
+        },
+        {
+            "command": "file.rename",
+            "label": "Rename",
+            "shortcut": "F2"
+        },
+        {
+            "command": "file.move",
+            "label": "Move",
+            "shortcut": "F6"
         }
     ]
 }

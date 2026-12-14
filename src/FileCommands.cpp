@@ -263,113 +263,135 @@ static void getFolderSize(Window* l, const QString& only)
     for (const QString& d : dirs) FolderSize::start(d);
 }
 
-void registerFileCommands(CommandRegistry& r)
+// ------------------------------------------------------------------ command handlers (see CommandList.h)
+
+void CmdRun::FileCopy(Window* l, Args a)
 {
-    using Args = const QVariantMap&;
-    auto add = [&r](const QString& id, const QString& text, const QString& icon, std::function<void(Window*, Args)> fn) {
-        r.add(Command{id, QCoreApplication::translate("Commands", text.toUtf8().constData()), icon, false, std::move(fn)});
-    };
-
-    add("file.copy", QT_TRANSLATE_NOOP("Commands", "Copy to Destination"), "edit-copy", [](Window* l, Args a) { transfer(l, Job::Copy, a); });
-    add("file.move", QT_TRANSLATE_NOOP("Commands", "Move to Destination"), "builtin:move", [](Window* l, Args a) { transfer(l, Job::Move, a); });
-    add("file.delete", QT_TRANSLATE_NOOP("Commands", "Move to Trash"), "edit-delete", [](Window* l, Args a) { remove(l, true, a.value("confirm", true).toBool()); });
-    add("file.deletePermanent", QT_TRANSLATE_NOOP("Commands", "Delete Permanently"), "edit-delete-shred", [](Window* l, Args a) { remove(l, false, a.value("confirm", true).toBool()); });
-    // Batch rename: pattern / find & replace / case for the selection, with a preview.
-    add("file.batchRename", QT_TRANSLATE_NOOP("Commands", "Batch Rename..."), "edit-rename", [](Window* l, Args) {
-        FilePane* p = l->source();
-        if (!p) return;
-        const QStringList sel = p->selectedOrCurrentPaths();
-        if (sel.isEmpty()) { l->showMessage(QObject::tr("Select the items to rename")); return; }
-        if (refuseInArchive(l, p)) return;
-        if (p->isRemote()) { l->showMessage(QObject::tr("Batch rename works on local folders only (for now)")); return; }
-        BatchRenameDialog dlg(sel, l);
-        if (dlg.exec() == QDialog::Accepted) l->showMessage(QObject::tr("%n item(s) renamed", nullptr, int(sel.size())));
-    });
-    // The paths as text: {"paths": [...]} (a context menu's items), else the selection
-    add("edit.copyPath", QT_TRANSLATE_NOOP("Commands", "Copy Path"), "edit-copy-path", [](Window* l, Args a) {
-        QStringList paths = a.value("paths").toStringList();
-        if (paths.isEmpty() && a.value("paths").typeId() == QMetaType::QString) paths = QStringList{a.value("paths").toString()};
-        paths.removeAll(QString());
-        if (paths.isEmpty()) if (FilePane* p = l->source()) paths = p->selectedOrCurrentPaths();
-        if (paths.isEmpty()) return;
-        QStringList native;
-        for (const QString& s : std::as_const(paths)) native << FilePane::displayPath(s);
-        QApplication::clipboard()->setText(native.join('\n'));
-    });
-    // Files on the system clipboard (also to and from Explorer / other file managers)
-    add("edit.copyFiles", QT_TRANSLATE_NOOP("Commands", "Copy Files"), "edit-copy", [](Window* l, Args) {
-        FilePane* p = l->source();
-        if (!p) return;
-        const QStringList sel = p->selectedOrCurrentPaths();
-        if (sel.isEmpty()) { l->showMessage(QObject::tr("Select the items to copy")); return; }
-        FileClipboard::put(sel, false);
-        l->showMessage(QObject::tr("%n item(s) copied to the clipboard", nullptr, int(sel.size())));
-    });
-    add("edit.cutFiles", QT_TRANSLATE_NOOP("Commands", "Cut Files"), "edit-cut", [](Window* l, Args) {
-        FilePane* p = l->source();
-        if (!p) return;
-        const QStringList sel = p->selectedOrCurrentPaths();
-        if (sel.isEmpty()) { l->showMessage(QObject::tr("Select the items to cut")); return; }
-        if (refuseInArchive(l, p)) return;
-        FileClipboard::put(sel, true);
-        l->showMessage(QObject::tr("%n item(s) cut: paste them where they should go", nullptr, int(sel.size())));
-    });
-    // into the SOURCE folder; {"dir": ...} pastes elsewhere
-    add("edit.paste", QT_TRANSLATE_NOOP("Commands", "Paste Files"), "edit-paste", [](Window* l, Args a) {
-        FilePane* p = l->source();
-        const QString target = a.value("dir").toString().isEmpty() ? (p ? p->pasteTarget() : QString()) : a.value("dir").toString();
-        if (target.isEmpty() || FindResults::isResults(target)) {
-            if (p && p->isResults()) l->showMessage(FindResults::notAFolderMessage());
-            return;
-        }
-        const FileClipboard::Content c = FileClipboard::current();
-        if (c.paths.isEmpty()) { l->showMessage(QObject::tr("The clipboard holds no files")); return; }
-        if (Archive::isInside(target)) { l->showMessage(Archive::readOnlyMessage()); return; }
-        QStringList real;
-        for (const QString& s : c.paths) {
-            // cut and pasted into the folder it is in: nothing to do
-            const QString parent = Vfs::isVirtual(s) ? Vfs::parentOf(s) : QFileInfo(s).absolutePath();
-            if (c.cut && (Remote::isRemote(target) ? parent == target
-                                                   : Platform::pathsEqual(parent, QFileInfo(target).absoluteFilePath()))) continue;
-            real << s;
-        }
-        if (real.isEmpty()) return;
-        JobQueue::instance().enqueue(new Job(c.cut ? Job::Move : Job::Copy, real, target));
-        if (c.cut) QApplication::clipboard()->clear();   // like Explorer: what was cut is pasted once
-        l->showJobs();
-    });
-
-    // The size of everything inside the selected folders (or the folder shown when no folder is
-    // selected), on a worker thread. The result shows in the Size column and in the status bar.
-    // {"path": ...} sizes that folder.
-    add("file.getFolderSize", QT_TRANSLATE_NOOP("Commands", "Get Folder Size"), "drive-harddisk", [](Window* l, Args a) {
-        getFolderSize(l, a.value("path").toString());
-    });
-
-    // F2: the name editor in the file display (Preferences > File Displays > Renaming), else a dialog.
-    // With {"name": ...} (and optionally {"path": ...}) it renames straight away: the in-place editor
-    // and scripts use that.
-    add("file.rename", QT_TRANSLATE_NOOP("Commands", "Rename..."), "edit-rename", [](Window* l, Args a) {
-        FilePane* p = l->source();
-        if (!p) return;
-        QStringList sel = p->selectedOrCurrentPaths();
-        if (a.contains("path")) sel = {a.value("path").toString()};
-        if (sel.isEmpty()) return;
-        if (Archive::isInside(sel.first())) { l->showMessage(Archive::readOnlyMessage()); return; }
-        if (sel.size() > 1) { l->runCommand("file.batchRename", {}); return; }   // several: batch rename
-        const QString src = sel.first();
-        QString name = a.value("name").toString();
-        if (name.isEmpty()) {
-            if (DisplayConfig::load().renameInPlace && !a.value("dialog").toBool()) {
-                // only when the item is the one being edited (a single selected item = the current one)
-                const QString cur = p->currentItemPath();
-                if (!cur.isEmpty() && QDir::cleanPath(cur) == QDir::cleanPath(src) && p->startRename()) return;
-            }
-            const QString old = Vfs::fileName(src);
-            bool ok = false;
-            name = QInputDialog::getText(l, QObject::tr("Rename"), QObject::tr("New name:"), QLineEdit::Normal, old, &ok);
-            if (!ok) return;
-        }
-        renameItem(l, p, src, name.trimmed());
-    });
+    transfer(l, Job::Copy, a);
 }
+
+void CmdRun::FileMove(Window* l, Args a)
+{
+    transfer(l, Job::Move, a);
+}
+
+void CmdRun::FileDelete(Window* l, Args a)
+{
+    remove(l, true, a.value("confirm", true).toBool());
+}
+
+void CmdRun::FileDeletePermanent(Window* l, Args a)
+{
+    remove(l, false, a.value("confirm", true).toBool());
+}
+
+// Batch rename: pattern / find & replace / case for the selection, with a preview.
+void CmdRun::FileBatchRename(Window* l, Args)
+{
+    FilePane* p = l->source();
+    if (!p) return;
+    const QStringList sel = p->selectedOrCurrentPaths();
+    if (sel.isEmpty()) { l->showMessage(QObject::tr("Select the items to rename")); return; }
+    if (refuseInArchive(l, p)) return;
+    if (p->isRemote()) { l->showMessage(QObject::tr("Batch rename works on local folders only (for now)")); return; }
+    BatchRenameDialog dlg(sel, l);
+    if (dlg.exec() == QDialog::Accepted) l->showMessage(QObject::tr("%n item(s) renamed", nullptr, int(sel.size())));
+}
+
+// The paths as text: {"paths": [...]} (a context menu's items), else the selection
+void CmdRun::EditCopyPath(Window* l, Args a)
+{
+    QStringList paths = a.value("paths").toStringList();
+    if (paths.isEmpty() && a.value("paths").typeId() == QMetaType::QString) paths = QStringList{a.value("paths").toString()};
+    paths.removeAll(QString());
+    if (paths.isEmpty()) if (FilePane* p = l->source()) paths = p->selectedOrCurrentPaths();
+    if (paths.isEmpty()) return;
+    QStringList native;
+    for (const QString& s : std::as_const(paths)) native << FilePane::displayPath(s);
+    QApplication::clipboard()->setText(native.join('\n'));
+}
+
+// Files on the system clipboard (also to and from Explorer / other file managers)
+void CmdRun::EditCopyFiles(Window* l, Args)
+{
+    FilePane* p = l->source();
+    if (!p) return;
+    const QStringList sel = p->selectedOrCurrentPaths();
+    if (sel.isEmpty()) { l->showMessage(QObject::tr("Select the items to copy")); return; }
+    FileClipboard::put(sel, false);
+    l->showMessage(QObject::tr("%n item(s) copied to the clipboard", nullptr, int(sel.size())));
+}
+
+void CmdRun::EditCutFiles(Window* l, Args)
+{
+    FilePane* p = l->source();
+    if (!p) return;
+    const QStringList sel = p->selectedOrCurrentPaths();
+    if (sel.isEmpty()) { l->showMessage(QObject::tr("Select the items to cut")); return; }
+    if (refuseInArchive(l, p)) return;
+    FileClipboard::put(sel, true);
+    l->showMessage(QObject::tr("%n item(s) cut: paste them where they should go", nullptr, int(sel.size())));
+}
+
+// into the SOURCE folder; {"dir": ...} pastes elsewhere
+void CmdRun::EditPaste(Window* l, Args a)
+{
+    FilePane* p = l->source();
+    const QString target = a.value("dir").toString().isEmpty() ? (p ? p->pasteTarget() : QString()) : a.value("dir").toString();
+    if (target.isEmpty() || FindResults::isResults(target)) {
+        if (p && p->isResults()) l->showMessage(FindResults::notAFolderMessage());
+        return;
+    }
+    const FileClipboard::Content c = FileClipboard::current();
+    if (c.paths.isEmpty()) { l->showMessage(QObject::tr("The clipboard holds no files")); return; }
+    if (Archive::isInside(target)) { l->showMessage(Archive::readOnlyMessage()); return; }
+    QStringList real;
+    for (const QString& s : c.paths) {
+        // cut and pasted into the folder it is in: nothing to do
+        const QString parent = Vfs::isVirtual(s) ? Vfs::parentOf(s) : QFileInfo(s).absolutePath();
+        if (c.cut && (Remote::isRemote(target) ? parent == target
+                                               : Platform::pathsEqual(parent, QFileInfo(target).absoluteFilePath()))) continue;
+        real << s;
+    }
+    if (real.isEmpty()) return;
+    JobQueue::instance().enqueue(new Job(c.cut ? Job::Move : Job::Copy, real, target));
+    if (c.cut) QApplication::clipboard()->clear();   // like Explorer: what was cut is pasted once
+    l->showJobs();
+}
+
+// The size of everything inside the selected folders (or the folder shown when no folder is
+// selected), on a worker thread. The result shows in the Size column and in the status bar.
+// {"path": ...} sizes that folder.
+void CmdRun::FileGetFolderSize(Window* l, Args a)
+{
+    getFolderSize(l, a.value("path").toString());
+}
+
+// F2: the name editor in the file display (Preferences > File Displays > Renaming), else a dialog.
+// With {"name": ...} (and optionally {"path": ...}) it renames straight away: the in-place editor
+// and scripts use that.
+void CmdRun::FileRename(Window* l, Args a)
+{
+    FilePane* p = l->source();
+    if (!p) return;
+    QStringList sel = p->selectedOrCurrentPaths();
+    if (a.contains("path")) sel = {a.value("path").toString()};
+    if (sel.isEmpty()) return;
+    if (Archive::isInside(sel.first())) { l->showMessage(Archive::readOnlyMessage()); return; }
+    if (sel.size() > 1) { l->runCommand(Cmd::FileBatchRename, {}); return; }   // several: batch rename
+    const QString src = sel.first();
+    QString name = a.value("name").toString();
+    if (name.isEmpty()) {
+        if (DisplayConfig::load().renameInPlace && !a.value("dialog").toBool()) {
+            // only when the item is the one being edited (a single selected item = the current one)
+            const QString cur = p->currentItemPath();
+            if (!cur.isEmpty() && QDir::cleanPath(cur) == QDir::cleanPath(src) && p->startRename()) return;
+        }
+        const QString old = Vfs::fileName(src);
+        bool ok = false;
+        name = QInputDialog::getText(l, QObject::tr("Rename"), QObject::tr("New name:"), QLineEdit::Normal, old, &ok);
+        if (!ok) return;
+    }
+    renameItem(l, p, src, name.trimmed());
+}
+

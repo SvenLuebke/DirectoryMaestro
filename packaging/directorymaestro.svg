@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" xmlns:c2pa="http://c2pa.org/manifest">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4a3bb0"/>
+      <stop offset="1" stop-color="#241c6e"/>
+    </linearGradient>
+    <radialGradient id="spot" cx="50%" cy="45%" r="50%">
+      <stop offset="0" stop-color="#fff0c2"/>
+      <stop offset=".45" stop-color="#ffd27a"/>
+      <stop offset=".8" stop-color="#ff9e5e" stop-opacity=".7"/>
+      <stop offset="1" stop-color="#ff9e5e" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="fblue" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7fb0ff"/>
+      <stop offset="1" stop-color="#3f6fe8"/>
+    </linearGradient>
+    <clipPath id="frame"><rect width="24" height="24" rx="4"/></clipPath>
+  </defs>
+
+  <g clip-path="url(#frame)">
+    <!-- Stage + bright spotlight -->
+    <rect width="24" height="24" fill="url(#bg)"/>
+    <ellipse cx="10" cy="11" rx="12" ry="14" fill="url(#spot)"/>
+
+    <!-- Conductor silhouette -->
+    <g fill="#14123a" stroke="#14123a" stroke-linecap="round">
+      <circle cx="9.5" cy="5.6" r="2.6" stroke="none"/>
+      <path d="M5.4 25 L5.9 14.5 C5.6 11.3 6.4 9.4 8.4 9 H10.6 C12.6 9.4 13.4 11.3 13.1 14.5 L13.6 25Z" stroke="none"/>
+      <path d="M6.4 10.4 Q4 8.4 3 4.6" fill="none" stroke-width="2.4"/>
+      <path d="M12.6 10.4 Q15.2 9.6 16.2 6.6" fill="none" stroke-width="2.4"/>
+    </g>
+
+    <!-- Baton + glowing tip -->
+    <line x1="16.2" y1="6.6" x2="20" y2="2.6" stroke="#14123a" stroke-width="1.6" stroke-linecap="round"/>
+    <line x1="16.2" y1="6.6" x2="20" y2="2.6" stroke="#ffffff" stroke-width=".8" stroke-linecap="round"/>
+    <circle cx="20.2" cy="2.4" r="2" fill="#fff3c4" opacity=".45"/>
+    <circle cx="20.2" cy="2.4" r="1.1" fill="#ffffff"/>
+
+    <!-- Document (behind folder) -->
+    <g stroke="#14123a" stroke-width=".8" stroke-linejoin="round">
+      <path d="M16 10.5 H20.2 L22.5 12.8 V19 H16 Z" fill="#ffffff"/>
+    </g>
+    <g fill="#8a96b8">
+      <rect x="17" y="13.5" width="4.5" height="1"/>
+      <rect x="17" y="15.5" width="3.5" height="1"/>
+    </g>
+
+    <!-- Folder (front) -->
+    <path d="M13.4 16.4 Q13.4 15.4 14.4 15.4 H17 L18 16.4 H22.6 Q23.6 16.4 23.6 17.4 V22.6 H13.4 Z"
+          fill="url(#fblue)" stroke="#14123a" stroke-width=".8" stroke-linejoin="round"/>
+    <rect x="13.8" y="18.2" width="9.4" height="1" fill="#ffffff" opacity=".45"/>
+  </g>
+</svg>

@@ -102,7 +102,7 @@ int ScriptApi::select(const QStringList& items)
     return n;
 }
 
-void ScriptApi::refresh() { if (m_window) m_window->runCommand(QStringLiteral("nav.refresh"), {}); }
+void ScriptApi::refresh() { if (m_window) m_window->runCommand(QString(Cmd::NavRefresh), {}); }
 
 void ScriptApi::message(const QString& text) { if (m_window) m_window->showMessage(text); }
 

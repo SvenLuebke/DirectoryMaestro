@@ -1,4 +1,5 @@
 #include "Messages.h"
+#include "Commands.h"
 #include "AdminMode.h"
 #include "DisplayConfig.h"
 #include "ButtonStyle.h"
@@ -153,17 +154,18 @@ QStringList DisplayConfig::mouseButtons() { return {"double", "middle", "right",
 static DisplayConfig builtInDefaults()
 {
     DisplayConfig c;
-    c.setMouseAction("folder", "double", {"item.open", {}});
-    c.setMouseAction("file", "double", {"item.open", {}});
-    c.setMouseAction("empty", "double", {"nav.up", {}});          // parent folder
-    c.setMouseAction("folder", "middle", {"item.openInNewTab", {}});
-    c.setMouseAction("tab", "middle", {"tab.close", {}});         // like a browser
-    c.setMouseAction("tab", "right", {"tab.contextMenu", {}});    // rename, duplicate, lock, close others
-    c.setMouseAction("folder", "right", {"item.contextMenu", {}}); // Explorer's menu on Windows, ours elsewhere
-    c.setMouseAction("file", "right", {"item.contextMenu", {}});
+    c.setMouseAction("folder", "double", {Cmd::ItemOpen, {}});
+    c.setMouseAction("file", "double", {Cmd::ItemOpen, {}});
+    c.setMouseAction("empty", "double", {Cmd::NavUp, {}});          // parent folder
+    c.setMouseAction("folder", "middle", {Cmd::ItemOpenInNewTab, {}});
+    c.setMouseAction("tab", "middle", {Cmd::TabClose, {}});         // like a browser
+    c.setMouseAction("tab", "right", {Cmd::TabContextMenu, {}});    // rename, duplicate, lock, close others
+    c.setMouseAction("folder", "right", {Cmd::ItemContextMenu, {}}); // Explorer's menu on Windows, ours elsewhere
+    c.setMouseAction("file", "right", {Cmd::ItemContextMenu, {}});
+    c.setMouseAction("empty", "right", {Cmd::FolderContextMenu, {}}); // the folder's menu (New, Paste, ...)
     for (const QString& t : DisplayConfig::mouseTargets()) {                     // mouse back/forward = folder history
-        c.setMouseAction(t, "back", {"nav.back", {}});
-        c.setMouseAction(t, "forward", {"nav.forward", {}});
+        c.setMouseAction(t, "back", {Cmd::NavBack, {}});
+        c.setMouseAction(t, "forward", {Cmd::NavForward, {}});
     }
     // Same look as before this was configurable: Name | Size | Modified | Attr | Type
     c.columns = {{"name", 220}, {"size", 80}, {"modified", 130}, {"attr", 90}};   // Type: off by default (header menu)
@@ -214,7 +216,7 @@ bool DisplayConfig::FileType::matches(const QString& fileName) const
 DisplayConfig::Action DisplayConfig::fileAction(const QString& fileName, const QString& button) const
 {
     for (const FileType& t : fileTypes)
-        if (t.mouse.contains(button) && t.matches(fileName)) return t.mouse.value(button);
+        if (t.enabled && t.mouse.contains(button) && t.matches(fileName)) return t.mouse.value(button);
     return mouseAction(QStringLiteral("file"), button);
 }
 
@@ -231,6 +233,7 @@ DisplayConfig DisplayConfig::fromJsonOver(DisplayConfig c, const QJsonObject& o)
         else for (const QJsonValue& p : pv.toArray()) ft.patterns << p.toString();
         const QJsonObject m = t.value("mouse").toObject();
         for (auto it = m.begin(); it != m.end(); ++it) ft.mouse[it.key()] = actionFromJson(it.value(), {});
+        ft.enabled = ToolbarBuilder::isEnabled(t);
         c.fileTypes << ft;
     }
     if (o.contains("columns")) {
@@ -310,6 +313,7 @@ DisplayConfig DisplayConfig::fromJsonOver(DisplayConfig c, const QJsonObject& o)
     c.dragLabel = drag.value("label").toBool(c.dragLabel);
     c.buttonRadius = qBound(0, o.value("appearance").toObject().value("buttonRadius").toInt(c.buttonRadius), 14);
     c.tooltipDelay = qBound(0, o.value("appearance").toObject().value("tooltipDelay").toInt(c.tooltipDelay), 5000);
+    c.expertMode = o.value("appearance").toObject().value("expertMode").toBool(c.expertMode);
     {
         const QJsonObject wp = o.value("windowsProperties").toObject();
         c.propsEnabled = wp.value("enabled").toBool(c.propsEnabled);
@@ -345,7 +349,8 @@ DisplayConfig DisplayConfig::fromJsonOver(DisplayConfig c, const QJsonObject& o)
         c.pathAliases.clear();
         for (const QJsonValue& v : o.value("aliases").toArray()) {
             const QString name = v.toObject().value("name").toString().trimmed();
-            if (!name.isEmpty()) c.pathAliases << qMakePair(name, v.toObject().value("path").toString());
+            if (!name.isEmpty())
+                c.pathAliases << PathAlias{name, v.toObject().value("path").toString(), ToolbarBuilder::isEnabled(v.toObject())};
         }
     }
     const QJsonObject tabsObj = o.value("tabs").toObject();
@@ -415,7 +420,9 @@ QJsonObject DisplayConfig::toJson() const
             for (const FileType& t : fileTypes) {
                 QJsonObject m;
                 for (auto it = t.mouse.begin(); it != t.mouse.end(); ++it) m[it.key()] = actionToJson(it.value());
-                a << QJsonObject{{"name", t.name}, {"patterns", QJsonArray::fromStringList(t.patterns)}, {"mouse", m}};
+                QJsonObject e{{"name", t.name}, {"patterns", QJsonArray::fromStringList(t.patterns)}, {"mouse", m}};
+                ToolbarBuilder::setEnabled(e, t.enabled);
+                a << e;
             }
             return a;
         }()},
@@ -424,7 +431,7 @@ QJsonObject DisplayConfig::toJson() const
                              {"alternateRows", alternateRows}, {"alternateColor", alternateColor}}},
         {"language", language},
         {"drag", QJsonObject{{"image", dragImage}, {"opacity", dragOpacity}, {"label", dragLabel}}},
-        {"appearance", QJsonObject{{"buttonRadius", buttonRadius}, {"tooltipDelay", tooltipDelay}}},
+        {"appearance", QJsonObject{{"buttonRadius", buttonRadius}, {"tooltipDelay", tooltipDelay}, {"expertMode", expertMode}}},
         {"windowsProperties", QJsonObject{{"enabled", propsEnabled}, {"network", propsNetwork}, {"cloud", propsCloud}}},
         {"backdrops", QJsonObject{{"fileDisplay", fileBackdrop.toJson()}, {"window", windowBackdrop.toJson()}}},
         {"tray", QJsonObject{{"icon", trayIcon}, {"keepRunning", trayKeepRunning}}},
@@ -438,7 +445,11 @@ QJsonObject DisplayConfig::toJson() const
                                    {"inactiveBorder", pathInactiveBorder}, {"inactiveBackground", pathInactiveBack}}},
         {"aliases", [this] {
             QJsonArray a;
-            for (const auto& p : pathAliases) a.append(QJsonObject{{"name", p.first}, {"path", p.second}});
+            for (const PathAlias& p : pathAliases) {
+                QJsonObject e{{"name", p.name}, {"path", p.path}};
+                ToolbarBuilder::setEnabled(e, p.enabled);   // "disabled": true, only when off
+                a.append(e);
+            }
             return a;
         }()},
         {"archives", [this] {
@@ -466,7 +477,7 @@ bool DisplayConfig::operator==(const DisplayConfig& o) const
     return columns == o.columns && sortColumn == o.sortColumn && sortDescending == o.sortDescending
         && foldersFirst == o.foldersFirst && selectByName == o.selectByName && windowTitle == o.windowTitle && statusBar == o.statusBar && showHidden == o.showHidden && sizeFormat == o.sizeFormat && openMenusOnHover == o.openMenusOnHover && lockToolbars == o.lockToolbars && filterKey == o.filterKey && filterFolders == o.filterFolders && mouseJson() == o.mouseJson() && fileTypes == o.fileTypes && recursive == o.recursive && recursiveDepth == o.recursiveDepth && viewMode == o.viewMode && thumbnailSize == o.thumbnailSize && thumbnailShape == o.thumbnailShape && thumbnailGap == o.thumbnailGap && thumbnailLayout == o.thumbnailLayout && thumbnailWheelRows == o.thumbnailWheelRows && nameMargin == o.nameMargin && fontSize == o.fontSize
         && rowSpacing == o.rowSpacing && alternateRows == o.alternateRows && alternateColor == o.alternateColor
-        && language == o.language && dragImage == o.dragImage && dragOpacity == o.dragOpacity && dragLabel == o.dragLabel && buttonRadius == o.buttonRadius && tooltipDelay == o.tooltipDelay && propsEnabled == o.propsEnabled && propsNetwork == o.propsNetwork && propsCloud == o.propsCloud && fileBackdrop == o.fileBackdrop && windowBackdrop == o.windowBackdrop
+        && language == o.language && dragImage == o.dragImage && dragOpacity == o.dragOpacity && dragLabel == o.dragLabel && buttonRadius == o.buttonRadius && tooltipDelay == o.tooltipDelay && expertMode == o.expertMode && propsEnabled == o.propsEnabled && propsNetwork == o.propsNetwork && propsCloud == o.propsCloud && fileBackdrop == o.fileBackdrop && windowBackdrop == o.windowBackdrop
         && trayIcon == o.trayIcon && trayKeepRunning == o.trayKeepRunning
         && renameInPlace == o.renameInPlace && renameOnClick == o.renameOnClick && renameSelect == o.renameSelect
         && jobsShown == o.jobsShown && logEntries == o.logEntries
@@ -477,14 +488,18 @@ bool DisplayConfig::operator==(const DisplayConfig& o) const
         && archiveHandlers == o.archiveHandlers && sevenZipLibrary == o.sevenZipLibrary && unrarLibrary == o.unrarLibrary;
 }
 
-QList<QPair<QString, QString>> DisplayConfig::defaultPathAliases()
+QList<DisplayConfig::PathAlias> DisplayConfig::defaultPathAliases()
 {
-    QList<QPair<QString, QString>> out;
-    for (const PathAliases::Alias& a : PathAliases::defaults()) out << qMakePair(a.name, a.path);
+    QList<PathAlias> out;
+    for (const PathAliases::Alias& a : PathAliases::defaults()) out << PathAlias{a.name, a.path};
     return out;
 }
 
 QMap<QString, QString> DisplayConfig::defaultArchiveHandlers() { return Archive::defaultHandlers(); }
+
+static bool g_expert = false;
+bool DisplayConfig::expert() { return g_expert; }
+void DisplayConfig::setExpert(bool on) { g_expert = on; }
 
 void DisplayConfig::applyGlobal() const
 {
@@ -492,6 +507,7 @@ void DisplayConfig::applyGlobal() const
     DragImage::setDropLabelEnabled(dragLabel);
     ButtonStyle::setRadius(buttonRadius);
     ButtonStyle::setToolTipDelay(tooltipDelay);
+    setExpert(expertMode);
     ShellProps::setOptions({propsEnabled, propsNetwork, propsCloud});
     setSizeColumnFormat(sizeFormat);
     Backdrop::set(Backdrop::FileDisplay, fileBackdrop);
@@ -500,7 +516,8 @@ void DisplayConfig::applyGlobal() const
     InlineRename::setSelectMode(renameSelect);
     Icons::setTheme(iconTheme);
     QList<PathAliases::Alias> aliases;
-    for (const auto& p : pathAliases) aliases << PathAliases::Alias{p.first, p.second};
+    for (const PathAlias& p : pathAliases)
+        if (p.enabled) aliases << PathAliases::Alias{p.name, p.path};   // the ones switched off are not known
     PathAliases::set(aliases);
     JobQueue::instance().setMaxShown(jobsShown);
     FileLog::setMaxEntries(logEntries);

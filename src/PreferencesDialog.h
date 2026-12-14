@@ -70,7 +70,7 @@ private:
     BackdropUi m_backdrop[2];
     void refreshPathPreview();
     QWidget* buildAliasesPage();
-    void addAliasRow(const QString& name, const QString& path);
+    void addAliasRow(const QString& name, const QString& path, bool enabled = true);   // a check box in front: on/off
     QWidget* buildJobsPage();
     QWidget* buildUndoPage();
     QWidget* buildAdminPage();
@@ -186,6 +186,9 @@ private:
     class QSlider* m_dragOpacity = nullptr;
     class QSpinBox* m_buttonRadius = nullptr;
     class QSpinBox* m_tooltipDelay = nullptr;
+    class QCheckBox* m_expertMode = nullptr;
+    bool expertShown() const;           // the expert mode as ticked here (before Apply too)
+    void showSwitches();                // path aliases and file types: check boxes or not, after expertShown()
     QList<class QPushButton*> m_buttonSamples;
     QLabel* m_dragOpacityText = nullptr;
     QLabel* m_dragPreview = nullptr;

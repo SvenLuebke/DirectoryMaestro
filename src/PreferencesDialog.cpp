@@ -176,12 +176,12 @@ PreferencesDialog::PreferencesDialog(QWidget* parent)
     // Tabs > "Double-click closes a tab" and Mouse > Tab > Double-click are the same setting
     if (QComboBox* dbl = m_mouseBoxes.value("tab.double")) {
         connect(m_tabDoubleClose, &QCheckBox::toggled, this, [dbl](bool on) {
-            if (on) setAction(dbl, C::Action{QStringLiteral("tab.close"), {}});
-            else if (dbl->currentData().toString() == QLatin1String("tab.close")) setAction(dbl, C::Action{});
+            if (on) setAction(dbl, C::Action{QString(Cmd::TabClose), {}});
+            else if (dbl->currentData().toString() == QLatin1String(Cmd::TabClose)) setAction(dbl, C::Action{});
         });
         connect(dbl, &QComboBox::currentIndexChanged, this, [this, dbl] {
             const QSignalBlocker b(m_tabDoubleClose);
-            m_tabDoubleClose->setChecked(dbl->currentData().toString() == QLatin1String("tab.close"));
+            m_tabDoubleClose->setChecked(dbl->currentData().toString() == QLatin1String(Cmd::TabClose));
         });
     }
     m_tree->expandAll();
@@ -935,6 +935,12 @@ QWidget* PreferencesDialog::buildAppearancePage()
     m_tooltipDelay->setSuffix(tr(" ms"));
     m_tooltipDelay->setToolTip(tr("How long the mouse rests on a button or an item before its tooltip shows (700 ms by default)"));
     form->addRow(tr("Tooltip delay"), m_tooltipDelay);
+    m_expertMode = new QCheckBox(tr("Expert mode: switches to turn entries off without deleting them"));
+    m_expertMode->setObjectName("expertMode");
+    m_expertMode->setToolTip(tr("Shows check boxes in front of toolbar, menu and context menu entries, keys, file types and "
+                                "path aliases. Without it, entries that are switched off stay grey and struck through."));
+    form->addRow(tr("Expert mode"), m_expertMode);
+    connect(m_expertMode, &QCheckBox::toggled, this, &PreferencesDialog::showSwitches);
     connect(m_buttonRadius, &QSpinBox::valueChanged, this, [this](int px) {
         for (QPushButton* b : std::as_const(m_buttonSamples)) {
             b->setProperty("maestroButtonRadius", px);
@@ -1231,7 +1237,7 @@ QWidget* PreferencesDialog::buildSetsPage()
         if (Window::all().isEmpty()) return;
         reject();   // the dialog's own settings must not be written back afterwards
         Window* l = Window::all().first();
-        QTimer::singleShot(0, l, [l] { l->runCommand("settings.resetAll", {}); });
+        QTimer::singleShot(0, l, [l] { l->runCommand(Cmd::SettingsResetAll, {}); });
     });
     lay->addLayout(row2);
     refreshSets();
@@ -1701,17 +1707,57 @@ QWidget* PreferencesDialog::buildAliasesPage()
     });
     connect(defaults, &QPushButton::clicked, this, [this] {
         m_aliasTable->setRowCount(0);
-        for (const auto& p : C::defaultPathAliases()) addAliasRow(p.first, p.second);
+        for (const C::PathAlias& p : C::defaultPathAliases()) addAliasRow(p.name, p.path, p.enabled);
     });
     return w;
 }
 
-void PreferencesDialog::addAliasRow(const QString& name, const QString& path)
+// A path alias on or off (off: kept, but the path field does not know it): in expert mode a check box in
+// front, else kept in kAliasOn and the row grey
+static constexpr int kAliasOn = Qt::UserRole + 20;
+static bool aliasOn(const QTableWidgetItem* it)
+{
+    return (it->flags() & Qt::ItemIsUserCheckable) ? it->checkState() == Qt::Checked : it->data(kAliasOn).toBool();
+}
+static void showAliasOn(QTableWidget* t, int row, bool on, bool expert)
+{
+    QTableWidgetItem* it = t->item(row, 0);
+    if (!it) return;
+    QSignalBlocker block(t);
+    it->setData(kAliasOn, on);
+    if (expert) {
+        it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
+        it->setCheckState(on ? Qt::Checked : Qt::Unchecked);
+        it->setToolTip(QCoreApplication::translate("PreferencesDialog", "Uncheck to switch the alias off without deleting it"));
+    } else {
+        it->setFlags(it->flags() & ~Qt::ItemIsUserCheckable);
+        it->setData(Qt::CheckStateRole, QVariant());
+        it->setToolTip(on ? QString() : QCoreApplication::translate("PreferencesDialog", "Off: the path field does not know this alias"));
+    }
+    const QColor grey = t->palette().color(QPalette::Disabled, QPalette::Text);
+    for (int c = 0; c < t->columnCount(); ++c)
+        if (QTableWidgetItem* cell = t->item(row, c)) cell->setForeground(on || expert ? QBrush() : QBrush(grey));
+}
+
+void PreferencesDialog::addAliasRow(const QString& name, const QString& path, bool enabled)
 {
     const int r = m_aliasTable->rowCount();
     m_aliasTable->insertRow(r);
     m_aliasTable->setItem(r, 0, new QTableWidgetItem(name));
     m_aliasTable->setItem(r, 1, new QTableWidgetItem(Remote::isRemote(path) ? path : QDir::toNativeSeparators(path)));
+    showAliasOn(m_aliasTable, r, enabled, expertShown());
+}
+
+static void showTypeOn(QListWidgetItem* li, bool on, bool expert);   // below, with the file types
+
+bool PreferencesDialog::expertShown() const { return m_expertMode ? m_expertMode->isChecked() : DisplayConfig::expert(); }
+
+void PreferencesDialog::showSwitches()
+{
+    const bool expert = expertShown();
+    for (int r = 0; r < m_aliasTable->rowCount(); ++r)
+        if (const QTableWidgetItem* it = m_aliasTable->item(r, 0)) showAliasOn(m_aliasTable, r, aliasOn(it), expert);
+    for (int r = 0; r < m_typeList->count() && r < m_types.size(); ++r) showTypeOn(m_typeList->item(r), m_types[r].enabled, expert);
 }
 
 void PreferencesDialog::refreshDragPreview()
@@ -1767,9 +1813,9 @@ void PreferencesDialog::fillActionCombo(QComboBox* box)
 {
     box->addItem(tr("(Do nothing)"), QString());
     // The useful ones first, then every other command (anything can be bound).
-    const QStringList preferred{"item.open", "item.openInNewTab", "item.openInNewWindow", "item.openInDest",
-                                "item.toggleExpand", "nav.up", "nav.back", "nav.forward", "tab.new", "tab.close",
-                                "window.new", "layout.toggleDual"};
+    const QStringList preferred{Cmd::ItemOpen, Cmd::ItemOpenInNewTab, Cmd::ItemOpenInNewWindow, Cmd::ItemOpenInDest,
+                                Cmd::ItemToggleExpand, Cmd::NavUp, Cmd::NavBack, Cmd::NavForward, Cmd::TabNew, Cmd::TabClose,
+                                Cmd::WindowNew, Cmd::LayoutToggleDual};
     auto& reg = CommandRegistry::instance();
     for (const QString& id : preferred)
         if (const Command* c = reg.find(id)) box->addItem(QStringLiteral("%1  (%2)").arg(c->text, id), id);
@@ -1966,6 +2012,25 @@ QWidget* PreferencesDialog::buildStatusBarPage()
 
 static const char* kInherit = "@inherit";
 
+// A file type on or off (off = kept, but no file counts as this type): a check box in expert mode, else
+// grey when off
+static void showTypeOn(QListWidgetItem* li, bool on, bool expert)
+{
+    if (!li) return;
+    QSignalBlocker block(li->listWidget());
+    if (expert) {
+        li->setFlags(li->flags() | Qt::ItemIsUserCheckable);
+        li->setCheckState(on ? Qt::Checked : Qt::Unchecked);
+        li->setToolTip(QCoreApplication::translate("PreferencesDialog", "Uncheck to switch the type off without deleting it"));
+    } else {
+        li->setFlags(li->flags() & ~Qt::ItemIsUserCheckable);
+        li->setData(Qt::CheckStateRole, QVariant());
+        li->setToolTip(on ? QString() : QCoreApplication::translate("PreferencesDialog", "Off: no file counts as this type"));
+    }
+    li->setForeground(on || expert || !li->listWidget() ? QBrush()
+                      : QBrush(li->listWidget()->palette().color(QPalette::Disabled, QPalette::Text)));
+}
+
 // File types: patterns plus an action per mouse button that replaces the general file action.
 QWidget* PreferencesDialog::buildFileTypesPage()
 {
@@ -2032,12 +2097,18 @@ QWidget* PreferencesDialog::buildFileTypesPage()
     connect(m_typeName, &QLineEdit::textChanged, this, &PreferencesDialog::storeFileType);
     connect(m_typePatterns, &QLineEdit::textChanged, this, &PreferencesDialog::storeFileType);
     connect(m_typeList, &QListWidget::currentRowChanged, this, &PreferencesDialog::showFileType);
+    connect(m_typeList, &QListWidget::itemChanged, this, [this](QListWidgetItem* li) {   // the check box: on / off
+        if (!(li->flags() & Qt::ItemIsUserCheckable)) return;   // no check box (not in expert mode)
+        const int r = m_typeList->row(li);
+        if (r >= 0 && r < m_types.size()) m_types[r].enabled = li->checkState() == Qt::Checked;
+    });
     connect(add, &QPushButton::clicked, this, [this] {
         C::FileType t;
         t.name = tr("New Type");
         t.patterns = {QStringLiteral("*.txt")};
         m_types << t;
         m_typeList->addItem(t.name);
+        showTypeOn(m_typeList->item(m_typeList->count() - 1), true, expertShown());
         m_typeList->setCurrentRow(m_typeList->count() - 1);
         m_typeName->setFocus();
         m_typeName->selectAll();
@@ -2191,7 +2262,10 @@ void PreferencesDialog::load(const DisplayConfig& c)
     m_types = c.fileTypes;
     m_typeRow = -1;
     m_typeList->clear();
-    for (const C::FileType& t : std::as_const(m_types)) m_typeList->addItem(t.name.isEmpty() ? tr("(unnamed)") : t.name);
+    for (const C::FileType& t : std::as_const(m_types)) {
+        m_typeList->addItem(t.name.isEmpty() ? tr("(unnamed)") : t.name);
+        showTypeOn(m_typeList->item(m_typeList->count() - 1), t.enabled, expertShown());
+    }
     if (!m_types.isEmpty()) m_typeList->setCurrentRow(0); else showFileType(-1);
     m_filterFolders->setChecked(c.filterFolders);
     m_showHidden->setChecked(c.showHidden);
@@ -2222,6 +2296,8 @@ void PreferencesDialog::load(const DisplayConfig& c)
     m_dragOpacity->setValue(c.dragOpacity);
     m_buttonRadius->setValue(c.buttonRadius);
     m_tooltipDelay->setValue(c.tooltipDelay);
+    { QSignalBlocker block(m_expertMode); m_expertMode->setChecked(c.expertMode); }
+    showSwitches();   // the file types above; the path aliases below follow it
     for (QPushButton* b : std::as_const(m_buttonSamples)) b->setProperty("maestroButtonRadius", c.buttonRadius);
     m_trayIcon->setChecked(c.trayIcon);
     m_trayKeepRunning->setChecked(c.trayKeepRunning);
@@ -2239,14 +2315,14 @@ void PreferencesDialog::load(const DisplayConfig& c)
     m_renameInPlace->setChecked(c.renameInPlace);
     m_tabsHideSingle->setChecked(c.tabsHideSingle);
     m_tabsCloseButtons->setChecked(c.tabsCloseButtons);
-    m_tabDoubleClose->setChecked(c.mouseAction("tab", "double").command == QLatin1String("tab.close"));
+    m_tabDoubleClose->setChecked(c.mouseAction("tab", "double").command == QLatin1String(Cmd::TabClose));
     m_pathColorButtons.value("activeBorder")->setProperty("color", c.pathActiveBorder);
     m_pathColorButtons.value("activeBackground")->setProperty("color", c.pathActiveBack);
     m_pathColorButtons.value("inactiveBorder")->setProperty("color", c.pathInactiveBorder);
     m_pathColorButtons.value("inactiveBackground")->setProperty("color", c.pathInactiveBack);
     refreshPathPreview();
     m_tabIcons->setCurrentIndex(qMax(0, m_tabIcons->findData(c.tabIcons)));
-    m_loadedNewTabKey = ToolbarBuilder::commandShortcut(ToolbarBuilder::loadConfig(), "tab.new");
+    m_loadedNewTabKey = ToolbarBuilder::commandShortcut(ToolbarBuilder::loadConfig(), Cmd::TabNew);
     m_newTabKey->setKeySequence(QKeySequence(m_loadedNewTabKey));
     m_renameOnClick->setChecked(c.renameOnClick);
     m_renameOnClick->setEnabled(c.renameInPlace);
@@ -2255,7 +2331,7 @@ void PreferencesDialog::load(const DisplayConfig& c)
     m_logEntries->setValue(c.logEntries);
     m_renameSelect->setCurrentIndex(qMax(0, m_renameSelect->findData(c.renameSelect)));
     m_aliasTable->setRowCount(0);
-    for (const auto& p : c.pathAliases) addAliasRow(p.first, p.second);
+    for (const C::PathAlias& p : c.pathAliases) addAliasRow(p.name, p.path, p.enabled);
     m_archiveTable->setRowCount(0);
     for (auto it = c.archiveHandlers.begin(); it != c.archiveHandlers.end(); ++it) addArchiveRow(it.key(), it.value());
     m_archiveLib.value("7zip")->setText(QDir::toNativeSeparators(c.sevenZipLibrary));
@@ -2315,6 +2391,7 @@ DisplayConfig PreferencesDialog::currentDisplay() const
     c.dragOpacity = m_dragOpacity->value();
     c.buttonRadius = m_buttonRadius->value();
     c.tooltipDelay = m_tooltipDelay->value();
+    c.expertMode = m_expertMode->isChecked();
     c.fileBackdrop = backdropFromUi(0);
     c.trayIcon = m_trayIcon->isChecked();
     c.trayKeepRunning = m_trayKeepRunning->isChecked();
@@ -2339,7 +2416,8 @@ DisplayConfig PreferencesDialog::currentDisplay() const
         while (name.startsWith('/') || name.startsWith('\\')) name.remove(0, 1);
         const QString path = m_aliasTable->item(r, 1) ? m_aliasTable->item(r, 1)->text().trimmed() : QString();
         if (name.isEmpty() || path.isEmpty()) continue;
-        c.pathAliases << qMakePair(name, Remote::isRemote(path) ? path : QDir::fromNativeSeparators(path));
+        c.pathAliases << C::PathAlias{name, Remote::isRemote(path) ? path : QDir::fromNativeSeparators(path),
+                                      aliasOn(m_aliasTable->item(r, 0))};
     }
     c.archiveHandlers.clear();
     for (int r = 0; r < m_archiveTable->rowCount(); ++r) {
@@ -2374,7 +2452,7 @@ bool PreferencesDialog::apply()
     bool keyChanged = false;
     if (QKeySequence(newKey) != QKeySequence(m_loadedNewTabKey)) {
         QJsonObject cfg = ToolbarBuilder::loadConfig();
-        ToolbarBuilder::setCommandShortcut(cfg, "tab.new", newKey);
+        ToolbarBuilder::setCommandShortcut(cfg, Cmd::TabNew, newKey);
         if (ToolbarBuilder::saveUserConfig(cfg)) { m_loadedNewTabKey = newKey; keyChanged = true; }
     }
     if (iconsChanged || keyChanged) Window::reloadAllToolbars();   // every button and menu entry picks up the new icons

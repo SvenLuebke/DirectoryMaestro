@@ -54,8 +54,9 @@ struct DisplayConfig
         QString name;
         QStringList patterns;
         QMap<QString, Action> mouse;   // button -> action
+        bool enabled = true;           // off ("disabled": true): kept, but no file counts as this type
         bool matches(const QString& fileName) const;
-        bool operator==(const FileType& o) const { return name == o.name && patterns == o.patterns && mouse == o.mouse; }
+        bool operator==(const FileType& o) const { return name == o.name && patterns == o.patterns && mouse == o.mouse && enabled == o.enabled; }
     };
     QList<FileType> fileTypes;
     // What a button does on a file: the first matching type that sets it, else mouse["file.<button>"].
@@ -107,6 +108,9 @@ struct DisplayConfig
     // Push buttons' corner radius in pixels (ButtonStyle; 0 = as the style draws them)
     int buttonRadius = 4;
     int tooltipDelay = 700;   // ms until a tooltip shows (Preferences > General > Appearance)
+    // Expert mode: the check boxes that switch entries off without deleting them (toolbar, menu and context
+    // menu entries, keys, file types, path aliases). Off: no check boxes; entries switched off stay grey.
+    bool expertMode = false;
     // Windows property columns (ShellProps): read at all, on network drives, for online-only cloud files
     bool propsEnabled = true;
     bool propsNetwork = false;
@@ -134,8 +138,14 @@ struct DisplayConfig
     bool undoTrashOverwritten = false;  // overwritten files go to the trash first, so Undo brings them back
     QString renameSelect = QStringLiteral("name");
     // Path aliases (name -> folder) for the path field: Preferences > General > Path Aliases (PathEdit.h)
-    static QList<QPair<QString, QString>> defaultPathAliases();
-    QList<QPair<QString, QString>> pathAliases = defaultPathAliases();
+    // An alias switched off ("disabled": true) stays in the list, but the path field does not know it.
+    struct PathAlias {
+        QString name, path;
+        bool enabled = true;
+        bool operator==(const PathAlias& o) const { return name == o.name && path == o.path && enabled == o.enabled; }
+    };
+    static QList<PathAlias> defaultPathAliases();
+    QList<PathAlias> pathAliases = defaultPathAliases();
     // Preferences > File Displays > Tabs: no tab row with one tab; folder icons "off" | "custom" | "all"
     bool tabsHideSingle = false;
     bool tabsCloseButtons = true;       // the x on each tab
@@ -144,6 +154,8 @@ struct DisplayConfig
     // others; "" = from the system colours (highlight / a tint of it, a gray border)
     QString pathActiveBorder, pathActiveBack, pathInactiveBorder, pathInactiveBack;
     void applyGlobal() const;           // hands archives, the drag picture and rename to their (application-wide) owners
+    static bool expert();               // the expert mode in use (set by applyGlobal)
+    static void setExpert(bool on);     // applyGlobal; tests
     QString language;                   // "" = the system's language, else "en", "de", ... (Language.h); at start
     bool recursive = false;             // new panes start in recursive view
     int recursiveDepth = 3;             // folder levels expanded below the current folder
