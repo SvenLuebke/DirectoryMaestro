@@ -57,7 +57,7 @@
 
 using C = DisplayConfig;
 
-// Remembered filter texts, shared by all file displays (most recent first).
+/// Remembered filter texts, shared by all file displays (most recent first).
 static QStringList& filterHistory()
 {
     static QStringList h;
@@ -65,6 +65,9 @@ static QStringList& filterHistory()
 }
 
 
+/// Builds the pane: path bar (folder buttons and text field), filter bar, message banner, the detail list and
+/// the icon views over one model (local folders: FileModel; servers, archives, find results: RemoteModel), with
+/// the display settings of Preferences; then opens path. Example: new FilePane("C:/Users", tab)
 FilePane::FilePane(const QString& path, QWidget* parent)
     : QWidget(parent)
 {
@@ -198,6 +201,7 @@ FilePane::FilePane(const QString& path, QWidget* parent)
     m_iconView = new FileIconView(this);
     m_iconView->setModel(m_proxy);
     m_iconView->setSelectionModel(m_view->selectionModel());
+    m_view->setItemTests([this](const QModelIndex& i) { return pathOf(i); }, [this](const QModelIndex& i) { return isDirIndex(i); });
     m_iconView->setItemInfo([this](const QModelIndex& i) {
         const QString path = pathOf(i);
         if (m_isRemote || isDirIndex(i)) return qMakePair(path, QString());
@@ -411,9 +415,12 @@ FilePane::FilePane(const QString& path, QWidget* parent)
 
 static FilePane::PathColors g_pathColors;
 
+/// Sets the path field colours of all panes (Preferences > Appearance; "" = system colours).
 void FilePane::setPathColors(const PathColors& c) { g_pathColors = c; }
+/// The path field colours set by setPathColors ("" = system colours).
 FilePane::PathColors FilePane::pathColors() { return g_pathColors; }
 
+/// the colours in use ("" resolved): border and background, active or not
 QColor FilePane::pathColor(bool active, bool background)
 {
     const QString& own = active ? (background ? g_pathColors.activeBack : g_pathColors.activeBorder)
@@ -429,6 +436,7 @@ QColor FilePane::pathColor(bool active, bool background)
                             b.blueF() + (h.blueF() - b.blueF()) * t);
 }
 
+/// Marks the pane as the window's SOURCE pane (on) or not: the path field gets the active or inactive colours.
 void FilePane::setActive(bool on)
 {
     m_active = on;
@@ -440,14 +448,19 @@ void FilePane::setActive(bool on)
     m_pathBar->setFixedHeight(m_pathEdit->sizeHint().height());
 }
 
+/// native separators for local paths, URLs as they are
 QString FilePane::displayPath(const QString& path)
 {
     return Remote::isRemote(path) ? path : QDir::toNativeSeparators(path);
 }
 
+/// Whether a remote folder (server, archive, find results) is being read right now.
 bool FilePane::isLoading() const { return m_isRemote && m_remote->isLoading(); }
+/// why the remote folder could not be read ("" if it could)
 QString FilePane::remoteError() const { return m_isRemote ? m_remote->error() : QString(); }
 
+/// Shows text in the bar above the list: an error (red, with a close button) or a note (e.g. "Connecting to ...").
+/// A banner action that belongs to another message is hidden.
 void FilePane::showBanner(const QString& text, bool error)
 {
     if (m_bannerAction && text != m_bannerActionFor) { m_bannerAction->hide(); m_bannerRun = nullptr; }
@@ -459,6 +472,7 @@ void FilePane::showBanner(const QString& text, bool error)
     m_banner->show();
 }
 
+/// shows the path as text, selected, ready to type over (Ctrl+L, click on free space)
 void FilePane::editPath()
 {
     m_pathEdit->setText(m_failedPath.isEmpty() ? displayPath(m_path) : m_failedPath);
@@ -467,6 +481,7 @@ void FilePane::editPath()
     m_pathEdit->selectAll();
 }
 
+/// Adds a button with label to the message shown now (e.g. "Open as Drive"); run is called when it is clicked.
 void FilePane::setBannerAction(const QString& label, std::function<void()> run)
 {
     m_bannerActionFor = m_banner->text();
@@ -476,6 +491,7 @@ void FilePane::setBannerAction(const QString& label, std::function<void()> run)
     showBanner(m_banner->text(), m_banner->property("error").toBool());   // room for the button
 }
 
+/// the path field keeps a path that did not open
 void FilePane::keepFailedPath(const QString& typed)
 {
     m_failedPath = typed;
@@ -483,6 +499,7 @@ void FilePane::keepFailedPath(const QString& typed)
     m_pathStack->setCurrentWidget(m_pathEdit);
 }
 
+/// Shows the folder buttons again instead of the text field; a path that did not open stays in the field.
 void FilePane::showPathButtons()
 {
     if (!m_failedPath.isEmpty()) {   // the path that did not open stays in the field
@@ -494,8 +511,11 @@ void FilePane::showPathButtons()
     m_pathStack->setCurrentWidget(m_pathBar);
 }
 
+/// Whether the path is shown as a text field (being typed) rather than as folder buttons.
 bool FilePane::editingPath() const { return m_pathStack->currentWidget() == m_pathEdit; }
 
+/// The folders visited lately (RecentFolders), newest first, the shown one checked; a click goes there.
+/// The arrow at the end of the path field and Alt+Down open it.
 QMenu* FilePane::historyMenu(QWidget* parent)
 {
     auto* m = new QMenu(parent);
@@ -528,6 +548,7 @@ QMenu* FilePane::historyMenu(QWidget* parent)
     return m;
 }
 
+/// Opens historyMenu() below the path field, at its right edge (the arrow, Alt+Down).
 void FilePane::showHistoryMenu()
 {
     QMenu* m = historyMenu(this);
@@ -537,6 +558,7 @@ void FilePane::showHistoryMenu()
     m->popup(QPoint(below.x() - m->sizeHint().width(), below.y()));
 }
 
+/// Shows hidden files and folders (on) or not, in the list and the path bar's folder menus.
 void FilePane::setShowHidden(bool on)
 {
     m_showHidden = on;
@@ -550,6 +572,7 @@ void FilePane::setShowHidden(bool on)
 
 // ------------------------------------------------------------------ display format
 
+/// The path of the item in row idx (a proxy index; local path, URL or the find result's path).
 QString FilePane::pathOf(const QModelIndex& idx) const
 {
     const QModelIndex src = m_proxy->mapToSource(idx.siblingAtColumn(0));
@@ -557,6 +580,7 @@ QString FilePane::pathOf(const QModelIndex& idx) const
     return m_model->filePath(src);
 }
 
+/// Whether the item in row idx (a proxy index) is a folder.
 bool FilePane::isDirIndex(const QModelIndex& idx) const
 {
     const QModelIndex src = m_proxy->mapToSource(idx.siblingAtColumn(0));
@@ -564,15 +588,19 @@ bool FilePane::isDirIndex(const QModelIndex& idx) const
     return m_model->isDir(src);
 }
 
+/// Whether the focused item is a folder (false when nothing is focused).
 bool FilePane::currentIsDir() const
 {
     const QModelIndex i = m_view->currentIndex();
     return i.isValid() && isDirIndex(i);
 }
 
+/// Whether the pane shows a folder inside an archive (read-only).
 bool FilePane::isArchive() const { return m_isRemote && !Remote::isRemote(m_path) && !FindResults::isResults(m_path); }
+/// Whether the pane shows find results (`find:<n>`): local files from many folders.
 bool FilePane::isResults() const { return m_isRemote && FindResults::isResults(m_path); }
 
+/// a folder (local, or a row of the remote folder shown)
 bool FilePane::isFolder(const QString& path) const
 {
     if (QFileInfo(path).isDir()) return true;
@@ -585,6 +613,8 @@ bool FilePane::isFolder(const QString& path) const
     return false;
 }
 
+/// Shows the columns of cols in that order with their widths; the others are hidden (the Name column always
+/// shows). Used by applyDisplay and when switching between local and remote folders.
 void FilePane::applyColumns(const QList<C::ColumnSpec>& cols)
 {
     QHeaderView* h = m_view->header();
@@ -607,6 +637,8 @@ void FilePane::applyColumns(const QList<C::ColumnSpec>& cols)
     }
 }
 
+/// Display format. applyDisplay() sets columns, sorting, double-click actions and the
+/// recursive depth; with applyRecursiveDefault it also switches the recursive view on/off.
 void FilePane::applyDisplay(const DisplayConfig& cfg, bool applyRecursiveDefault)
 {
     applyColumns(cfg.columns);
@@ -644,6 +676,7 @@ void FilePane::applyDisplay(const DisplayConfig& cfg, bool applyRecursiveDefault
 }
 
 
+/// the pane's current columns/sort + its actions
 DisplayConfig FilePane::display() const
 {
     DisplayConfig c;
@@ -673,6 +706,7 @@ DisplayConfig FilePane::display() const
     return c;
 }
 
+/// order: 0 asc, 1 desc, -1 toggle if same column
 void FilePane::sortBy(const QString& columnId, int order)
 {
     const int col = C::columnIndex(columnId);
@@ -686,6 +720,8 @@ void FilePane::sortBy(const QString& columnId, int order)
     m_view->sortByColumn(col, o);
 }
 
+/// The right-click menu of the column titles: columns on/off (grouped like Preferences), Folders First,
+/// Recursive View, save as default, Preferences.
 void FilePane::showHeaderMenu(const QPoint& pos)
 {
     QMenu menu(this);
@@ -732,8 +768,10 @@ void FilePane::showHeaderMenu(const QPoint& pos)
     menu.exec(h->mapToGlobal(pos));
 }
 
+/// Whether folders are sorted before files.
 bool FilePane::foldersFirst() const { return m_proxy->foldersFirst(); }
 
+/// Sorts folders before files (on) or mixed with them; emits foldersFirstChanged.
 void FilePane::setFoldersFirst(bool on)
 {
     if (on == m_proxy->foldersFirst()) return;
@@ -743,6 +781,7 @@ void FilePane::setFoldersFirst(bool on)
 
 // ------------------------------------------------------------------ recursive view
 
+/// root = 0, its rows = 1, ...; -1 outside the root
 int FilePane::levelOf(const QModelIndex& idx) const
 {
     const QModelIndex root = m_view->rootIndex();
@@ -754,10 +793,10 @@ int FilePane::levelOf(const QModelIndex& idx) const
     return lvl;
 }
 
-// Queues the folder rows first..last of `parent` for opening; they are at `level` (1 = directly in the
-// current folder). The queue is worked off in slices of a few milliseconds (processExpandQueue), so
-// switching on the recursive view at the top of a drive never stalls the window: the folders are read
-// on QFileSystemModel's worker thread, and opening the rows they bring is spread over many short steps.
+/// Queues the folder rows first..last of `parent` for opening; they are at `level` (1 = directly in the
+/// current folder). The queue is worked off in slices of a few milliseconds (processExpandQueue), so
+/// switching on the recursive view at the top of a drive never stalls the window: the folders are read
+/// on QFileSystemModel's worker thread, and opening the rows they bring is spread over many short steps.
 void FilePane::expandChildren(const QModelIndex& parent, int first, int last, int level)
 {
     if (level > m_depth || m_isRemote) return;   // remote folders are shown flat
@@ -768,6 +807,7 @@ void FilePane::expandChildren(const QModelIndex& parent, int first, int last, in
     if (!m_expandQueue.isEmpty() && !m_expandTimer.isActive()) m_expandTimer.start();
 }
 
+/// a slice of the recursive view's work, so the window stays usable
 void FilePane::processExpandQueue()
 {
     if (!m_recursive || m_isRemote) { stopExpanding(); return; }
@@ -801,6 +841,7 @@ void FilePane::processExpandQueue()
     }
 }
 
+/// Stops the recursive view's work: the waiting folders are dropped and its banner is hidden.
 void FilePane::stopExpanding()
 {
     m_expandQueue.clear();
@@ -809,6 +850,8 @@ void FilePane::stopExpanding()
     if (m_expandBanner) { m_banner->hide(); m_expandBanner = false; }
 }
 
+/// Switches the recursive view on (the subfolders' items too, up to the configured depth, opened in the
+/// background) or off; emits recursiveChanged.
 void FilePane::setRecursive(bool on)
 {
     if (on == m_recursive) return;
@@ -828,7 +871,7 @@ void FilePane::setRecursive(bool on)
     emit recursiveChanged(on);
 }
 
-// Rows that are currently shown: the folder itself plus the content of every expanded subfolder.
+/// Rows that are currently shown: the folder itself plus the content of every expanded subfolder.
 void FilePane::forEachVisibleRow(const std::function<void(const QModelIndex&)>& fn) const
 {
     std::function<void(const QModelIndex&)> walk = [&](const QModelIndex& parent) {
@@ -843,6 +886,7 @@ void FilePane::forEachVisibleRow(const std::function<void(const QModelIndex&)>& 
 
 // ------------------------------------------------------------------ navigation
 
+/// Switches the list between the local model (off) and the remote one (on), keeping columns and sorting.
 void FilePane::setRemoteMode(bool on)
 {
     if (on == m_isRemote) return;
@@ -856,6 +900,7 @@ void FilePane::setRemoteMode(bool on)
     if (!on) m_banner->hide();
 }
 
+/// Adds p to the Back/Forward history (anything after the current position is dropped).
 void FilePane::record(const QString& p)
 {
     m_history.erase(m_history.begin() + m_histPos + 1, m_history.end());
@@ -863,6 +908,7 @@ void FilePane::record(const QString& p)
     m_histPos = m_history.size() - 1;
 }
 
+/// Opens a server folder (sftp:// URL), read in the background; false when url is not a valid sftp URL.
 bool FilePane::navigateRemote(const QString& url, bool rec)
 {
     const Remote::Location loc = Remote::Location::parse(url);
@@ -871,7 +917,7 @@ bool FilePane::navigateRemote(const QString& url, bool rec)
     return true;
 }
 
-// A server folder or a folder inside an archive: listed on a worker thread by the remote model.
+/// A server folder or a folder inside an archive: listed on a worker thread by the remote model.
 void FilePane::showVirtual(const QString& u, bool rec, const QString& waitText)
 {
     setRemoteMode(true);
@@ -898,6 +944,10 @@ void FilePane::showVirtual(const QString& u, bool rec, const QString& waitText)
 
 static QString networkRoot(const QString& p);   // below
 
+/// Opens a folder of any kind: path aliases, a locked tab's guard, sftp://, find results, archives (and
+/// folders inside them), local folders; network shares are checked on a worker thread first (goWhenReachable).
+/// record: add it to Back/Forward. Returns false when it can't be opened (the message shows above the list).
+/// Used by goTo, Back/Forward, Up and the path field.
 bool FilePane::navigate(const QString& typed, bool record)
 {
     // an alias ("docs", "docs/2024", "/docs"; Preferences > General > Path Aliases)
@@ -980,8 +1030,8 @@ bool FilePane::navigate(const QString& typed, bool record)
     return true;
 }
 
-// The share a path lies on ("O:/", "//server/share", a network mount on Linux), or "" for a local path.
-// No disk or network access.
+/// The share a path lies on ("O:/", "//server/share", a network mount on Linux), or "" for a local path.
+/// No disk or network access.
 static QString networkRoot(const QString& p)
 {
     if (Platform::isNetworkPath(p)) {
@@ -996,6 +1046,8 @@ static QString networkRoot(const QString& p)
     return {};
 }
 
+/// A folder on a network share: the share is asked on a worker thread first ("Connecting to ..." after a
+/// moment), then navigate() runs; a server that does not answer never blocks the window.
 void FilePane::goWhenReachable(const QString& path, const QString& root, bool record)
 {
     const int gen = m_navGen;
@@ -1025,8 +1077,10 @@ void FilePane::goWhenReachable(const QString& path, const QString& root, bool re
     });
 }
 
+/// Opens path and adds it to the history (navigate). Example: pane->goTo("D:/Projects")
 void FilePane::goTo(const QString& path) { navigate(path, true); }
 
+/// Opens the folder above; out of an archive or a server folder the folder left becomes the focused item.
 void FilePane::goUp()
 {
     if (m_isRemote) {
@@ -1042,16 +1096,19 @@ void FilePane::goUp()
     if (d.cdUp()) navigate(d.absolutePath(), true);
 }
 
+/// Goes back in the history (nothing at its start).
 void FilePane::goBack()
 {
     if (m_histPos > 0) { --m_histPos; navigate(m_history.at(m_histPos), false); }
 }
 
+/// Goes forward in the history (nothing at its end).
 void FilePane::goForward()
 {
     if (m_histPos + 1 < m_history.size()) { ++m_histPos; navigate(m_history.at(m_histPos), false); }
 }
 
+/// Reads the folder again (calculated folder sizes too).
 void FilePane::refresh()
 {
     FolderSize::forgetBelow(m_path);   // calculated folder sizes are read again on request
@@ -1063,8 +1120,11 @@ void FilePane::refresh()
     scheduleStats();
 }
 
+/// Selects every item shown.
 void FilePane::selectAll() { m_view->selectAll(); }
 
+/// Opens the name editor on the focused item (F2 / file.rename), starting with text ("" = the name). False:
+/// nothing to edit (no focused item, inside an archive). A changed name runs file.rename with {"path", "name"}.
 bool FilePane::startRename(const QString& text)
 {
     if (isArchive()) return false;
@@ -1078,12 +1138,15 @@ bool FilePane::startRename(const QString& text)
     return v == m_view ? m_view->startEdit(i) : m_iconView->startEdit(i);
 }
 
+/// Whether the name editor is open.
 bool FilePane::isRenaming() const
 {
     return currentView()->findChild<QWidget*>(QStringLiteral("renameEditor")) != nullptr
         && currentView()->findChild<QWidget*>(QStringLiteral("renameEditor"))->isVisible();
 }
 
+/// Makes path the focused and only selected item, scrolled into view; a local folder still being read selects
+/// it once it is loaded. Example: pane->selectPath("D:/Projects/readme.txt")
 void FilePane::selectPath(const QString& path)
 {
     if (isResults()) {   // a row of the results
@@ -1116,8 +1179,11 @@ void FilePane::selectPath(const QString& path)
     });
 }
 
+/// Unselects everything.
 void FilePane::clearSelection() { m_view->selectionModel()->clearSelection(); }
 
+/// Select (or deselect) the shown items whose name matches a wildcard pattern ("*.txt;*.md",
+/// case-insensitive; "" = all). kind: 0 everything, 1 files only, 2 folders only. Returns how many.
 int FilePane::selectMatching(const QString& pattern, bool select, int kind)
 {
     QList<QRegularExpression> res;
@@ -1142,6 +1208,7 @@ int FilePane::selectMatching(const QString& pattern, bool select, int kind)
     return n;
 }
 
+/// Selects every item shown that was not selected and unselects the others (expanded folders included).
 void FilePane::invertSelection()
 {
     QItemSelection all;
@@ -1150,6 +1217,7 @@ void FilePane::invertSelection()
     m_view->selectionModel()->select(all, QItemSelectionModel::Toggle | QItemSelectionModel::Rows);
 }
 
+/// The paths of the selected items, in list order (empty when none is selected).
 QStringList FilePane::selectedPaths() const
 {
     QStringList out;
@@ -1158,6 +1226,7 @@ QStringList FilePane::selectedPaths() const
     return out;
 }
 
+/// The selected items' paths; with none selected the focused item; empty when there is neither.
 QStringList FilePane::selectedOrCurrentPaths() const
 {
     QStringList out = selectedPaths();
@@ -1166,6 +1235,8 @@ QStringList FilePane::selectedOrCurrentPaths() const
     return out;
 }
 
+/// Where Paste puts files: the folder shown; in the recursive view the selected folder (one), or
+/// the folder the selected / focused item is in
 QString FilePane::pasteTarget() const
 {
     if (isResults()) {   // no folder of its own: the folder of the selected (or focused) items, if they share one
@@ -1190,12 +1261,15 @@ QString FilePane::pasteTarget() const
     return isFolder(item) ? item : Vfs::parentOf(item);
 }
 
+/// The path of the focused item ("" if none).
 QString FilePane::currentItemPath() const
 {
     const QModelIndex i = m_view->currentIndex();
     return i.isValid() ? pathOf(i) : QString();
 }
 
+/// How many folders and files are shown and selected, with their bytes (folders with their calculated size,
+/// once there is one); the totals are cached until the content changes. Used by the status bar.
 FilePane::Stats FilePane::stats() const
 {
     // Walking every row is O(n); do it only when the folder content changed, not on each click.
@@ -1238,6 +1312,7 @@ FilePane::Stats FilePane::stats() const
 
 // ------------------------------------------------------------------ filter bar
 
+/// Opens the filter bar with its recent filters in the drop-down; initial (if not null) becomes the text.
 void FilePane::openFilterBar(const QString& initial)
 {
     {   // fresh history in the drop-down, without touching the text being edited
@@ -1254,6 +1329,7 @@ void FilePane::openFilterBar(const QString& initial)
     m_filterEdit->end(false);
 }
 
+/// Puts the filter text at the top of the recent filters (20 are kept).
 void FilePane::rememberFilter()
 {
     const QString t = m_filterEdit->text().trimmed();
@@ -1264,6 +1340,7 @@ void FilePane::rememberFilter()
     while (h.size() > 20) h.removeLast();
 }
 
+/// Closes the filter bar and clears the filter (the text goes into the recent filters); the list gets the focus.
 void FilePane::closeFilterBar()
 {
     rememberFilter();
@@ -1273,6 +1350,7 @@ void FilePane::closeFilterBar()
     currentView()->setFocus();
 }
 
+/// Filters the list by text (wildcards, as typed in the filter bar); "" shows everything.
 void FilePane::setFilterText(const QString& text)
 {
     if (m_filterEdit->text() != text) { m_filterEdit->setText(text); return; }   // comes back through textChanged
@@ -1286,10 +1364,11 @@ void FilePane::setFilterText(const QString& text)
     updateFilterCounts();
 }
 
+/// The filter text as typed (trimmed; "" = no filter).
 QString FilePane::filterText() const { return m_filterEdit->text().trimmed(); }
 
-// Matching entries = rows shown; filtered out = rows the model has that the filter hides
-// (counted in the current folder and, in recursive view, in every expanded folder).
+/// Matching entries = rows shown; filtered out = rows the model has that the filter hides
+/// (counted in the current folder and, in recursive view, in every expanded folder).
 FilePane::FilterStats FilePane::filterStats() const
 {
     FilterStats st;
@@ -1321,6 +1400,7 @@ FilePane::FilterStats FilePane::filterStats() const
     return st;
 }
 
+/// Shows filterStats() in the filter bar (while it is open).
 void FilePane::updateFilterCounts()
 {
     if (m_filterBar->isHidden()) return;
@@ -1330,10 +1410,12 @@ void FilePane::updateFilterCounts()
     m_fbHiddenFiles->setText(QString::number(st.hidFiles));
     m_fbHiddenDirs->setText(QString::number(st.hidDirs));
 }
+/// Whether the filter bar is open.
 bool FilePane::filterBarVisible() const { return !m_filterBar->isHidden(); }
 
 // ------------------------------------------------------------------ double-click / Enter
 
+/// Double-click or Enter on idx: it becomes the focused item and the configured "double" action runs.
 void FilePane::onItemActivated(const QModelIndex& idx)
 {
     if (!idx.isValid()) return;
@@ -1341,6 +1423,8 @@ void FilePane::onItemActivated(const QModelIndex& idx)
     runMouseAction(isDirIndex(idx) ? "folder" : "file", "double");
 }
 
+/// The name of a mouse button as Preferences > Mouse uses it ("middle", "right", "back", "forward");
+/// "" for the left button and unknown ones.
 QString FilePane::buttonName(Qt::MouseButton b)
 {
     switch (b) {
@@ -1352,7 +1436,7 @@ QString FilePane::buttonName(Qt::MouseButton b)
     }
 }
 
-// File types first (Preferences > File Types), then the general action for the target.
+/// File types first (Preferences > File Types), then the general action for the target.
 DisplayConfig::Action FilePane::actionFor(const QString& target, const QString& button, const QModelIndex& idx) const
 {
     if (target == QLatin1String("file") && idx.isValid() && !m_fileTypes.isEmpty()) {
@@ -1364,6 +1448,8 @@ DisplayConfig::Action FilePane::actionFor(const QString& target, const QString& 
     return m_mouse.value(target + '.' + button);
 }
 
+/// Runs the configured action of `button` ("double", "middle", "right", "back", "forward") for
+/// `target` ("folder", "file", "empty"). Returns false if nothing is configured for it.
 bool FilePane::runMouseAction(const QString& target, const QString& button)
 {
     const DisplayConfig::Action a = actionFor(target, button, m_view->currentIndex());
@@ -1372,7 +1458,7 @@ bool FilePane::runMouseAction(const QString& target, const QString& button)
     return true;
 }
 
-// Mouse back/forward (and the other buttons) on the path bar or the pane's free space.
+/// Mouse back/forward (and the other buttons) on the path bar or the pane's free space.
 void FilePane::mousePressEvent(QMouseEvent* e)
 {
     const QString b = buttonName(e->button());
@@ -1380,6 +1466,8 @@ void FilePane::mousePressEvent(QMouseEvent* e)
     QWidget::mousePressEvent(e);
 }
 
+/// Runs a configured action: through commandRequested when the pane is in a window, else the basic ones
+/// (nav.up, item.toggleExpand, item.*) itself. An empty command does nothing.
 void FilePane::runAction(const DisplayConfig::Action& a)
 {
     if (a.command.isEmpty()) return;   // configured to do nothing
@@ -1393,6 +1481,8 @@ void FilePane::runAction(const DisplayConfig::Action& a)
     else if (a.command.startsWith("item.")) openCurrent();
 }
 
+/// Opens the focused item: a folder or an archive is entered, a file opens in its default application
+/// (a remote or archive file from a temporary copy).
 void FilePane::openCurrent()
 {
     const QString p = currentItemPath();
@@ -1408,6 +1498,7 @@ void FilePane::openCurrent()
     else QDesktopServices::openUrl(QUrl::fromLocalFile(fi.absoluteFilePath()));
 }
 
+/// Recursive view: opens or closes the focused folder; otherwise (or on a file) like openCurrent().
 void FilePane::toggleExpandCurrent()
 {
     const QModelIndex i = m_view->currentIndex().siblingAtColumn(0);
@@ -1420,15 +1511,17 @@ void FilePane::toggleExpandCurrent()
     }
 }
 
+/// Recounts the status bar numbers shortly (several changes in a row count once); totalsChanged: the folder's
+/// content changed, not only the selection.
 void FilePane::scheduleStats(bool totalsChanged)
 {
     if (totalsChanged) m_totalsDirty = true;
     m_statsTimer.start();
 }
 
-// Explorer-style "click, pause, click": a left click on the name of the item that already was the only
-// selected one (in a list that had the focus) starts renaming once the double-click time has passed,
-// unless a double-click, a drag or anything else came in between.
+/// Explorer-style "click, pause, click": a left click on the name of the item that already was the only
+/// selected one (in a list that had the focus) starts renaming once the double-click time has passed,
+/// unless a double-click, a drag or anything else came in between.
 void FilePane::slowClickEvent(QAbstractItemView* v, QEvent* ev)
 {
     const auto type = ev->type();
@@ -1463,6 +1556,9 @@ void FilePane::slowClickEvent(QAbstractItemView* v, QEvent* ev)
     }
 }
 
+/// The pane's keys and clicks on its parts: focus or click makes it active; click-pause-click renaming;
+/// middle, right, back and forward buttons on rows and free space; Esc, Alt+Down and leaving the path field;
+/// Esc, Down and Enter in the filter bar; Esc and Backspace in the list.
 bool FilePane::eventFilter(QObject* obj, QEvent* ev)
 {
     if (ev->type() == QEvent::FocusIn || ev->type() == QEvent::MouseButtonPress)
@@ -1540,8 +1636,8 @@ bool FilePane::eventFilter(QObject* obj, QEvent* ev)
     return QWidget::eventFilter(obj, ev);
 }
 
-// A remote file opens in its default application from a local copy (in the temp folder).
-// Changes to that copy are not sent back.
+/// A remote file opens in its default application from a local copy (in the temp folder).
+/// Changes to that copy are not sent back.
 void FilePane::openRemoteFile(const QString& url)
 {
     showBanner(tr("Downloading %1…").arg(Remote::fileName(url)), false);
@@ -1576,8 +1672,8 @@ void FilePane::openRemoteFile(const QString& url)
     });
 }
 
-// A file inside an archive opens from a copy in the temp folder; an archive inside the archive
-// opens as a folder from there.
+/// A file inside an archive opens from a copy in the temp folder; an archive inside the archive
+/// opens as a folder from there.
 void FilePane::openArchiveFile(const QString& path)
 {
     QString archive, inner;
@@ -1605,17 +1701,21 @@ void FilePane::openArchiveFile(const QString& path)
 
 // ------------------------------------------------------------------ view modes
 
+/// Shows the folder idx (a proxy index) in both the detail list and the icon views.
 void FilePane::setRootIndex(const QModelIndex& idx)
 {
     m_view->setRootIndex(idx);
     m_iconView->setRootIndex(idx);
 }
 
+/// The view shown now: the detail list or the icon view.
 QAbstractItemView* FilePane::currentView() const
 {
     return m_viewMode == QLatin1String("details") ? static_cast<QAbstractItemView*>(m_view) : m_iconView;
 }
 
+/// Shows the pane as "details", "list", "icons" or "thumbnails" (others are ignored), keeping focus and the
+/// focused item in view; emits viewModeChanged. Example: pane->setViewMode("thumbnails")
 void FilePane::setViewMode(const QString& mode)
 {
     if (!DisplayConfig::viewModes().contains(mode)) return;
@@ -1635,6 +1735,7 @@ void FilePane::setViewMode(const QString& mode)
     emit viewModeChanged(mode);
 }
 
+/// Text size of the file display in points (0 = the normal font); Ctrl+wheel changes it
 void FilePane::setFontSize(int pt)
 {
     pt = pt > 0 ? qBound(6, pt, 48) : 0;
@@ -1649,6 +1750,7 @@ void FilePane::setFontSize(int pt)
     m_iconView->setMode(m_iconView->mode());   // grid of the icons view
 }
 
+/// The size of the thumbnails in pixels.
 void FilePane::setThumbnailSize(int px)
 {
     m_iconView->setThumbnailSize(px);

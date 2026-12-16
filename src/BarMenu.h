@@ -55,7 +55,7 @@ bool moveItem(const QString& fromBar, const QString& fromPath, const QString& to
 int dropIndex(QToolBar* tb, const QPoint& pos, QRect* line = nullptr);
 inline constexpr char kItemMime[] = "application/x-dirmaestro-toolbar-item";   // {"bar", "path"} of a dragged button
 // The small editor for one button (ButtonEditDialog); menus, separators and drive buttons: Customize Toolbars
-void editButton(Window* l, const QString& barId, const QString& path);
+void editButton(Window* l, const QString& barId, const QString& path, const QString& removeOnCancel = QString());
 // Alt+left-click on a toolbar button opens editButton() instead of running it (installed once, app-wide)
 void installAltClick();
 // Shift+Alt+click on a button or menu entry: a popup with what it is (label, command, key, icon, ...)

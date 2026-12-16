@@ -166,6 +166,8 @@ PreferencesDialog::PreferencesDialog(QWidget* parent)
              tr("stretch"), tr("opacity"), tr("transparency"), tr("look")});
     addPage("statusbar", tr("Windows"), tr("Status Bar"), buildStatusBarPage(),
             {tr("status"), tr("status bar"), tr("codes"), tr("free space"), tr("selected"), tr("hidden")});
+    addPage("preview", tr("Windows"), tr("Preview"), buildPreviewPage(),
+            {tr("preview"), tr("text"), tr("wrap"), tr("word wrap"), tr("line numbers"), tr("long lines")});
     addPage("jobs", tr("Windows"), tr("Jobs and Log"), buildJobsPage(),
             {tr("job"), tr("queue"), tr("log"), tr("history"), tr("copy"), tr("move"), tr("delete"), tr("result")});
     addPage("undo", tr("Windows"), tr("Undo"), buildUndoPage(),
@@ -1272,6 +1274,27 @@ void PreferencesDialog::refreshSets()
     m_setsTable->setCurrentCell(qBound(0, keep, m_setsTable->rowCount() - 1), 0);
 }
 
+/// Preferences > Windows > Preview: how text files are shown in the preview (wrapping, line numbers).
+QWidget* PreferencesDialog::buildPreviewPage()
+{
+    auto* w = new QWidget;
+    auto* outer = new QVBoxLayout(w);
+    outer->setContentsMargins(0, 0, 0, 0);
+    auto* form = new QFormLayout;
+    outer->addLayout(form);
+    outer->addStretch(1);
+    m_previewWrap = new QCheckBox(tr("Wrap long lines at the width of the preview"));
+    m_previewWrap->setObjectName("previewWrap");
+    form->addRow(tr("Text files"), m_previewWrap);
+    m_previewLineNumbers = new QCheckBox(tr("Show line numbers"));
+    m_previewLineNumbers->setObjectName("previewLineNumbers");
+    form->addRow(QString(), m_previewLineNumbers);
+    auto* note = new QLabel(tr("<small>Both can also be switched with a right-click in the preview's text.</small>"));
+    note->setWordWrap(true);
+    form->addRow(QString(), note);
+    return w;
+}
+
 QWidget* PreferencesDialog::buildUndoPage()
 {
     auto* w = new QWidget;
@@ -2314,6 +2337,8 @@ void PreferencesDialog::load(const DisplayConfig& c)
     refreshDragPreview();
     m_renameInPlace->setChecked(c.renameInPlace);
     m_tabsHideSingle->setChecked(c.tabsHideSingle);
+    m_previewWrap->setChecked(c.previewWrap);
+    m_previewLineNumbers->setChecked(c.previewLineNumbers);
     m_tabsCloseButtons->setChecked(c.tabsCloseButtons);
     m_tabDoubleClose->setChecked(c.mouseAction("tab", "double").command == QLatin1String(Cmd::TabClose));
     m_pathColorButtons.value("activeBorder")->setProperty("color", c.pathActiveBorder);
@@ -2399,6 +2424,8 @@ DisplayConfig PreferencesDialog::currentDisplay() const
     c.dragLabel = m_dragLabel->isChecked();
     c.renameInPlace = m_renameInPlace->isChecked();
     c.tabsHideSingle = m_tabsHideSingle->isChecked();
+    c.previewWrap = m_previewWrap->isChecked();
+    c.previewLineNumbers = m_previewLineNumbers->isChecked();
     c.tabsCloseButtons = m_tabsCloseButtons->isChecked();
     c.pathActiveBorder = m_pathColorButtons.value("activeBorder")->property("color").toString();
     c.pathActiveBack = m_pathColorButtons.value("activeBackground")->property("color").toString();

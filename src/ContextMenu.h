@@ -14,13 +14,14 @@ class QWidget;
 // Every menu is a list in context_menus.json (Customize Toolbars > Context Menus), in memory the
 // config's "contextMenus": {"<menu id>": {"items": [...], ...}}. Items are written like toolbar items
 // ("command", "args", "label", "icon", "type": "separator" | "menu" with "items", "platform") plus
-//   "when": ["file" | "folder" | "anyFolder" | "single" | "multiple" | "clipboard" | "local" | "remote"]
-//           all must hold, else the entry is left out
+//   "when": ["file" | "folder" | "anyFolder" | "single" | "multiple" | "clipboard" | "local" | "remote"
+//            | "results"]   all must hold, else the entry is left out ("results": the list shows find results)
 //   "patterns": "*.txt;*.md"   only when every item's name matches one
 //   "id": the entry's object name (default: the command)
 //   "disabled": true   the entry is left out (kept in the file; the editor's check box)
+//   "locked": true     deleted and its command changed only in Expert mode (a lock in the editor; ToolbarBuilder::isLocked)
 // "{target}" / "{targets}" in an argument stand for the item(s) the menu is for (the folder for the
-// empty space, the drive's root for a drive button).
+// empty space, the drive's root for a drive button); "{targetDir}" for the folder {target} is in.
 // The own menus ("files", "background", "drive") may say "explorer": false to never show the Explorer
 // menu; the Windows additions ("windowsFiles", ...) say "position": "top" | "bottom".
 namespace ContextMenu {

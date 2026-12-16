@@ -189,7 +189,7 @@ QString program()
     g_program = QStandardPaths::findExecutable(QStringLiteral("svn"));
 #ifdef Q_OS_WIN
     if (g_program.isEmpty()) {
-        for (const QByteArray var : {QByteArrayLiteral("ProgramFiles"), QByteArrayLiteral("ProgramW6432"), QByteArrayLiteral("ProgramFiles(x86)")}) {
+        for (const QByteArray& var : {QByteArrayLiteral("ProgramFiles"), QByteArrayLiteral("ProgramW6432"), QByteArrayLiteral("ProgramFiles(x86)")}) {
             const QString base = qEnvironmentVariable(var.constData());
             if (base.isEmpty()) continue;
             const QString exe = QDir(base).filePath(QStringLiteral("TortoiseSVN/bin/svn.exe"));

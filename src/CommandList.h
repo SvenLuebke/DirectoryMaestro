@@ -57,7 +57,7 @@ CMD(NavRefresh, "nav.refresh", QT_TRANSLATE_NOOP("Commands", "Refresh"), "view-r
 CMD(NavRoot, "nav.root", QT_TRANSLATE_NOOP("Commands", "Root"), "drive-harddisk", Plain,
     NOARGS)
 CMD(NavGoto, "nav.goto", QT_TRANSLATE_NOOP("Commands", "Go To..."), "folder-open", Plain,
-    ARGS("path", "", "", "", "D:\\Projects"))
+    ARGS("path", "", "", "select", "D:\\Projects SELECT=D:\\Projects\\readme.txt"))
 CMD(ItemOpen, "item.open", QT_TRANSLATE_NOOP("Commands", "Open"), "document-open", Plain,
     NOARGS)
 CMD(ItemContextMenu, "item.contextMenu", QT_TRANSLATE_NOOP("Commands", "Context Menu"), "", Plain,
@@ -143,7 +143,7 @@ CMD(BeyondCompare, "$BC", QT_TRANSLATE_NOOP("Commands", "Compare with Beyond Com
 CMD(CLI, "CLI", QT_TRANSLATE_NOOP("Commands", "Command Line..."), "utilities-terminal", Plain,
     NOARGS)
 CMD(Clipboard, "Clipboard", QT_TRANSLATE_NOOP("Commands", "Clipboard"), "edit-paste", Plain,
-    NOARGS)
+    ARGS("", "", "copy cut paste copynames", "copynames set to", "COPYNAMES=nopaths"))
 CMD(Close, "Close", QT_TRANSLATE_NOOP("Commands", "Close"), "window-close", Plain,
     NOARGS)
 CMD(ContextMenu, "ContextMenu", QT_TRANSLATE_NOOP("Commands", "Context Menu"), "", Plain,

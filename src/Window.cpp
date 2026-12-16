@@ -66,9 +66,9 @@ QString Window::s_title;
 bool Window::s_lockToolbars = true;
 QString Window::s_statusDef;
 
-// A dock title bar with room for buttons of its own: the title, then `extra` (e.g. the preview's Edit),
-// then Float and Close like the standard title bar. Dragging the title and double-clicking it to
-// float or dock work as before (QDockWidget handles the mouse on a custom title bar).
+/// A dock title bar with room for buttons of its own: the title, then `extra` (e.g. the preview's Edit),
+/// then Float and Close like the standard title bar. Dragging the title and double-clicking it to
+/// float or dock work as before (QDockWidget handles the mouse on a custom title bar).
 static QWidget* dockTitleBar(QDockWidget* dock, QWidget* extra)
 {
     auto* bar = new QWidget;
@@ -106,6 +106,8 @@ static QWidget* dockTitleBar(QDockWidget* dock, QWidget* extra)
     return bar;
 }
 
+/// Builds an empty window: the two sides (tab rows with their status bars, in a splitter), the docks for jobs,
+/// find and preview, the administrator note. Tabs and toolbars come afterwards (openNew, detachTab).
 Window::Window()
 {
     s_all << this;
@@ -214,6 +216,7 @@ Window::Window()
     connect(m_find, &FindPanel::keepFolderToggled, this, [this](bool on) { if (!on) syncFindFolder(true); });
 
     m_preview = new PreviewPane;
+    m_preview->applyDisplay(startCfg);
     m_previewDock = new QDockWidget(tr("Preview"), this);
     m_previewDock->setObjectName("preview");   // shown or not is kept with the window state
     m_previewDock->setWidget(m_preview);
@@ -233,6 +236,7 @@ Window::Window()
     });
 }
 
+/// Takes the window out of the window lists; a folder tree docked here moves to another window.
 Window::~Window()
 {
     s_all.removeOne(this);
@@ -241,13 +245,17 @@ Window::~Window()
     updateAllRoles();
 }
 
+/// Builds the toolbars of every window again from the configuration (after Customize Toolbars saved).
 void Window::reloadAllToolbars()
 {
     for (Window* l : std::as_const(s_all)) l->reloadToolbars();
 }
 
+/// Shows the job queue dock and brings it to the front.
 void Window::showJobs() { m_jobsDock->show(); m_jobsDock->raise(); }
 
+/// Shows find results (FindResults, "find:<n>") in a tab: the current one if it shows find results
+/// already, else another unlocked find-results tab of this window, else a new tab. Returns its pane.
 FilePane* Window::showResults(const QString& url)
 {
     FolderTab* use = nullptr;
@@ -266,6 +274,8 @@ FilePane* Window::showResults(const QString& url)
     return use->source();
 }
 
+/// Opens the find panel (Ctrl+F) at the source pane's folder (the home folder without one) with the focus in
+/// it; returns it. Example: window->showFind()->setPattern("*.txt", {})
 FindPanel* Window::showFind()
 {
     // the folder of the source pane, unless "Keep folder" is on (or it shows find results, or a
@@ -278,10 +288,10 @@ FindPanel* Window::showFind()
     return m_find;
 }
 
-// While the find panel is open its folder follows the SOURCE folder (navigating, another tab or side),
-// unless "Keep" is on, a search runs, or the SOURCE is a server, an archive or find results. Only a
-// change of the SOURCE folder is taken (force: also the same one again), so a folder typed into the
-// panel stays until the window shows another one.
+/// While the find panel is open its folder follows the SOURCE folder (navigating, another tab or side),
+/// unless "Keep" is on, a search runs, or the SOURCE is a server, an archive or find results. Only a
+/// change of the SOURCE folder is taken (force: also the same one again), so a folder typed into the
+/// panel stays until the window shows another one.
 void Window::syncFindFolder(bool force)
 {
     if (m_find->isSearching() || m_find->keepFolder()) return;
@@ -293,18 +303,22 @@ void Window::syncFindFolder(bool force)
     m_find->setFolder(p->path());
 }
 
-// Settings windows are not modal (the windows stay usable) and open once; see SingleWindow.h
+/// Settings windows are not modal (the windows stay usable) and open once; see SingleWindow.h
 void Window::openToolbarEditor()
 {
     ToolbarEditor::open(this);
 }
 
+/// Opens Preferences (once; not modal), at page if given. Example: window->openPreferences("columns")
 void Window::openPreferences(const QString& page)
 {
     PreferencesDialog* dlg = showSingle<PreferencesDialog>([this] { return new PreferencesDialog(this); });
     if (!page.isEmpty()) dlg->showPage(page);
 }
 
+/// Runs a command, a one-line command, a function (several lines) or a program line in this window, with
+/// args added; selection codes are filled first (runFunction). An unknown one shows a message.
+/// Used by buttons, mouse actions and scripts. Example: window->runCommand("nav.goto", {{"path", "D:/"}})
 void Window::runCommand(const QString& id, const QVariantMap& args)
 {
     // everything goes through runFunction: it fills the selection codes ({f!}, {D}, ...) first
@@ -326,6 +340,7 @@ void Window::runCommand(const QString& id, const QVariantMap& args)
     } else showMessage(tr("Unknown command: %1").arg(id));
 }
 
+/// The window title template from Preferences ("{dir}" when none is set), cached.
 QString Window::titleTemplate()
 {
     if (s_title.isEmpty()) s_title = DisplayConfig::load().windowTitle;
@@ -333,6 +348,7 @@ QString Window::titleTemplate()
     return s_title;
 }
 
+/// The status bar definition in use (Preferences, else the default one), cached.
 QString Window::statusTemplate()
 {
     if (s_statusDef.isEmpty()) s_statusDef = DisplayConfig::load().statusBar;
@@ -340,13 +356,17 @@ QString Window::statusTemplate()
     return s_statusDef;
 }
 
+/// Fills in a title template (same codes as the status bar: {dir}, {name}, {tab}, {tabs}, {tf}, {ls}...).
 QString Window::expandTitle(const QString& pattern) const
 {
     return StatusCodes::expandPlain(pattern, statusInfo());
 }
 
+/// current values for the status bar / title codes: of the active side, or of side 0 (left) / 1 (right)
 StatusInfo Window::statusInfo() const { return statusInfo(m_activeSide); }
 
+/// The current values for the status bar and title codes of side 0 (left) or 1 (right): folder, tab, counts,
+/// selection, free space, SOURCE / DEST.
 StatusInfo Window::statusInfo(int side) const
 {
     side = side == 1 ? 1 : 0;
@@ -394,6 +414,8 @@ StatusInfo Window::statusInfo(int side) const
     return in;
 }
 
+/// Applies saved display settings (Preferences) to every window: title and status bar templates, every pane's
+/// display, tab row options, path field colours, backdrops, toolbar lock.
 void Window::applyDisplayToAll(const DisplayConfig& cfg)
 {
     s_title = cfg.windowTitle;
@@ -408,6 +430,7 @@ void Window::applyDisplayToAll(const DisplayConfig& cfg)
             t->updateIcon();
         }
     for (Window* l : std::as_const(s_all)) {
+        if (l->m_preview) l->m_preview->applyDisplay(cfg);
         l->m_sides[0]->setHideSingle(cfg.tabsHideSingle);
         l->m_sides[1]->setHideSingle(cfg.tabsHideSingle);
         for (TabArea* a : l->m_sides) a->setCloseButtons(cfg.tabsCloseButtons);
@@ -419,6 +442,7 @@ void Window::applyDisplayToAll(const DisplayConfig& cfg)
     for (Window* l : std::as_const(s_all)) l->applyToolbarLock();
 }
 
+/// movable / floatable as Lock Toolbars says
 void Window::applyToolbarLock()
 {
     for (auto& tb : m_configBars) {
@@ -433,6 +457,8 @@ void Window::applyToolbarLock()
     syncCheckedActions();
 }
 
+/// Sets the checked state of the checkable buttons and menu entries from the source pane and the window:
+/// Recursive View, Show Hidden, Folders First, the view modes, Preview Pane, Lock Toolbars.
 void Window::syncCheckedActions()
 {
     const FilePane* p = source();
@@ -463,6 +489,7 @@ void Window::syncCheckedActions()
     }
 }
 
+/// bars to show/hide + Customize (Alt+right-click on a bar)
 QMenu* Window::createPopupMenu()
 {
     QMenu* m = QMainWindow::createPopupMenu();
@@ -474,21 +501,22 @@ QMenu* Window::createPopupMenu()
     lock->setChecked(s_lockToolbars);
     connect(lock, &QAction::triggered, this, [this](bool on) { runCommand(Cmd::ViewLockToolbars, {{"checked", on}}); });
     QAction* a = m->addAction(tr("Customize Toolbars..."));
+    a->setObjectName("customizeToolbars");
     // Deferred: opening the dialog may rebuild the very menu this action lives in.
     connect(a, &QAction::triggered, this, [this] { QTimer::singleShot(0, this, [this] { openToolbarEditor(); }); });
     return m;
 }
 
-// Right-clicks that nothing below handled. Only drive buttons have a plain right-click menu;
-// Alt+right-click on the bars edits them (BarMenu). Docks, tab row, free space: no menu.
+/// Right-clicks that nothing below handled: on the bars, BarMenu (drive buttons: the Explorer menu; a bar's
+/// free space: the toolbar menu with Customize Toolbars; Alt+right-click edits). Docks, tab row: no menu.
 void Window::contextMenuEvent(QContextMenuEvent* e)
 {
     BarMenu::contextMenu(this, e->globalPos(), e->modifiers() & Qt::AltModifier);
     e->accept();
 }
 
-// The window backdrop: behind everything that does not paint a background of its own (bars, tab row,
-// margins). It is placed for the whole window, so it does not move with the widgets.
+/// The window backdrop: behind everything that does not paint a background of its own (bars, tab row,
+/// margins). It is placed for the whole window, so it does not move with the widgets.
 void Window::paintEvent(QPaintEvent* e)
 {
     if (const Backdrop::Spec bd = Backdrop::get(Backdrop::WindowFrame); bd.isOn()) {
@@ -498,6 +526,8 @@ void Window::paintEvent(QPaintEvent* e)
     QMainWindow::paintEvent(e);
 }
 
+/// Opens a new window at path with the toolbars, the saved window size and bar positions; it becomes the
+/// SOURCE window. Example: Window::openNew(QDir::homePath())
 Window* Window::openNew(const QString& path)
 {
     auto* l = new Window;
@@ -524,6 +554,7 @@ Window* Window::openNew(const QString& path)
 
 // ------------------------------------------------------------------ source / destination
 
+/// Activating the window makes it the SOURCE (markActive); dialogs and floating bars don't count.
 bool Window::event(QEvent* e)
 {
     const bool r = QMainWindow::event(e);
@@ -532,6 +563,7 @@ bool Window::event(QEvent* e)
     return r;
 }
 
+/// makes this window the SOURCE (called when the window is activated)
 void Window::markActive()
 {
     s_mru.removeOne(this);
@@ -540,6 +572,8 @@ void Window::markActive()
     updateAllRoles();
 }
 
+/// Whether this window is the SOURCE (activated last), the DEST (activated before, unless the SOURCE window
+/// is in dual layout and has its destination inside) or neither.
 Window::Role Window::role() const
 {
     Window* src = s_mru.value(0, nullptr);
@@ -550,12 +584,14 @@ Window::Role Window::role() const
     return NoRole;
 }
 
+/// the title template, with the administrator note in front
 void Window::updateWindowTitle()
 {
     const QString t = expandTitle(titleTemplate());
     setWindowTitle(AdminMode::active() ? tr("[Administrator %1] %2").arg(AdminMode::remainingText(), t) : t);
 }
 
+/// the administrator mode note ("Administrator: 5 min left") and the title
 void Window::updateAdminNote()
 {
     const bool on = AdminMode::active();
@@ -569,6 +605,7 @@ void Window::updateAdminNote()
     updateWindowTitle();
 }
 
+/// Shows the window's role (SOURCE / DEST, code {ls}) in both status bars and the title.
 void Window::updateRole()
 {
     // {ls} in the status bars (and the title) shows SOURCE / DEST
@@ -576,15 +613,19 @@ void Window::updateRole()
     updateWindowTitle();
 }
 
+/// updateRole for every window; the folder tree follows the SOURCE.
 void Window::updateAllRoles()
 {
     for (Window* l : std::as_const(s_all)) l->updateRole();
     FolderTreeWindow::sourceChanged();   // the folder tree follows the SOURCE
 }
 
+/// The current tab of the active side (nullptr without one).
 FolderTab* Window::currentTab() const { return currentTab(m_activeSide); }
+/// The current tab of side 0 (left) or 1 (right).
 FolderTab* Window::currentTab(int side) const { return qobject_cast<FolderTab*>(tabs(side)->currentWidget()); }
 
+/// The side a tab is on: 0 (left), 1 (right), -1 when it is not a tab of this window.
 int Window::sideOf(const FolderTab* t) const
 {
     for (int side = 0; side < 2; ++side)
@@ -592,6 +633,7 @@ int Window::sideOf(const FolderTab* t) const
     return -1;
 }
 
+/// Every tab of the window, the left side's first.
 QList<FolderTab*> Window::allTabs() const
 {
     QList<FolderTab*> out;
@@ -601,12 +643,15 @@ QList<FolderTab*> Window::allTabs() const
     return out;
 }
 
+/// Shows or hides the right side (its tabs and status bar).
 void Window::showSide1(bool on)
 {
     m_sides[1]->setVisible(on);
     m_side[1].column->setVisible(on);
 }
 
+/// Dual layout on (two sides; an empty right side gets a tab at the left one's folder) or off (the right
+/// side's tabs are kept, hidden, for the next time).
 void Window::setDual(bool on)
 {
     if (on == m_dual) { if (on) showSide1(true); return; }
@@ -625,6 +670,7 @@ void Window::setDual(bool on)
     updateAllRoles();   // other windows' SOURCE/DEST labels depend on the layout
 }
 
+/// Makes side 0 or 1 the active one (SOURCE pane, coloured path field); 1 only in dual layout.
 void Window::setActiveSide(int side)
 {
     side = (side == 1 && m_dual) ? 1 : 0;
@@ -635,7 +681,7 @@ void Window::setActiveSide(int side)
     syncCheckedActions();
 }
 
-// The current tab of the active side has the "active" path field; every other one the inactive look.
+/// The current tab of the active side gets the "active" path field; every other one the inactive look.
 void Window::updateActiveMarks()
 {
     for (int side = 0; side < 2; ++side) {
@@ -646,6 +692,7 @@ void Window::updateActiveMarks()
     }
 }
 
+/// Closes tab i of side (a locked tab only shows a message); the last tab of the window closes the window.
 void Window::closeTabAt(int side, int i)
 {
     auto* t = qobject_cast<FolderTab*>(m_sides[side]->widget(i));
@@ -662,6 +709,8 @@ void Window::closeTabAt(int side, int i)
     updateStatus();   // {tabs} in the title
 }
 
+/// A side lost its last tab: the right side's tabs move left if the left one is empty; with no tab left the
+/// window closes, else dual layout goes off.
 void Window::sideEmptied(int side)
 {
     if (side == 0) {   // the right side's tabs move over (also hidden ones): the window keeps one side
@@ -681,6 +730,8 @@ void Window::sideEmptied(int side)
     if (m_dual) setDual(false);
 }
 
+/// Moves tab t to the other side of this window (at index, -1 = the end) and makes that side active. False
+/// when it can't: not a tab here, the same side, no dual layout, or the left side's last tab.
 bool Window::moveTabToSide(FolderTab* t, int side, int index)
 {
     const int from = sideOf(t);
@@ -693,8 +744,11 @@ bool Window::moveTabToSide(FolderTab* t, int side, int index)
     if (m_sides[from]->count() == 0) sideEmptied(from);
     return true;
 }
+/// The pane file operations take their files from: the current tab of the active side (nullptr without one).
 FilePane* Window::source() const { auto* t = currentTab(); return t ? t->source() : nullptr; }
 
+/// Where file operations put them: the other side in dual layout, else the DEST window's source pane; nullptr
+/// when there is none.
 FilePane* Window::dest() const
 {
     if (!currentTab()) return nullptr;
@@ -709,12 +763,14 @@ FilePane* Window::dest() const
 
 // ------------------------------------------------------------------ tabs, actions, toolbars
 
+/// A new tab at path on side (-1 = the active side), made current. Example: window->newTab("D:/", 1)
 void Window::newTab(const QString& path, int side)
 {
     adoptTab(new FolderTab(path, m_showHidden), -1, side);
 }
 
-// Puts an existing tab (new, or taken from another window or side) into a side and makes it current there.
+/// Puts an existing tab (new, or taken from another window or side) into side (-1 = the active one) at index
+/// (-1 = the end), connects it to the window and makes it current there.
 void Window::adoptTab(FolderTab* t, int index, int side)
 {
     if (side < 0) side = m_activeSide;
@@ -757,7 +813,8 @@ void Window::adoptTab(FolderTab* t, int index, int side)
 
 // ------------------------------------------------------------------ moving tabs between windows
 
-// Takes the tab out of this window without deleting it; the window closes if that was its last tab.
+/// Takes the tab out of this window without deleting it (the caller owns it then); the window closes if that
+/// was its last tab. nullptr when t is not a tab of this window.
 FolderTab* Window::releaseTab(FolderTab* t)
 {
     const int side = sideOf(t);
@@ -771,6 +828,7 @@ FolderTab* Window::releaseTab(FolderTab* t)
     return t;
 }
 
+/// Moves tab t into window dest (at index, -1 = the end), which becomes the SOURCE; drag & drop between windows.
 bool Window::moveTabTo(FolderTab* t, Window* dest, int index)
 {
     if (!t || !dest || dest == this || sideOf(t) < 0) return false;
@@ -780,6 +838,8 @@ bool Window::moveTabTo(FolderTab* t, Window* dest, int index)
     return true;
 }
 
+/// Moves tab t into a new window of its own near globalPos (a tab dropped outside every window); nullptr for
+/// a window's only tab.
 Window* Window::detachTab(FolderTab* t, const QPoint& globalPos)
 {
     if (!t || sideOf(t) < 0 || allTabs().size() < 2) return nullptr;   // a lone tab: nothing to detach
@@ -799,7 +859,8 @@ Window* Window::detachTab(FolderTab* t, const QPoint& globalPos)
     return l;
 }
 
-// The tab is only identified by its address; it is used only if it really is a tab of an open window.
+/// The tab a tab drag carries (and its window in *owner); nullptr when the data is no tab of an open window.
+/// The tab is only identified by its address, so it is used only if it really is a tab of an open window.
 static FolderTab* tabFromMime(const QMimeData* m, Window** owner)
 {
     if (!m || !m->hasFormat(QLatin1String(WindowTabBar::kMime))) return nullptr;
@@ -813,6 +874,7 @@ static FolderTab* tabFromMime(const QMimeData* m, Window** owner)
     return nullptr;
 }
 
+/// The drag data of a tab (its address, read back by tabFromMime).
 QMimeData* Window::tabMimeData(FolderTab* t)
 {
     auto* m = new QMimeData;
@@ -820,6 +882,7 @@ QMimeData* Window::tabMimeData(FolderTab* t)
     return m;
 }
 
+/// Drags tab index of side, with a picture of it; dropped where no window takes it, it becomes a window of its own.
 void Window::startTabDrag(int side, int index)
 {
     auto* t = qobject_cast<FolderTab*>(m_sides[side]->widget(index));
@@ -837,6 +900,7 @@ void Window::startTabDrag(int side, int index)
         detachTab(tab, QCursor::pos());
 }
 
+/// Accepts a dragged tab (as a move); other drags as usual.
 void Window::dragEnterEvent(QDragEnterEvent* e)
 {
     Window* from = nullptr;
@@ -844,12 +908,15 @@ void Window::dragEnterEvent(QDragEnterEvent* e)
     QMainWindow::dragEnterEvent(e);
 }
 
+/// Accepts a dragged tab anywhere over the window.
 void Window::dragMoveEvent(QDragMoveEvent* e)
 {
     if (e->mimeData()->hasFormat(QLatin1String(WindowTabBar::kMime))) { e->setDropAction(Qt::MoveAction); e->accept(); return; }
     QMainWindow::dragMoveEvent(e);
 }
 
+/// A tab dropped on the window: onto the side under the mouse, at the tab row position or at the end; from
+/// another window it moves over, from this one to the other side.
 void Window::dropEvent(QDropEvent* e)
 {
     Window* from = nullptr;
@@ -878,14 +945,18 @@ void Window::dropEvent(QDropEvent* e)
     }
 }
 
+/// Back, forward and the other extra mouse buttons on the window's own surface (bars, tab row) run the
+/// "empty" mouse action of the source pane.
 void Window::mousePressEvent(QMouseEvent* e)
 {
-    // back/forward (and the other extra buttons) anywhere on the window's own surface: toolbars, tab row
-    const QString b = FilePane::buttonName(e->button());
+    // back/forward (and the other extra buttons) anywhere on the window's own surface: toolbars, tab row.
+    // Not the right button: the folder's menu belongs to the file display; here contextMenuEvent decides.
+    const QString b = e->button() == Qt::RightButton ? QString() : FilePane::buttonName(e->button());
     if (!b.isEmpty() && source() && source()->runMouseAction("empty", b)) { e->accept(); return; }
     QMainWindow::mousePressEvent(e);
 }
 
+/// A mouse button on a tab: runs the "tab" mouse action configured for button on that tab (Preferences > Mouse).
 void Window::onTabMouse(int side, int index, const QString& button)
 {
     const DisplayConfig::Action a = DisplayConfig::load().mouseAction("tab", button);
@@ -895,12 +966,14 @@ void Window::onTabMouse(int side, int index, const QString& button)
     runCommand(a.command, a.args);
 }
 
+/// Closes the current tab of the active side.
 void Window::closeCurrentTab()
 {
     const int i = tabs()->currentIndex();
     if (i >= 0) closeTabAt(m_activeSide, i);
 }
 
+/// Shows hidden files (on) or not in every tab of the window.
 void Window::setShowHidden(bool on)
 {
     m_showHidden = on;
@@ -908,14 +981,18 @@ void Window::setShowHidden(bool on)
     syncCheckedActions();   // the View menu entry follows, also when Preferences changed it
 }
 
+/// Shows text in the active side's status bar for ms milliseconds. Example: window->showMessage(tr("Saved"))
 void Window::showMessage(const QString& text, int ms) { statusBarOf()->showMessage(text, ms); }   // the active side's
 
+/// Keeps a toolbar or menu action of this window (deleted when the bars are rebuilt); its key works even when
+/// it only lives in a popup menu.
 void Window::registerAction(QAction* a)
 {
     m_actions << a;
     addAction(a);   // makes shortcuts work even for actions that only live in popup menus
 }
 
+/// Gives action a the key sequence, unless an action of this window has that key already (the first one wins).
 void Window::claimShortcut(QAction* a, const QString& sequence)
 {
     // The same command can appear in several bars; only the first gets the shortcut.
@@ -925,6 +1002,7 @@ void Window::claimShortcut(QAction* a, const QString& sequence)
     a->setShortcutContext(Qt::WindowShortcut);
 }
 
+/// Builds this window's toolbars again from the configuration, keeping their positions.
 void Window::reloadToolbars()
 {
     const QByteArray state = saveState();
@@ -950,6 +1028,8 @@ void Window::reloadToolbars()
 
 struct SpaceInfo { qint64 avail = -1, total = 0; QString root, label, fs; };
 
+/// Looks up the free space of the disk holding path on a worker thread (statfs can block on network mounts),
+/// then shows it in side's status bar; an older answer is dropped.
 void Window::requestFreeSpace(int side, const QString& path)
 {
     Side& sd = m_side[side];
@@ -987,6 +1067,7 @@ void Window::requestFreeSpace(int side, const QString& path)
         });
 }
 
+/// Shows or hides the preview pane; shown, it shows the focused item at once.
 void Window::setPreviewVisible(bool on)
 {
     m_previewDock->setVisible(on);
@@ -995,6 +1076,7 @@ void Window::setPreviewVisible(bool on)
     }
 }
 
+/// The preview pane shows the source pane's focused item (its folder when nothing is focused); hidden: nothing.
 void Window::updatePreview()
 {
     if (!m_previewDock || m_previewDock->isHidden()) return;
@@ -1004,6 +1086,7 @@ void Window::updatePreview()
     m_preview->showPath(item.isEmpty() ? p->path() : item);
 }
 
+/// Fills side's status bar; its free space is looked up again when the folder changed or after 10 seconds.
 void Window::updateSideStatus(int side)
 {
     Side& s = m_side[side];
@@ -1016,6 +1099,8 @@ void Window::updateSideStatus(int side)
         requestFreeSpace(side, p->path());
 }
 
+/// Updates everything that follows the source pane: preview, status bars, find folder, title, checked
+/// buttons, roles.
 void Window::updateStatus()
 {
     updatePreview();
@@ -1030,6 +1115,8 @@ void Window::updateStatus()
     updateAllRoles();   // the layout (single/dual) of this window decides which other window shows DEST
 }
 
+/// Closing the window: unsaved preview text is asked about first, closing the last window while jobs run
+/// asks too; the window size, bar positions and the session are saved (not right after Reset Configuration).
 void Window::closeEvent(QCloseEvent* e)
 {
     // a text being edited in the preview: Save / Discard / Keep Editing (= the window stays)

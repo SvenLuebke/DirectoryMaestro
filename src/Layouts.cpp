@@ -1,4 +1,5 @@
 #include "SettingsSets.h"
+#include "UtilsJson.h"
 #include "Layouts.h"
 #include "SingleWindow.h"
 #include "CommandRegistry.h"
@@ -29,7 +30,6 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QScreen>
 #include <QToolBar>
 #include <QVBoxLayout>
@@ -50,22 +50,6 @@ bool isValidName(const QString& name)
     return SettingsSets::isValidName(name) && !name.trimmed().startsWith('.');
 }
 
-static QJsonObject readJson(const QString& file)
-{
-    QFile f(file);
-    if (!f.open(QIODevice::ReadOnly)) return {};
-    return QJsonDocument::fromJson(f.readAll()).object();
-}
-
-static bool writeJson(const QString& file, const QJsonObject& o)
-{
-    QDir().mkpath(QFileInfo(file).absolutePath());
-    QSaveFile f(file);
-    if (!f.open(QIODevice::WriteOnly)) return false;
-    f.write(QJsonDocument(o).toJson(QJsonDocument::Indented));
-    return f.commit();
-}
-
 static QStringList folderNames()
 {
     QStringList out;
@@ -79,7 +63,7 @@ static QStringList folderNames()
 static void migrateLegacy()
 {
     if (!QFileInfo::exists(legacyFile())) return;
-    const QJsonObject all = readJson(legacyFile()).value("layouts").toObject();
+    const QJsonObject all = UtilsJson::read(legacyFile()).value("layouts").toObject();
     bool ok = true;
     for (auto it = all.begin(); it != all.end(); ++it) {
         QString name = it.key().trimmed();
@@ -87,7 +71,7 @@ static void migrateLegacy()
         name.replace(bad, QStringLiteral("_"));
         while (name.startsWith('.')) name.remove(0, 1);
         if (!isValidName(name) || QFileInfo(folderOf(name)).isDir()) continue;
-        ok = writeJson(folderOf(name) + '/' + kLayoutFile, it.value().toObject()) && ok;
+        ok = UtilsJson::write(folderOf(name) + '/' + kLayoutFile, it.value().toObject()) && ok;
     }
     if (!ok) return;   // tried again next time
     QFile::remove(legacyFile() + ".bak");
@@ -119,7 +103,7 @@ static QString existing(const QString& name)   // the folder's own spelling, "" 
 QJsonObject get(const QString& name)
 {
     const QString n = existing(name);
-    return n.isEmpty() ? QJsonObject() : readJson(folderOf(n) + '/' + kLayoutFile);
+    return n.isEmpty() ? QJsonObject() : UtilsJson::read(folderOf(n) + '/' + kLayoutFile);
 }
 
 bool hasSettings(const QString& name)
@@ -135,12 +119,12 @@ bool save(const QString& name, const QJsonObject& layout)
     const QString old = existing(name);
     const QString cur = current();
     if (!old.isEmpty() && old == cur)   // the selected one: its settings files are already there
-        return writeJson(folderOf(old) + '/' + kLayoutFile, layout);
+        return UtilsJson::write(folderOf(old) + '/' + kLayoutFile, layout);
     // a copy of the current settings files with the window, written next to it first: a failed save
     // never leaves half a layout behind
     const QString tmp = folder() + QStringLiteral("/.saving");
     QDir(tmp).removeRecursively();
-    bool ok = writeJson(tmp + '/' + kLayoutFile, layout);
+    bool ok = UtilsJson::write(tmp + '/' + kLayoutFile, layout);
     ok = ToolbarBuilder::saveConfigTo(tmp, ToolbarBuilder::loadConfig()) && ok;
     if (!ok) { QDir(tmp).removeRecursively(); return false; }
     const QString target = folderOf(old.isEmpty() ? name : old);
@@ -352,7 +336,7 @@ bool load(Window* l, const QString& name, bool newWindow)
     // before the window state places them
     ToolbarBuilder::setCurrentLayout(n);
     applyChangedConfig(true);
-    apply(target, readJson(folderOf(n) + '/' + kLayoutFile));
+    apply(target, UtilsJson::read(folderOf(n) + '/' + kLayoutFile));
     target->showMessage(QObject::tr("Layout \"%1\"").arg(n));
     return true;
 }
@@ -361,18 +345,12 @@ QString sessionFile() { return ToolbarBuilder::configDir() + QStringLiteral("/se
 
 void saveSession(Window* l)
 {
-    QDir().mkpath(ToolbarBuilder::configDir());
-    QSaveFile f(sessionFile());
-    if (!f.open(QIODevice::WriteOnly)) return;
-    f.write(QJsonDocument(capture(l, true)).toJson());
-    f.commit();
+    UtilsJson::write(sessionFile(), capture(l, true));
 }
 
 bool restoreSession(Window* l)
 {
-    QFile f(sessionFile());
-    if (!f.open(QIODevice::ReadOnly)) return false;
-    const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+    const QJsonObject o = UtilsJson::read(sessionFile());
     if (o.value("tabs").toArray().isEmpty()) return false;
     apply(l, o);
     return true;

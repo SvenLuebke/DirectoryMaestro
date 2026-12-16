@@ -13,6 +13,8 @@
 #include "Icons.h"
 #include "Window.h"
 #include "FindPanel.h"
+#include "FileIconView.h"
+#include "FileView.h"
 #include "FindResults.h"
 #include "Scripting.h"
 #include "Layouts.h"
@@ -46,37 +48,41 @@
 #include <algorithm>
 #include <QUrl>
 
+/// The one registry of the program. Example: CommandRegistry::instance().find("nav.up")
 CommandRegistry& CommandRegistry::instance()
 {
     static CommandRegistry r;
     return r;
 }
 
+/// The command with exactly this id; nullptr if there is none. Example: find("file.copy")->text
 const Command* CommandRegistry::find(const QString& id) const
 {
     auto it = m_cmds.constFind(id);
     return it == m_cmds.constEnd() ? nullptr : &it.value();
 }
 
-// What may follow a command's name on its line (CommandList.h): the main value comes right after the name
-// ("nav.goto D:\Projects"), switches are single words ("Go D:\Projects NEWTAB"), anything else is NAME=value
-// ("view.sortBy size order=descending").
+/// What may follow a command's name on its line (CommandList.h): the main value comes right after the name
+/// ("nav.goto D:\Projects"), switches are single words ("Go D:\Projects NEWTAB"), anything else is NAME=value
+/// ("view.sortBy size order=descending").
 static CommandArgs specOf(const QString& id)
 {
     const Command* c = CommandRegistry::instance().find(id);
     return c ? c->args : CommandArgs();
 }
 
+/// Whether id names an internal command (Copy, Go, Select, ...: no dot in the id, see InternalCommands.h).
+/// Example: isInternalId("Copy") is true, isInternalId("file.copy") false
 static bool isInternalId(const QString& id) { return !id.contains(u'.'); }
 
-// "a=b" is NAME=value only when the part before = is a plain word (paths and URLs with = are values)
+/// "a=b" is NAME=value only when the part before = is a plain word (paths and URLs with = are values)
 static bool isAssignment(const QString& word)
 {
     static const QRegularExpression re(QStringLiteral("^[A-Za-z_][A-Za-z0-9_]*="));
     return re.match(word).hasMatch();
 }
 
-// typed values for the dotted commands: true/false, whole numbers, {"json": "object"}
+/// typed values for the dotted commands: true/false, whole numbers, {"json": "object"}
 static QVariant typedValue(const QString& v)
 {
     if (v == QLatin1String("true")) return true;
@@ -90,6 +96,11 @@ static QVariant typedValue(const QString& v)
     return v;
 }
 
+/// One-line command: "Copy MOVE TO=\"D:\\My Files\"" -> id "Copy", {"move": true, "to": "D:\\My Files"}.
+/// The value right after the name is the command's main argument ("nav.goto D:\\Projects" -> {"path": ...},
+/// "item.run notepad.exe {path}"); known switches stay switches. Switches of internal commands become lower-case keys;
+/// the id is found case-insensitively. False if no such command.
+/// Example: QString id; QVariantMap a; parseLine("nav.goto D:\\Projects", &id, &a)
 bool CommandRegistry::parseLine(const QString& line, QString* id, QVariantMap* args)
 {
     // split on blanks outside quotes; quotes are removed (Windows paths keep their backslashes).
@@ -150,12 +161,16 @@ bool CommandRegistry::parseLine(const QString& line, QString* id, QVariantMap* a
     return true;
 }
 
+/// An example of what may follow the name, for the editors' hints ("" for commands without arguments).
+/// Example: argumentExample("nav.goto") == "D:\\Projects SELECT=D:\\Projects\\readme.txt"
 QString CommandRegistry::argumentExample(const QString& id)
 {
     const QString e = specOf(id).example;   // what follows the name; the name is written in front
     return e.isEmpty() ? e : id + u' ' + e;
 }
 
+/// Adds (or replaces) a command; its run function is wrapped so its path arguments are tidied first
+/// (see normalizePathArgs). Used by registerBuiltins and for the script files (Scripting.cpp).
 void CommandRegistry::add(Command c)
 {
     if (c.run) {
@@ -165,6 +180,10 @@ void CommandRegistry::add(Command c)
     m_cmds.insert(c.id, std::move(c));
 }
 
+/// On Windows paths may be typed the usual way, `C:\blub\blubba\huiboo`: the arguments that hold paths
+/// (path, dir, to, workdir, in, file, files) get Qt's form with / ("C:" -> "C:/"). Remote URLs and
+/// values with {placeholders} stay as they are. Elsewhere (\ is a normal character) nothing changes.
+/// Returns args with those values tidied. Example: {"path": "C:\\Temp"} -> {"path": "C:/Temp"}
 QVariantMap CommandRegistry::normalizePathArgs(const QVariantMap& args)
 {
 #ifdef Q_OS_WIN
@@ -196,22 +215,27 @@ QVariantMap CommandRegistry::normalizePathArgs(const QVariantMap& args)
 #endif
 }
 
+/// The argument written right after the name ("" for none). Example: mainArgument("nav.goto") == "path"
 QString CommandRegistry::mainArgument(const QString& id)
 {
     return specOf(id).main;
 }
 
+/// What may follow the name besides the main value: on/off switches ("newtab") and NAME=value
+/// arguments ("order"), as parseLine spells them; proposed while a command is typed
+/// the on/off switches, e.g. {"newtab"}
 QStringList CommandRegistry::switchesOf(const QString& id)
 {
     return specOf(id).switches;
 }
 
+/// the NAME=value arguments, e.g. {"order"}
 QStringList CommandRegistry::keysOf(const QString& id)
 {
     return specOf(id).keys;
 }
 
-// a value as one word of a command line: quoted where it has blanks, an =, or could be read as a switch
+/// a value as one word of a command line: quoted where it has blanks, an =, or could be read as a switch
 static QString lineWord(const QString& v, const QStringList& switches)
 {
     const bool needs = v.isEmpty() || v.contains(u' ') || v.contains(u'\t') || isAssignment(v)
@@ -219,6 +243,8 @@ static QString lineWord(const QString& v, const QStringList& switches)
     return needs ? u'"' + v + u'"' : v;
 }
 
+/// The other way: "nav.goto D:\\Projects" for nav.goto {"path": "D:\\Projects"} (what parseLine reads back).
+/// Arguments that cannot be written on one line (objects, values with quotes) go to *notShown.
 QString CommandRegistry::formatLine(const QString& id, const QVariantMap& args, QVariantMap* notShown)
 {
     const CommandArgs spec = specOf(id);
@@ -253,9 +279,9 @@ QString CommandRegistry::formatLine(const QString& id, const QVariantMap& args, 
     return out.join(u' ');
 }
 
-// Blanks out // and /* */ comments, keeping every line break so line numbers stay as typed.
-// A comment starts only at the start of a line or after a blank, and never inside quotes, so
-// "sftp://host" and PATTERN=a/*.txt stay as they are. *unclosedAt = line of a /* without */ (0: none).
+/// Blanks out `//` and `/* */` comments, keeping every line break so line numbers stay as typed.
+/// A comment starts only at the start of a line or after a blank, and never inside quotes, so
+/// `"sftp://host"` and `PATTERN=a/*.txt` stay as they are. *unclosedAt = line of a block comment that is not closed (0: none).
 static QString stripComments(const QString& text, int* unclosedAt)
 {
     QString out;
@@ -284,6 +310,8 @@ static QString stripComments(const QString& text, int* unclosedAt)
     return out;
 }
 
+/// Whether text is a function: several lines, or one line with a comment (run through parseFunction
+/// rather than parseLine). Example: isFunction("nav.up\nnav.up") is true
 bool CommandRegistry::isFunction(const QString& text)
 {
     if (text.contains(u'\n')) return true;
@@ -292,6 +320,8 @@ bool CommandRegistry::isFunction(const QString& text)
     return stripComments(text, &unclosed) != text;
 }
 
+/// False (and *error = "Line 2: unknown command: ...") if any line names no command, or none is left.
+/// Otherwise true with the lines in *lines. Example: QList<FunctionLine> f; parseFunction("nav.up\nview.refresh", &f)
 bool CommandRegistry::parseFunction(const QString& text, QList<FunctionLine>* lines, QString* error)
 {
     QList<FunctionLine> out;
@@ -324,6 +354,8 @@ bool CommandRegistry::parseFunction(const QString& text, QList<FunctionLine>* li
     return true;
 }
 
+/// The command a button for `text` takes its name and icon from: the command itself, or the first
+/// line of a function / one-line command. Null if there is none (or any line is unknown; see *error).
 const Command* CommandRegistry::leadCommand(const QString& text, QString* error)
 {
     if (const Command* c = instance().find(text)) return c;
@@ -332,6 +364,9 @@ const Command* CommandRegistry::leadCommand(const QString& text, QString* error)
     return instance().find(lines.first().id);
 }
 
+/// Environment variables in a text: %NAME% on Windows, $NAME and ${NAME} on Linux/macOS; one not set stays
+/// as typed. runFunction applies it to all argument values (before the selection codes), so every command,
+/// program and function line gets it. Example: expandEnvironment("%TEMP%\\x") == "C:\\Users\\me\\AppData\\Local\\Temp\\x"
 QString CommandRegistry::expandEnvironment(const QString& text)
 {
 #ifdef Q_OS_WIN
@@ -355,7 +390,7 @@ QString CommandRegistry::expandEnvironment(const QString& text)
     return out;
 }
 
-// every text value of the arguments (also in lists and maps); the switches' names stay
+/// every text value of the arguments (also in lists and maps); the switches' names stay
 static QVariant expandEnvValue(const QVariant& v)
 {
     if (v.typeId() == QMetaType::QString) return CommandRegistry::expandEnvironment(v.toString());
@@ -377,6 +412,8 @@ static QVariant expandEnvValue(const QVariant& v)
     return v;
 }
 
+/// Runs the lines in order in window l (selection codes and environment variables filled first; a
+/// required code with nothing selected runs nothing); stops early if the window goes away (e.g. "Close").
 void CommandRegistry::runFunction(Window* l, const QList<FunctionLine>& lines)
 {
     QPointer<Window> guard(l);
@@ -399,12 +436,13 @@ void CommandRegistry::runFunction(Window* l, const QList<FunctionLine>& lines)
 // ------------------------------------------------------------------ external programs
 
 static std::function<void(const QString&, const QStringList&, const QString&)> g_externalHook;
+/// tests: programs go here instead of being started
 void CommandRegistry::setExternalHook(std::function<void(const QString&, const QStringList&, const QString&)> hook)
 {
     g_externalHook = std::move(hook);
 }
 
-// the program word of a line ("quoted" when it has blanks) and what follows it
+/// the program word of a line ("quoted" when it has blanks) and what follows it
 static bool splitProgram(const QString& line, QString* word, QString* rest)
 {
     QString t = line.trimmed();
@@ -424,6 +462,7 @@ static bool splitProgram(const QString& line, QString* word, QString* rest)
     return !word->isEmpty();
 }
 
+/// Whether line is such a program line; the program found goes to *program. Example: isExternalLine("notepad.exe {f}")
 bool CommandRegistry::isExternalLine(const QString& line, QString* program)
 {
     QString word, rest;
@@ -440,6 +479,7 @@ bool CommandRegistry::isExternalLine(const QString& line, QString* program)
     return true;
 }
 
+/// the program of the first line if it is one, else ""
 QString CommandRegistry::externalProgram(const QString& text)
 {
     QString program;
@@ -451,6 +491,7 @@ QString CommandRegistry::externalProgram(const QString& text)
     return isExternalLine(first, &program) ? program : QString();
 }
 
+/// Runs it as the command item.exec {"line": ...} does (parseFunction makes such lines item.exec)
 void CommandRegistry::runExternal(Window* l, const QString& line)
 {
     QString program, word, rest;
@@ -480,20 +521,24 @@ void CommandRegistry::runExternal(Window* l, const QString& line)
 
 // ------------------------------------------------------------------ selection codes {f} {F!} {d?} ...
 
+/// The pattern of a selection code: the letter (f F d D o O) and an optional ! or ?. Example: matches "{F!}"
 static const QRegularExpression& selectionCodeRe()
 {
     static const QRegularExpression re(QStringLiteral("\\{([fFdDoO])([!?]?)\\}"));
     return re;
 }
 
-// argument values that hold program text, not paths: left alone
+/// argument values that hold program text, not paths: left alone
 static bool isScriptKey(const QString& key)
 {
     return key == QLatin1String("code") || key == QLatin1String("script") || key == QLatin1String("source");
 }
 
+/// Whether text (or any argument value) holds a selection code. Example: hasSelectionCodes("copy {F!}") is true
 bool CommandRegistry::hasSelectionCodes(const QString& text) { return text.contains(selectionCodeRe()); }
 
+/// Every selection code with its description (translated), the required ones (like {f!}) first, then the
+/// optional ones (like {f?}): the one list the editors' code menu and the proposals while typing are made from.
 QList<CommandRegistry::SelectionCode> CommandRegistry::selectionCodes()
 {
     static const char* const codes[][2] = {
@@ -516,6 +561,8 @@ QList<CommandRegistry::SelectionCode> CommandRegistry::selectionCodes()
     return out;
 }
 
+/// Whether any argument value (or an item of a list value) holds a selection code; script text ("code",
+/// "script", "source") is not looked at. Example: hasSelectionCodes({{"to", "{d!}"}}) is true
 bool CommandRegistry::hasSelectionCodes(const QVariantMap& args)
 {
     for (auto it = args.cbegin(); it != args.cend(); ++it) {
@@ -529,6 +576,7 @@ bool CommandRegistry::hasSelectionCodes(const QVariantMap& args)
     return false;
 }
 
+/// The source pane's selection of window l (or the focused item when nothing is selected); empty without a pane.
 CommandRegistry::Picked CommandRegistry::picked(Window* l)
 {
     Picked p;
@@ -540,8 +588,8 @@ CommandRegistry::Picked CommandRegistry::picked(Window* l)
     return p;
 }
 
-// what a code's letter stands for: f files, d folders, o both; lower case the first one (the focused
-// item when it is of that kind), upper case all of them
+/// what a code's letter stands for: f files, d folders, o both; lower case the first one (the focused
+/// item when it is of that kind), upper case all of them
 static QStringList pathsFor(QChar letter, const CommandRegistry::Picked& p)
 {
     const char16_t kind = letter.toLower().unicode();
@@ -552,9 +600,13 @@ static QStringList pathsFor(QChar letter, const CommandRegistry::Picked& p)
     return {of.contains(p.focused) ? p.focused : of.first()};
 }
 
+/// A path as written into a command line: local paths with the system's separators, sftp:// URLs as they are.
 static QString shownPath(const QString& path) { return Remote::isRemote(path) ? path : QDir::toNativeSeparators(path); }
+/// s in quotes when it holds a blank or tab, else as it is. Example: quotedIfBlank("My Files") == "\"My Files\""
 static QString quotedIfBlank(const QString& s) { return s.contains(u' ') || s.contains(u'\t') ? u'"' + s + u'"' : s; }
 
+/// The message when a required code has nothing to stand for, by its letter (file, folder, either; translated).
+/// Example: missingText("{f!}") == "Select a file first: the command needs one ({f!})."
 static QString missingText(const QString& code)
 {
     const QChar k = code.at(1).toLower();
@@ -563,6 +615,8 @@ static QString missingText(const QString& code)
     return QObject::tr("Select a file or folder first: the command needs one (%1).").arg(code);
 }
 
+/// Fills the codes in *text from p (quote: paths with blanks get quotes, for command lines).
+/// False and *error when a required code has nothing to stand for (then *text is unchanged).
 bool CommandRegistry::expandSelectionCodes(QString* text, const Picked& p, bool quote, QString* error)
 {
     QString out;
@@ -586,6 +640,7 @@ bool CommandRegistry::expandSelectionCodes(QString* text, const Picked& p, bool 
     return true;
 }
 
+/// The same for each argument value; a value that is exactly {F}, {D} or {O} becomes a list.
 bool CommandRegistry::expandSelectionCodes(QVariantMap* args, const Picked& p, QString* error)
 {
     // a value that is only one code: the path itself (no quotes), and a list for {F} {D} {O}
@@ -628,6 +683,7 @@ bool CommandRegistry::expandSelectionCodes(QVariantMap* args, const Picked& p, Q
     return true;
 }
 
+/// Every line; false (and *error) if a required code has nothing to stand for (nothing may run then)
 bool CommandRegistry::expandSelectionCodes(QList<FunctionLine>* lines, Window* l, QString* error)
 {
     bool any = false;
@@ -646,6 +702,7 @@ bool CommandRegistry::expandSelectionCodes(QList<FunctionLine>* lines, Window* l
     return true;
 }
 
+/// Every command, sorted by id (the editors' command lists).
 QList<const Command*> CommandRegistry::all() const
 {
     QList<const Command*> v;
@@ -654,6 +711,9 @@ QList<const Command*> CommandRegistry::all() const
     return v;
 }
 
+/// Creates the QAction of a button or menu entry for window: id is a command id, a one-line command,
+/// a function or a program line; text and icon come from the command unless overridden. The action is
+/// owned by window. Example: createAction("nav.up", {}, window)
 QAction* CommandRegistry::createAction(const QString& id, const QVariantMap& args, Window* l,
                                        const QString& textOverride, const QString& iconOverride)
 {
@@ -728,33 +788,39 @@ QAction* CommandRegistry::createAction(const QString& id, const QVariantMap& arg
 // ------------------------------------------------------------------ command handlers (see CommandList.h)
 
 // --- application / window / tabs ---
-// every window closes; then Directory Maestro ends, also when it would keep running in the tray
+/// app.quit: closes every window, then Directory Maestro ends (also when it would keep running in the tray).
 void CmdRun::AppQuit(Window*, Args)
 {
     Tray::quit();
 }
 
+/// window.new: opens a new window at the source pane's folder (the home folder without one).
 void CmdRun::WindowNew(Window* l, Args)
 {
     Window::openNew(l->source() ? l->source()->path() : QDir::homePath());
 }
 
+/// window.close: closes window l.
 void CmdRun::WindowClose(Window* l, Args)
 {
     l->close();
 }
 
+/// tab.new: a new tab at the source pane's folder (the home folder without one).
 void CmdRun::TabNew(Window* l, Args)
 {
     l->newTab(l->source() ? l->source()->path() : QDir::homePath());
 }
 
+/// tab.close: closes the current tab.
 void CmdRun::TabClose(Window* l, Args)
 {
     l->closeCurrentTab();
 }
 
-// Tab context menu (right-click on a tab makes that tab current first)
+/// tab.rename: names the current tab; asks for the name unless args has "name". Empty or the folder's name:
+/// the tab shows its folder's name again. On the tab's context menu (a right-click makes that tab current first).
+/// Example: tab.rename NAME=Projects
 void CmdRun::TabRename(Window* l, Args a)
 {
     FolderTab* t = l->currentTab();
@@ -771,11 +837,13 @@ void CmdRun::TabRename(Window* l, Args a)
     t->setLabel(name == t->folderName() ? QString() : name);
 }
 
+/// tab.resetName: the current tab shows its folder's name again.
 void CmdRun::TabResetName(Window* l, Args)
 {
     if (FolderTab* t = l->currentTab()) t->setLabel(QString());
 }
 
+/// tab.duplicate: a copy of the current tab (folder and name, not locked) right after it.
 void CmdRun::TabDuplicate(Window* l, Args)
 {
     FolderTab* t = l->currentTab();
@@ -785,6 +853,8 @@ void CmdRun::TabDuplicate(Window* l, Args)
     l->adoptTab(copy, l->tabs()->indexOf(t) + 1);
 }
 
+/// tab.lock: locks the current tab or unlocks it; {"on": true|false} sets it, without it toggles. A locked
+/// tab can't be closed and keeps its folder: going somewhere else from it opens a new tab.
 void CmdRun::TabLock(Window* l, Args a)
 {
     FolderTab* t = l->currentTab();
@@ -792,6 +862,7 @@ void CmdRun::TabLock(Window* l, Args a)
     t->setLocked(a.contains("on") ? a.value("on").toBool() : !t->isLocked());
 }
 
+/// tab.closeOthers: closes every tab but the current one; locked tabs stay.
 void CmdRun::TabCloseOthers(Window* l, Args)
 {
     FolderTab* keep = l->currentTab();
@@ -801,6 +872,7 @@ void CmdRun::TabCloseOthers(Window* l, Args)
     }
 }
 
+/// tab.closeRight: closes the tabs right of the current one; locked tabs stay.
 void CmdRun::TabCloseRight(Window* l, Args)
 {
     const int from = l->tabs()->currentIndex();
@@ -810,6 +882,7 @@ void CmdRun::TabCloseRight(Window* l, Args)
     }
 }
 
+/// tab.contextMenu: shows the current tab's context menu ("tab" in context_menus.json).
 void CmdRun::TabContextMenu(Window* l, Args)
 {
     FolderTab* t = l->currentTab();
@@ -821,76 +894,95 @@ void CmdRun::TabContextMenu(Window* l, Args)
 }
 
 // --- layout ---
+/// layout.single: one pane per tab.
 void CmdRun::LayoutSingle(Window* l, Args)
 {
     l->setDual(false);
 }
 
+/// layout.dual: two panes side by side.
 void CmdRun::LayoutDual(Window* l, Args)
 {
     l->setDual(true);
 }
 
+/// layout.toggleDual: switches between one and two panes.
 void CmdRun::LayoutToggleDual(Window* l, Args)
 {
     l->setDual(!l->isDual());
 }
 
 // --- navigation (always acts on the SOURCE pane) ---
+/// nav.up: the source pane goes to the folder above.
 void CmdRun::NavUp(Window* l, Args)
 {
     if (auto* p = l->source()) p->goUp();
 }
 
+/// nav.back: the source pane goes back in its history.
 void CmdRun::NavBack(Window* l, Args)
 {
     if (auto* p = l->source()) p->goBack();
 }
 
+/// nav.forward: the source pane goes forward in its history.
 void CmdRun::NavForward(Window* l, Args)
 {
     if (auto* p = l->source()) p->goForward();
 }
 
+/// nav.home: the source pane goes to the home folder.
 void CmdRun::NavHome(Window* l, Args)
 {
     if (auto* p = l->source()) p->goTo(QDir::homePath());
 }
 
+/// nav.refresh: the source pane reads its folder again.
 void CmdRun::NavRefresh(Window* l, Args)
 {
     if (auto* p = l->source()) p->refresh();
 }
 
+/// nav.root: the source pane goes to the file system's root folder.
 void CmdRun::NavRoot(Window* l, Args)
 {
     if (auto* p = l->source()) p->goTo(QDir::rootPath());
 }
 
+/// `nav.goto <folder> [SELECT=<item>]`: the item is selected once the folder is read (e.g. "Open Location"
+/// in find results: nav.goto {targetDir} SELECT={target})
 void CmdRun::NavGoto(Window* l, Args a)
 {
-    if (auto* p = l->source()) p->goTo(a.value("path").toString());
+    FilePane* p = l->source();
+    if (!p) return;
+    p->goTo(a.value("path").toString());
+    const QString select = a.value("select").toString();
+    if (!select.isEmpty()) p->selectPath(select);
 }
 
+/// item.open: opens the focused item of the source pane (a folder: goes into it; a file: its application).
 void CmdRun::ItemOpen(Window* l, Args)
 {
     if (auto* p = l->source()) p->openCurrent();
 }
 
-// Right-click menus: Explorer's on Windows, Directory Maestro's own elsewhere (or with args {"native": false}).
+/// item.contextMenu: the right-click menu of the selected items: Explorer's on Windows, Directory Maestro's
+/// own elsewhere or with {"native": false}.
 void CmdRun::ItemContextMenu(Window* l, Args a)
 {
     ContextMenu::showForSelection(l, a.value("native", true).toBool());
 }
 
+/// folder.contextMenu: the right-click menu of the source pane's folder itself (empty space in the list);
+/// Explorer's on Windows, Directory Maestro's own elsewhere or with {"native": false}.
 void CmdRun::FolderContextMenu(Window* l, Args a)
 {
     ContextMenu::showForFolder(l, a.value("native", true).toBool());
 }
 
-// Starts a program for the focused item, e.g. from a file type's mouse button:
-// {"program": "notepad.exe", "arguments": ["{path}"], "workdir": "{dir}"}. Without a program the
-// item opens in its default application. The program runs on its own (not waited for).
+/// Starts a program for the focused item, e.g. from a file type's mouse button:
+/// {"program": "notepad.exe", "arguments": ["{path}"], "workdir": "{dir}"}. Without a program the
+/// item opens in its default application. The program runs on its own (not waited for).
 void CmdRun::ItemRun(Window* l, Args a)
 {
     FilePane* p = l->source();
@@ -913,46 +1005,51 @@ void CmdRun::ItemRun(Window* l, Args a)
         l->showMessage(QObject::tr("Could not start %1").arg(program));
 }
 
-// A program's command line, as typed in a button or a function: "echo.exe {F!}" (see isExternalLine).
-// Selection codes are filled before it runs (runFunction).
+/// A program's command line, as typed in a button or a function: "echo.exe {F!}" (see isExternalLine).
+/// Selection codes are filled before it runs (runFunction).
 void CmdRun::ItemExec(Window* l, Args a)
 {
     CommandRegistry::runExternal(l, a.value("line").toString());
 }
 
+/// item.toggleExpand: in the recursive view opens or closes the focused folder; elsewhere like item.open.
 void CmdRun::ItemToggleExpand(Window* l, Args)
 {
     if (auto* p = l->source()) p->toggleExpandCurrent();
 }
 
 // --- edit / view ---
+/// edit.selectAll: selects every item of the source pane.
 void CmdRun::EditSelectAll(Window* l, Args)
 {
     if (auto* p = l->source()) p->selectAll();
 }
 
+/// edit.invertSelection: selects the items not selected, and unselects the others.
 void CmdRun::EditInvertSelection(Window* l, Args)
 {
     if (auto* p = l->source()) p->invertSelection();
 }
 
+/// view.showHidden: shows hidden files ({"checked": true}) or hides them, in every pane of window l.
 void CmdRun::ViewShowHidden(Window* l, Args a)
 {
     l->setShowHidden(a.value("checked").toBool());
 }
 
+/// view.preview: shows or hides the preview pane; {"checked": true|false} sets it, without it toggles.
 void CmdRun::ViewPreview(Window* l, Args a)
 {
     l->setPreviewVisible(a.contains("checked") ? a.value("checked").toBool() : l->previewDock()->isHidden());
 }
 
-// Window > Folder Tree: a window of its own that follows the SOURCE folder (FolderTreeWindow.h)
+/// Window > Folder Tree: a window of its own that follows the SOURCE folder (FolderTreeWindow.h)
 void CmdRun::ViewFolderTree(Window* l, Args)
 {
     FolderTreeWindow::showWindow(l);
 }
 
-// Settings > Lock Toolbars: no grips, toolbars stay where they are (Preferences > Toolbars too)
+/// Settings > Lock Toolbars: no grips, toolbars stay where they are (Preferences > Toolbars too)
 void CmdRun::ViewLockToolbars(Window*, Args a)
 {
     DisplayConfig c = DisplayConfig::load();
@@ -962,7 +1059,10 @@ void CmdRun::ViewLockToolbars(Window*, Args a)
     Window::applyDisplayToAll(c);
 }
 
-// {"name": "x"} creates it without asking, {"go": true} goes into it afterwards
+/// file.newFolder: a new folder in the source pane's folder (local or SFTP; not in archives or find results).
+/// Asks for the name unless args has "name"; "a\b\c" (or a/b/c) creates the folders inside each other.
+/// {"go": true} goes into it afterwards, else it is selected. Logged, and can be undone.
+/// Example: file.newFolder NAME=Backup GO
 void CmdRun::FileNewFolder(Window* l, Args a)
 {
     FilePane* p = l->source();
@@ -1027,7 +1127,7 @@ void CmdRun::FileNewFolder(Window* l, Args a)
 }
 
 // --- settings ---
-// Opens the folder with setup.json and the toolbar_*.json files (creating them if needed).
+/// Opens the folder with setup.json and the toolbar_*.json files (creating them if needed).
 void CmdRun::SettingsEditToolbars(Window* l, Args)
 {
     const QString path = ToolbarBuilder::ensureUserConfig();
@@ -1035,34 +1135,38 @@ void CmdRun::SettingsEditToolbars(Window* l, Args)
     QDesktopServices::openUrl(QUrl::fromLocalFile(path));
 }
 
-// Deferred with a 0 ms timer: the toolbars/menus that triggered the command are about to be deleted.
+/// Deferred with a 0 ms timer: the toolbars/menus that triggered the command are about to be deleted.
 void CmdRun::SettingsReloadToolbars(Window* l, Args)
 {
     QTimer::singleShot(0, l, [l] { l->reloadToolbars(); });
 }
 
+/// settings.customizeToolbars: opens Customize Toolbars (deferred: the menu that ran it may be rebuilt).
 void CmdRun::SettingsCustomizeToolbars(Window* l, Args)
 {
     QTimer::singleShot(0, l, [l] { l->openToolbarEditor(); });
 }
 
+/// view.recursive: shows the items of all subfolders too ({"checked": true}) or only the folder's own.
 void CmdRun::ViewRecursive(Window* l, Args a)
 {
     if (auto* p = l->source()) p->setRecursive(a.value("checked").toBool());
 }
 
-// Opens the filter bar of the SOURCE pane; args: {"text": "*.txt"} to start with a filter.
+/// Opens the filter bar of the SOURCE pane; args: {"text": "*.txt"} to start with a filter.
 void CmdRun::ViewFilter(Window* l, Args a)
 {
     if (auto* p = l->source()) p->openFilterBar(a.contains("text") ? a.value("text").toString() : QString());
 }
 
+/// view.foldersFirst: folders sorted before files ({"checked": true}) or mixed with them.
 void CmdRun::ViewFoldersFirst(Window* l, Args a)
 {
     if (auto* p = l->source()) p->setFoldersFirst(a.value("checked").toBool());
 }
 
-// View modes of the SOURCE pane. view.mode {"mode": "details"|"list"|"icons"|"thumbnails", "size": 160}
+/// view.mode: the view of the source pane, {"mode": "details"|"list"|"icons"|"thumbnails"} and the
+/// thumbnail size {"size": 160}. Example: view.mode thumbnails SIZE=200
 void CmdRun::ViewMode(Window* l, Args a)
 {
     FilePane* p = l->source();
@@ -1071,7 +1175,8 @@ void CmdRun::ViewMode(Window* l, Args a)
     if (a.contains("mode")) p->setViewMode(a.value("mode").toString());
 }
 
-// args: {"column": "size", "order": "ascending"|"descending"}; without "order" a second click reverses
+/// view.sortBy: sorts the source pane by a column, {"column": "size", "order": "ascending"|"descending"};
+/// without "order" a second click reverses. Example: view.sortBy size ORDER=descending
 void CmdRun::ViewSortBy(Window* l, Args a)
 {
     FilePane* p = l->source();
@@ -1080,13 +1185,14 @@ void CmdRun::ViewSortBy(Window* l, Args a)
     p->sortBy(a.value("column", QStringLiteral("name")).toString(), o == "ascending" ? 0 : o == "descending" ? 1 : -1);
 }
 
+/// settings.preferences: opens Preferences, at {"page": "..."} if given (deferred, like Customize Toolbars).
 void CmdRun::SettingsPreferences(Window* l, Args a)
 {
     const QString page = a.value("page").toString();
     QTimer::singleShot(0, l, [l, page] { l->openPreferences(page); });
 }
 
-// Writes the display section of the config (args: {"display": {...}}) and applies it everywhere.
+/// Writes the display section of the config (args: {"display": {...}}) and applies it everywhere.
 void CmdRun::SettingsSaveDisplay(Window* l, Args a)
 {
     const DisplayConfig c = DisplayConfig::fromJson(QJsonObject::fromVariantMap(a.value("display").toMap()));
@@ -1095,39 +1201,49 @@ void CmdRun::SettingsSaveDisplay(Window* l, Args a)
     l->showMessage(QObject::tr("Display settings saved"));
 }
 
+/// view.jobs: shows the job queue of window l.
 void CmdRun::ViewJobs(Window* l, Args)
 {
     l->showJobs();
 }
 
-// the find panel (Ctrl+F); "file.find *.txt" fills the name in and starts at once
+/// file.find: Ctrl+F. Without arguments it opens the preview's find bar when the focus is in the preview (or
+/// File Find is open and the focus is not in a file list), else File Find. {"path"} sets the folder, {"name"}
+/// (and {"text"}) fills it in and starts at once. Example: file.find *.txt
 void CmdRun::FileFind(Window* l, Args a)
 {
-    // Ctrl+F (no arguments) in the preview pane, or while File Find is open already: find in the preview
+    // Ctrl+F (no arguments): find in the preview when the focus is in the preview, or when File Find is
+    // open already and the focus is not in a file display (clicked into a file list: File Find)
     if (a.isEmpty()) {
         PreviewPane* pv = l->preview();
         QWidget* focus = QApplication::focusWidget();
         const bool inPreview = pv && focus && pv->isAncestorOf(focus);
         const bool findOpen = l->findPanel() && l->findPanel()->isVisible();
-        if (pv && pv->isVisible() && pv->canFind() && (inPreview || findOpen)) { pv->openFind(); return; }
+        bool inFileView = false;
+        for (QWidget* w = focus; w && !inFileView; w = w->parentWidget())
+            inFileView = qobject_cast<FileView*>(w) || qobject_cast<FileIconView*>(w);
+        if (pv && pv->isVisible() && pv->canFind() && (inPreview || (findOpen && !inFileView))) { pv->openFind(); return; }
     }
     FindPanel* f = l->showFind();
     if (a.contains("path")) f->setFolder(a.value("path").toString());
     if (a.contains("name")) { f->setPattern(a.value("name").toString(), a.value("text").toString()); f->start(); }
 }
 
+/// view.fileLog: opens Tools > Log at the "File Actions" tab.
 void CmdRun::ViewFileLog(Window*, Args)
 {
     FileLogWindow::showWindow(FileLogWindow::FileActions);
 }
 
+/// view.output: opens Tools > Log at the "Output" tab (messages, script output).
 void CmdRun::ViewOutput(Window*, Args)
 {
     FileLogWindow::showWindow(FileLogWindow::Output);
 }
 
 // --- items: what double-click / Enter can run (configurable in Preferences > Mouse) ---
-// They act on the focused item of the SOURCE pane. For files, every "open" variant opens the file.
+/// For the "open" commands of double-click / Enter (Preferences > Mouse): the focused item of the source pane
+/// is a folder: onFolder(l, folder) runs; a file: it opens in its application. Nothing focused: nothing.
 static void folderOrOpen(Window* l, const std::function<void(Window*, const QString&)>& onFolder)
 {
     FilePane* p = l->source();
@@ -1138,16 +1254,19 @@ static void folderOrOpen(Window* l, const std::function<void(Window*, const QStr
     else p->openCurrent();
 }
 
+/// item.openInNewTab: the focused folder in a new tab (a file opens).
 void CmdRun::ItemOpenInNewTab(Window* l, Args)
 {
     folderOrOpen(l, [](Window* l, const QString& dir) { l->newTab(dir); });
 }
 
+/// item.openInNewWindow: the focused folder in a new window (a file opens).
 void CmdRun::ItemOpenInNewWindow(Window* l, Args)
 {
     folderOrOpen(l, [](Window*, const QString& dir) { Window::openNew(dir); });
 }
 
+/// item.openInDest: the focused folder in the destination pane (no destination: a new tab; a file opens).
 void CmdRun::ItemOpenInDest(Window* l, Args)
 {
     folderOrOpen(l, [](Window* l, const QString& dir) {
@@ -1156,13 +1275,17 @@ void CmdRun::ItemOpenInDest(Window* l, Args)
     });
 }
 
-// The view modes of the SOURCE pane, like radio buttons: a click never turns one off
+/// view.details, view.list, view.smallIcons, view.thumbnails: the view of the source pane, like radio
+/// buttons (a click never turns one off).
 void CmdRun::ViewDetails(Window* l, Args) { if (auto* p = l->source()) p->setViewMode(QStringLiteral("details")); }
+/// view.list: see view.details.
 void CmdRun::ViewList(Window* l, Args) { if (auto* p = l->source()) p->setViewMode(QStringLiteral("list")); }
+/// view.smallIcons: see view.details.
 void CmdRun::ViewSmallIcons(Window* l, Args) { if (auto* p = l->source()) p->setViewMode(QStringLiteral("icons")); }
+/// view.thumbnails: see view.details.
 void CmdRun::ViewThumbnails(Window* l, Args) { if (auto* p = l->source()) p->setViewMode(QStringLiteral("thumbnails")); }
 
-// Every command of CommandList.h, then one per script file
+/// Adds every command of CommandList.h, then one per script file (called once at start, before any window is built).
 void CommandRegistry::registerBuiltins()
 {
     struct Entry {
@@ -1190,6 +1313,7 @@ void CommandRegistry::registerBuiltins()
     Scripting::registerCommands();   // one command per script file
 }
 
+/// The editors' group of a command, from its id prefix (translated). Example: category("file.copy") == "File/Folder Actions"
 QString CommandRegistry::category(const QString& id)
 {
     const QString prefix = id.section('.', 0, 0);
@@ -1203,12 +1327,16 @@ QString CommandRegistry::category(const QString& id)
     return QObject::tr("General");
 }
 
+/// All groups in display order, without "All" (the editors' group list).
 QStringList CommandRegistry::categories()
 {
     return {QObject::tr("File/Folder Actions"), QObject::tr("Selection"), QObject::tr("Navigation"),
             QObject::tr("View"), QObject::tr("Tabs and Windows"), QObject::tr("Scripts"), QObject::tr("Internal Commands"), QObject::tr("General")};
 }
 
+/// item.run: fills {path} {name} {stem} {ext} {dir} {dest} in each argument from the focused item;
+/// an argument that is exactly {paths} becomes one argument per selected item. Paths in native form.
+/// Example: expandRunArguments({"{stem}.bak"}, "C:/a/b.txt", {}, "") == {"b.bak"}
 QStringList CommandRegistry::expandRunArguments(const QStringList& args, const QString& focused,
                                                 const QStringList& selected, const QString& dest)
 {

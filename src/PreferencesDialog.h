@@ -59,6 +59,7 @@ private:
     QWidget* buildAppearancePage();
     QWidget* buildRenamePage();
     QWidget* buildTabsPage();
+    QWidget* buildPreviewPage();
     QWidget* buildDualPage();
     QWidget* buildBackdropsPage();
     QWidget* buildTrayPage();
@@ -108,6 +109,8 @@ private:
 
     QTreeWidget* m_tree;
     QCheckBox* m_tabsHideSingle = nullptr;
+    QCheckBox* m_previewWrap = nullptr;
+    QCheckBox* m_previewLineNumbers = nullptr;
     QCheckBox* m_tabsCloseButtons = nullptr;
     QCheckBox* m_tabDoubleClose = nullptr;
     QComboBox* m_tabIcons = nullptr;

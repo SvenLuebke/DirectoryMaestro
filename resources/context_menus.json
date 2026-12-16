@@ -5,6 +5,8 @@
       {"command": "item.openInNewTab", "when": ["single", "folder"]},
       {"command": "item.openInNewWindow", "when": ["single", "folder"]},
       {"command": "item.openInDest", "when": ["single", "folder"]},
+      {"command": "nav.goto", "args": {"path": "{targetDir}", "select": "{target}"}, "label": "Open Location",
+       "icon": "folder-open", "id": "openLocation", "when": ["results"], "locked": true},
       {"command": "file.getFolderSize", "when": ["anyFolder"]},
       {"type": "separator"},
       {"command": "edit.copyFiles"},
@@ -67,7 +69,10 @@
       {"command": "tab.closeRight"}
     ]
   },
-  "windowsFiles": {"position": "top", "items": []},
+  "windowsFiles": {"position": "top", "items": [
+      {"command": "nav.goto", "args": {"path": "{targetDir}", "select": "{target}"}, "label": "Open Location",
+       "icon": "folder-open", "id": "openLocation", "when": ["results"], "locked": true}
+    ]},
   "windowsBackground": {"position": "top", "items": []},
   "windowsDrive": {"position": "top", "items": []},
   "windowsFolderTree": {"position": "top", "items": []}

@@ -1,4 +1,5 @@
 #include "ContextMenuEditor.h"
+#include "CommandForm.h"
 #include "CommandRegistry.h"
 #include "ContextMenu.h"
 #include "Icons.h"
@@ -15,28 +16,34 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <functional>
 
-static bool isMenuItem(const QJsonObject& o) { return o.value("type").toString() == QLatin1String("menu"); }
+/// Whether a context menu entry is a separator.
 static bool isSeparator(const QJsonObject& o) { return o.value("type").toString() == QLatin1String("separator"); }
+/// The entry a tree item stands for (without its submenu's entries).
 static QJsonObject objOf(const QTreeWidgetItem* it) { return QJsonObject::fromVariantMap(it->data(0, Qt::UserRole).toMap()); }
 
+/// "when" presets of the editor: index -> tokens ("clipboard" is a checkbox of its own)
 QList<QStringList> ContextMenuPage::whenPresets()
 {
-    return {{}, {"file"}, {"folder"}, {"single"}, {"single", "file"}, {"single", "folder"}, {"multiple"}, {"anyFolder"}};
+    return {{}, {"file"}, {"folder"}, {"single"}, {"single", "file"}, {"single", "folder"}, {"multiple"}, {"anyFolder"}, {"results"}};
 }
 
+/// The names of the "when" presets in the editor, in the order of whenPresets().
 static QStringList whenTitles()
 {
     return {ContextMenuPage::tr("Always"), ContextMenuPage::tr("Files"), ContextMenuPage::tr("Folders"),
             ContextMenuPage::tr("One item"), ContextMenuPage::tr("One file"), ContextMenuPage::tr("One folder"),
-            ContextMenuPage::tr("Several items"), ContextMenuPage::tr("A folder among them")};
+            ContextMenuPage::tr("Several items"), ContextMenuPage::tr("A folder among them"),
+            ContextMenuPage::tr("In find results")};
 }
 
-// The tokens without "clipboard", in a fixed order (so ["folder", "single"] finds its preset)
+/// The tokens without "clipboard", in a fixed order (so ["folder", "single"] finds its preset)
 static QStringList conditions(const QJsonObject& o)
 {
     QStringList w;
@@ -46,6 +53,7 @@ static QStringList conditions(const QJsonObject& o)
     return w;
 }
 
+/// The index of the "when" preset an entry uses (clipboard left aside); -1: written by hand (shown as it is).
 static int presetOf(const QJsonObject& o)
 {
     const QStringList w = conditions(o);
@@ -58,6 +66,9 @@ static int presetOf(const QJsonObject& o)
     return -1;   // written by hand: shown as it is
 }
 
+/// Builds the Context Menus tab: the menu list, the entries of the selected menu, its options (Explorer menu,
+/// position of Windows additions), the entry's "Action properties" with its "when" condition and patterns,
+/// and the command list.
 ContextMenuPage::ContextMenuPage(QWidget* parent)
     : QWidget(parent)
 {
@@ -75,13 +86,25 @@ ContextMenuPage::ContextMenuPage(QWidget* parent)
         m_ids << id;
         m_menuList->addItem(ContextMenu::menuTitle(id));
     }
+    m_menuList->setToolTip(tr("Right-click: Restore Default"));
+    m_menuList->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_menuList, &QWidget::customContextMenuRequested, this, [this](const QPoint& at) {
+        QListWidgetItem* item = m_menuList->itemAt(at);
+        if (!item) return;
+        const QString id = m_ids.value(m_menuList->row(item));
+        m_menuList->setCurrentItem(item);
+        ContextMenu::exec(ToolbarEditor::restoreMenu(this, "contextMenuListMenu", ContextMenu::menuTitle(id),
+                                                     "contextRestoreDefault",
+                                                     tr("Its actions as shipped (nothing is saved until OK or Apply)"),
+                                                     [this, id] { restoreMenu(id); }));   // at the pointer
+    });
     left->addWidget(m_menuList, 1);
     m_explorer = new QCheckBox(tr("Show the Windows Explorer menu here"));
     m_explorer->setObjectName("contextExplorer");
     m_explorer->setToolTip(tr("Off: this list is the whole menu, also for local files and folders"));
     left->addWidget(m_explorer);
     auto* posRow = new QHBoxLayout;
-    m_positionLabel = new QLabel(tr("These entries go"));
+    m_positionLabel = new QLabel(tr("These actions go"));
     posRow->addWidget(m_positionLabel);
     m_position = new QComboBox;
     m_position->setObjectName("contextPosition");
@@ -97,10 +120,10 @@ ContextMenuPage::ContextMenuPage(QWidget* parent)
 
     // ---- middle: the entries
     auto* mid = new QVBoxLayout;
-    mid->addWidget(new QLabel(tr("<b>Entries</b> (drag to reorder; drop onto a submenu to nest; drag commands in from the right)")));
+    mid->addWidget(new QLabel(tr("<b>Actions</b> (drag to reorder; drop onto a submenu to nest; drag commands in from the right)")));
     m_tree = new ItemTree;
     m_tree->setObjectName("contextItemTree");
-    m_tree->setHeaderLabels({tr("Icon"), tr("Entry"), tr("Shown for")});
+    m_tree->setHeaderLabels({tr("Icon"), tr("Action"), tr("Shown for")});
     m_tree->setIconSize(QSize(18, 18));
     mid->addWidget(m_tree, 1);
     auto* buttons = new QHBoxLayout;
@@ -110,25 +133,24 @@ ContextMenuPage::ContextMenuPage(QWidget* parent)
     addMenu->setObjectName("contextAddMenu");
     auto* remove = new QPushButton(tr("Remove"));
     remove->setObjectName("contextRemove");
+    m_remove = remove;
     buttons->addWidget(addSep);
     buttons->addWidget(addMenu);
     buttons->addStretch(1);
     buttons->addWidget(remove);
     mid->addLayout(buttons);
 
-    m_props = new QGroupBox(tr("Entry properties"));
-    auto* form = new QFormLayout(m_props);
-    m_command = new QLineEdit;
-    m_command->setObjectName("contextCommand");
-    m_command->setToolTip(tr("A command with its values, e.g. Go {target} NEWTAB or item.run notepad.exe.\n"
-                             "{target} is the item the menu is for (the folder for the empty space, the drive's root\n"
-                             "for a drive button), {targets} all of them."));
-    m_label = new QLineEdit;
-    m_label->setObjectName("contextLabel");
-    m_label->setPlaceholderText(tr("(the command's name)"));
-    m_icon = new QLineEdit;
-    m_icon->setObjectName("contextIcon");
-    m_icon->setPlaceholderText(tr("(the command's icon)"));
+    m_props = new QGroupBox(tr("Action properties"));
+    m_form = new CommandForm(QStringLiteral("context"));   // the same fields as the Command Editor
+    (new QVBoxLayout(m_props))->addWidget(m_form);
+    m_form->setCommandToolTip(tr("A command with its values, e.g. Go {target} NEWTAB or item.run notepad.exe.\n"
+                                 "{target} is the item the menu is for (the folder for the empty space, the drive's root\n"
+                                 "for a drive button), {targets} all of them, {targetDir} the folder {target} is in.\nSeveral lines run one after the other; "
+                                 "the action takes its name and icon from the first."));
+    m_form->setEmptyCommandMessage(tr("An action needs a command: the previous one is kept"));
+    m_form->setShortcutToolTip(tr("A key for this action: it runs it for what the menu would be for now\n"
+                                  "(Tabs: the current tab; Files: the selection; the others: the current folder)"));
+    m_form->setRowVisible(CommandForm::TipRow, false);   // menu entries show no tooltip
     m_when = new QComboBox;
     m_when->setObjectName("contextWhen");
     for (const QString& t : whenTitles()) m_when->addItem(t);
@@ -137,52 +159,15 @@ ContextMenuPage::ContextMenuPage(QWidget* parent)
     m_patterns = new QLineEdit;
     m_patterns->setObjectName("contextPatterns");
     m_patterns->setPlaceholderText(tr("e.g. *.txt;*.md (empty = every name)"));
-    form->addRow(tr("Command"), m_command);
-    form->addRow(tr("Label"), m_label);
-    m_shortcut = new QKeySequenceEdit;
-    m_shortcut->setObjectName("contextShortcut");
-    m_shortcut->setToolTip(tr("A key for this entry: it runs the entry for what the menu would be for now\n"
-                              "(Tabs: the current tab; Files: the selection; the others: the current folder)"));
-    auto* clearKey = new QToolButton;
-    clearKey->setText(tr("Clear"));
-    auto* keyRow = new QHBoxLayout;
-    keyRow->addWidget(m_shortcut, 1);
-    keyRow->addWidget(clearKey);
-    form->addRow(tr("Shortcut"), keyRow);
-    connect(m_shortcut, &QKeySequenceEdit::keySequenceChanged, this, &ContextMenuPage::applyEdit);
-    connect(clearKey, &QToolButton::clicked, m_shortcut, &QKeySequenceEdit::clear);
-    form->addRow(tr("Icon"), m_icon);
-    form->addRow(tr("Shown for"), m_when);
-    form->addRow(QString(), m_clipboard);
-    form->addRow(tr("Names"), m_patterns);
+    m_form->addRow(tr("Shown for"), m_when);
+    m_form->addRow(QString(), m_clipboard);
+    m_form->addRow(tr("Names"), m_patterns);
     mid->addWidget(m_props);
     cols->addLayout(mid, 4);
 
     // ---- right: the commands
-    auto* right = new QVBoxLayout;
-    right->addWidget(new QLabel(tr("<b>Commands</b> (drag into the entries, or double-click)")));
-    m_search = new QLineEdit;
-    m_search->setObjectName("contextCommandSearch");
-    m_search->setPlaceholderText(tr("Search"));
-    m_search->setClearButtonEnabled(true);
-    right->addWidget(m_search);
-    m_commands = new CommandList;
-    m_commands->setObjectName("contextCommandList");
-    m_commands->setIconSize(QSize(18, 18));
-    for (const Command* c : CommandRegistry::instance().all()) {
-        auto* it = new QTreeWidgetItem(m_commands, {c->text, QString(), c->id});
-        it->setData(0, Qt::UserRole, c->id);
-        if (!c->iconName.isEmpty()) it->setIcon(1, Icons::get(c->iconName));
-    }
-    m_commands->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-    m_commands->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    m_commands->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    m_commands->header()->setStretchLastSection(false);
-    right->addWidget(m_commands, 1);
-    auto* addCmd = new QPushButton(tr("Add to menu"));
-    addCmd->setObjectName("contextAddCommand");
-    right->addWidget(addCmd);
-    cols->addLayout(right, 3);
+    m_commands = new CommandPicker(tr("Add to menu"), QStringLiteral("context"));
+    cols->addWidget(m_commands, 3);
 
     // ---- wiring
     connect(m_menuList, &QListWidget::currentRowChanged, this, &ContextMenuPage::showMenu);
@@ -199,33 +184,40 @@ ContextMenuPage::ContextMenuPage(QWidget* parent)
         m_menus[m_cur] = d;
     });
     connect(m_tree, &QTreeWidget::currentItemChanged, this, &ContextMenuPage::onSelected);
-    connect(addSep, &QPushButton::clicked, this, [this] { insert(makeItem({{"type", "separator"}})); });
+    connect(addSep, &QPushButton::clicked, this, [this] { m_tree->insertAfterCurrent(makeItem({{"type", "separator"}})); });
     connect(addMenu, &QPushButton::clicked, this, [this] {
-        insert(makeItem({{"type", "menu"}, {"label", tr("New Menu")}}));
-        m_label->setFocus();
-        m_label->selectAll();
+        m_tree->insertAfterCurrent(makeItem({{"type", "menu"}, {"label", tr("New Menu")}}));
+        m_form->focusLabel();
     });
-    connect(remove, &QPushButton::clicked, this, [this] { delete m_tree->currentItem(); onSelected(); });
-    connect(m_command, &QLineEdit::editingFinished, this, &ContextMenuPage::applyEdit);
-    connect(m_label, &QLineEdit::editingFinished, this, &ContextMenuPage::applyEdit);
-    connect(m_icon, &QLineEdit::editingFinished, this, &ContextMenuPage::applyEdit);
+    connect(remove, &QPushButton::clicked, this, [this] {
+        if (!ItemTree::mayRemove(m_tree->currentItem())) return;   // locked
+        delete m_tree->currentItem();
+        onSelected();
+    });
+    connect(m_form, &CommandForm::edited, this, &ContextMenuPage::applyEdit);
     connect(m_patterns, &QLineEdit::editingFinished, this, &ContextMenuPage::applyEdit);
     connect(m_when, &QComboBox::activated, this, &ContextMenuPage::applyEdit);
     connect(m_clipboard, &QCheckBox::toggled, this, &ContextMenuPage::applyEdit);
-    connect(m_tree, &ItemTree::commandDropped, this, [this](const QString& id, QTreeWidgetItem* parent, int row) {
-        QTreeWidgetItem* it = makeItem({{"command", id}});
-        if (parent) { parent->insertChild(row, it); parent->setExpanded(true); }
-        else m_tree->insertTopLevelItem(row, it);
-        m_tree->setCurrentItem(it);
+    connect(m_tree, &ItemTree::itemsInserted, this, [this](QTreeWidgetItem* parent, int first, int last) {
+        std::function<void(QTreeWidgetItem*)> refresh = [&](QTreeWidgetItem* it) {   // a clone lost its keys
+            refreshText(it);
+            ItemTree::showEnabled(it);   // after the text: the lock and the switched-off look
+            for (int i = 0; i < it->childCount(); ++i) refresh(it->child(i));
+        };
+        for (int i = first; i <= last; ++i)
+            if (QTreeWidgetItem* it = parent ? parent->child(i) : m_tree->topLevelItem(i)) refresh(it);
     });
-    auto addCurrent = [this](QTreeWidgetItem* c) { if (c) insert(makeItem({{"command", c->data(0, Qt::UserRole).toString()}})); };
-    connect(m_commands, &QTreeWidget::itemDoubleClicked, this, addCurrent);
-    connect(addCmd, &QPushButton::clicked, this, [this, addCurrent] { addCurrent(m_commands->currentItem()); });
-    connect(m_search, &QLineEdit::textChanged, this, &ContextMenuPage::filterCommands);
+    connect(m_tree, &ItemTree::commandDropped, this, [this](const QString& id, QTreeWidgetItem* parent, int row) {
+        m_tree->insertAt(makeItem({{"command", id}}), parent, row);
+    });
+    connect(m_commands, &CommandPicker::chosen, this, [this](const QString& id) {
+        m_tree->insertAfterCurrent(makeItem({{"command", id}}));
+    });
 }
 
 // ------------------------------------------------------------------ data <-> UI
 
+/// the config's "contextMenus"; missing menus get the built-in ones
 void ContextMenuPage::load(const QJsonObject& menus)
 {
     const QJsonObject defaults = ToolbarBuilder::defaultConfig().value("contextMenus").toObject();
@@ -238,18 +230,30 @@ void ContextMenuPage::load(const QJsonObject& menus)
     m_menuList->setCurrentRow(row);
 }
 
+/// The menus as shown now (the shown menu's edits taken back first): what save writes as "contextMenus".
 QJsonObject ContextMenuPage::menus()
 {
     commit();
     return m_menus;
 }
 
+/// Shows the built-in menus (not saved yet).
 void ContextMenuPage::restoreDefaults()
 {
     m_cur.clear();   // nothing of the shown menu is kept
     load(ToolbarBuilder::defaultConfig().value("contextMenus").toObject());
 }
 
+/// Shows the built-in version of menu id; the other menus keep their changes (not saved yet).
+void ContextMenuPage::restoreMenu(const QString& id)
+{
+    QJsonObject all = menus();   // the shown one taken back first, so the others keep their changes
+    all[id] = ToolbarBuilder::defaultConfig().value("contextMenus").toObject().value(id);
+    m_cur.clear();
+    load(all);
+}
+
+/// Shows menu id ("folder", "file", "tab", ...); false if there is no such menu.
 bool ContextMenuPage::selectMenu(const QString& id)
 {
     const int row = int(m_ids.indexOf(id));
@@ -258,6 +262,8 @@ bool ContextMenuPage::selectMenu(const QString& id)
     return true;
 }
 
+/// Shows menu id with the entry at path selected (indexes, "2/0" = the first entry of the 3rd); false when
+/// there is no such entry. Example: page->selectEntry("tab", "0")
 bool ContextMenuPage::selectEntry(const QString& id, const QString& path)
 {
     if (!selectMenu(id)) return false;
@@ -272,6 +278,7 @@ bool ContextMenuPage::selectEntry(const QString& id, const QString& path)
     return true;
 }
 
+/// Switches the key of the entry at path in menu id on or off (its "keyDisabled"; the Shortcuts tab's box).
 void ContextMenuPage::setKeyEnabled(const QString& id, const QString& path, bool on)
 {
     if (!selectEntry(id, path)) return;
@@ -283,6 +290,7 @@ void ContextMenuPage::setKeyEnabled(const QString& id, const QString& path, bool
     commit();
 }
 
+/// Takes the tree back into the shown menu's entries (before another menu is shown or saved).
 void ContextMenuPage::commit()
 {
     if (m_cur.isEmpty()) return;
@@ -291,6 +299,8 @@ void ContextMenuPage::commit()
     m_menus[m_cur] = d;
 }
 
+/// Shows menu row of the list: its entries and the options that apply to it (Explorer menu on Windows, the
+/// position of a Windows addition), with a line on where it appears.
 void ContextMenuPage::showMenu(int row)
 {
     commit();
@@ -329,15 +339,17 @@ void ContextMenuPage::showMenu(int row)
     onSelected();
 }
 
+/// Adds the entries items (with their submenus' entries) under parent (nullptr: top level).
 void ContextMenuPage::populate(QTreeWidgetItem* parent, const QJsonArray& items)
 {
     for (const QJsonValue& v : items) {
         QTreeWidgetItem* it = makeItem(v.toObject());
         if (parent) parent->addChild(it); else m_tree->addTopLevelItem(it);
-        if (isMenuItem(v.toObject())) populate(it, v.toObject().value("items").toArray());
+        if (ToolbarBuilder::isMenu(v.toObject())) populate(it, v.toObject().value("items").toArray());
     }
 }
 
+/// The entries under parent (nullptr: the whole menu) as stored, submenus with their "items".
 QJsonArray ContextMenuPage::treeToJson(QTreeWidgetItem* parent) const
 {
     QJsonArray out;
@@ -345,12 +357,13 @@ QJsonArray ContextMenuPage::treeToJson(QTreeWidgetItem* parent) const
     for (int i = 0; i < n; ++i) {
         QTreeWidgetItem* it = parent ? parent->child(i) : m_tree->topLevelItem(i);
         QJsonObject o = objOf(it);
-        if (isMenuItem(o)) o["items"] = treeToJson(it);
+        if (ToolbarBuilder::isMenu(o)) o["items"] = treeToJson(it);
         out << o;
     }
     return out;
 }
 
+/// A tree item for an entry (without its submenu's entries: populate adds them); only submenus accept drops.
 QTreeWidgetItem* ContextMenuPage::makeItem(const QJsonObject& o)
 {
     QJsonObject own = o;
@@ -358,13 +371,15 @@ QTreeWidgetItem* ContextMenuPage::makeItem(const QJsonObject& o)
     auto* it = new QTreeWidgetItem;
     it->setData(0, Qt::UserRole, own.toVariantMap());
     Qt::ItemFlags f = Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled;
-    if (isMenuItem(o)) f |= Qt::ItemIsDropEnabled;
+    if (ToolbarBuilder::isMenu(o)) f |= Qt::ItemIsDropEnabled;
     it->setFlags(f);
     refreshText(it);
     ItemTree::showEnabled(it);
     return it;
 }
 
+/// Shows an entry's icon, name (with its key; "▸" for submenus) and its condition ("when", clipboard,
+/// patterns) from its entry.
 void ContextMenuPage::refreshText(QTreeWidgetItem* it)
 {
     const QJsonObject o = objOf(it);
@@ -378,10 +393,8 @@ void ContextMenuPage::refreshText(QTreeWidgetItem* it)
     const Command* c = CommandRegistry::instance().find(o.value("command").toString());
     QString text = o.value("label").toString();
     if (text.isEmpty()) text = c ? c->text : cmd.section(u'\n', 0, 0);
-    if (isMenuItem(o)) text += QStringLiteral("  ▸");
-    const QString key = QKeySequence(o.value("shortcut").toString()).toString(QKeySequence::NativeText);
-    if (!key.isEmpty())
-        text += QStringLiteral("    ") + (ToolbarBuilder::isKeyEnabled(o) ? key : ToolbarEditor::tr("%1 (off)").arg(key));
+    if (ToolbarBuilder::isMenu(o)) text += QStringLiteral("  ▸");
+    if (const QString key = ToolbarBuilder::keyText(o); !key.isEmpty()) text += QStringLiteral("    ") + key;
     it->setText(1, text);
     it->setToolTip(1, cmd);
     QIcon icon = Icons::get(o.value("icon").toString());
@@ -396,16 +409,8 @@ void ContextMenuPage::refreshText(QTreeWidgetItem* it)
     it->setText(2, when.join(QStringLiteral(", ")));
 }
 
-void ContextMenuPage::insert(QTreeWidgetItem* it)
-{
-    QTreeWidgetItem* cur = m_tree->currentItem();
-    if (cur && isMenuItem(objOf(cur))) { cur->addChild(it); cur->setExpanded(true); }
-    else if (cur && cur->parent()) cur->parent()->insertChild(cur->parent()->indexOfChild(cur) + 1, it);
-    else if (cur) m_tree->insertTopLevelItem(m_tree->indexOfTopLevelItem(cur) + 1, it);
-    else m_tree->addTopLevelItem(it);
-    m_tree->setCurrentItem(it);
-}
-
+/// Fills "Action properties" and the condition fields from the selected entry, the lock, and whether it may
+/// be removed; a condition written by hand gets an entry of its own in the "when" list.
 void ContextMenuPage::onSelected()
 {
     QTreeWidgetItem* it = m_tree->currentItem();
@@ -413,13 +418,13 @@ void ContextMenuPage::onSelected()
     const bool entry = it && !isSeparator(o);
     m_props->setEnabled(entry);
     m_loading = true;
-    const QSignalBlocker b1(m_command), b2(m_label), b3(m_icon), b4(m_when), b5(m_clipboard), b6(m_patterns), b7(m_shortcut);
-    m_shortcut->setKeySequence(QKeySequence(o.value("shortcut").toString()));
-    m_shortcut->setEnabled(entry && !isMenuItem(o));
-    m_command->setText(entry && !isMenuItem(o) ? ToolbarEditor::commandText(o) : QString());
-    m_command->setEnabled(entry && !isMenuItem(o));
-    m_label->setText(o.value("label").toString());
-    m_icon->setText(o.value("icon").toString());
+    const QSignalBlocker b4(m_when), b5(m_clipboard), b6(m_patterns);
+    const bool command = entry && !ToolbarBuilder::isMenu(o);
+    m_form->setCommandEditable(command, command || !entry ? QString() : tr("(menu)"));
+    m_form->load(o);
+    m_form->setRowVisible(CommandForm::ShortcutRow, command);
+    m_remove->setEnabled(it && ItemTree::mayRemove(it));
+    m_remove->setToolTip(it && !m_remove->isEnabled() ? ToolbarBuilder::lockedMessage() : QString());
     const int preset = presetOf(o);
     if (m_when->count() > whenTitles().size()) m_when->removeItem(whenTitles().size());   // the "written by hand" entry
     if (preset < 0) {
@@ -433,6 +438,8 @@ void ContextMenuPage::onSelected()
     m_loading = false;
 }
 
+/// Takes "Action properties" and the condition fields into the selected entry (command, label, icon,
+/// shortcut, when, clipboard, patterns, lock); separators have nothing to take.
 void ContextMenuPage::applyEdit()
 {
     if (m_loading) return;
@@ -440,36 +447,13 @@ void ContextMenuPage::applyEdit()
     if (!it) return;
     QJsonObject o = objOf(it);
     if (isSeparator(o)) return;
-    if (!isMenuItem(o)) {
-        const QString typed = m_command->text().trimmed();
-        if (typed != ToolbarEditor::commandText(o)) {
-            o.remove("command");
-            o.remove("args");
-            o.remove("id");   // a different command: the old object name no longer fits
-            if (!typed.isEmpty()) ToolbarEditor::storeCommand(o, typed);
-        }
-    }
-    auto setOrRemove = [&o](const char* key, const QString& v) {
-        if (v.trimmed().isEmpty()) o.remove(QLatin1String(key)); else o[QLatin1String(key)] = v.trimmed();
-    };
-    setOrRemove("label", m_label->text());
-    setOrRemove("icon", m_icon->text());
-    setOrRemove("patterns", m_patterns->text());
-    if (!isMenuItem(o))   // only the first chord, as for toolbar items
-        setOrRemove("shortcut", m_shortcut->keySequence().toString(QKeySequence::PortableText).section(u',', 0, 0));
+    m_form->store(o);   // command, label, icon, shortcut, lock
+    if (const QString p = m_patterns->text().trimmed(); p.isEmpty()) o.remove("patterns"); else o["patterns"] = p;
     QStringList when = m_when->currentIndex() < whenTitles().size() ? whenPresets().value(m_when->currentIndex()) : conditions(o);
     if (m_clipboard->isChecked()) when << QStringLiteral("clipboard");
     if (when.isEmpty()) o.remove("when"); else o["when"] = QJsonArray::fromStringList(when);
     it->setData(0, Qt::UserRole, o.toVariantMap());
     refreshText(it);
+    ItemTree::showEnabled(it);   // the lock behind the name
 }
 
-void ContextMenuPage::filterCommands()
-{
-    const QString text = m_search->text().trimmed();
-    for (int i = 0; i < m_commands->topLevelItemCount(); ++i) {
-        QTreeWidgetItem* it = m_commands->topLevelItem(i);
-        it->setHidden(!text.isEmpty() && !it->text(0).contains(text, Qt::CaseInsensitive)
-                      && !it->text(2).contains(text, Qt::CaseInsensitive));
-    }
-}

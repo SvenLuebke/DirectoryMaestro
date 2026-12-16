@@ -1,4 +1,4 @@
-// Headless tests for: configurable columns and sorting, configurable double-click actions
+﻿// Headless tests for: configurable columns and sorting, configurable double-click actions
 // (including "parent folder" on empty space), the "+" button right after the last tab,
 // the recursive view, and the preferences dialog that edits all of it.
 #include "../src/BarMenu.h"
@@ -127,6 +127,8 @@
 #include "../src/SettingsSets.h"
 #include "../src/ZipWriter.h"
 #include "../src/Secrets.h"
+#include "../src/Utils.h"
+#include "../src/UtilsJson.h"
 #include <QProcess>
 #include <QUrl>
 #include <QImageWriter>
@@ -261,6 +263,30 @@ int main(int argc, char** argv)
             CHECK(mf.open(QIODevice::WriteOnly | QIODevice::Truncate) && mf.write(good) == good.size());
             mf.close();
             Messages::clear();
+            // every JSON file is read the same way: a broken one (here the saved find options) is reported too,
+            // a missing one is not; written files read back
+            const QString state = tmp.path() + "/json/state.json";
+            CHECK(UtilsJson::write(state, QJsonObject{{"names", "*.txt"}}));          // the folder is created
+            CHECK(UtilsJson::read(state).value("names") == "*.txt");
+            QFile sf(state);
+            CHECK(sf.open(QIODevice::WriteOnly | QIODevice::Truncate) && sf.write("{\"names\": ") > 0);
+            sf.close();
+            QJsonObject o{{"kept", true}};
+            CHECK(!UtilsJson::read(state, &o) && o.value("kept").toBool() && UtilsJson::read(state).isEmpty());
+            bool reported = false;
+            for (const Messages::Line& l : Messages::lines())
+                reported |= l.level == Messages::Level::Error && l.text.contains(QDir::toNativeSeparators(state));
+            CHECK(reported);
+            Messages::clear();
+            CHECK(!UtilsJson::read(tmp.path() + "/json/missing.json", &o) && Messages::lines().isEmpty());
+        }
+        // one relative time for local and remote files, also for a time in the future
+        {
+            const QDateTime now = QDateTime::currentDateTime();
+            CHECK(Utils::relativeTime(now.addSecs(3600)) == "in the future");
+            CHECK(Utils::relativeTime(now.addSecs(-5)) == "just now");
+            CHECK(Utils::relativeTime(now.addSecs(-3 * 3600)) == "3 hour(s) ago");
+            CHECK(Utils::relativeTime(QDateTime()).isEmpty());
         }
         // the defaults ARE the shipped setup.json: it holds every setting the program saves (aliases aside:
         // they depend on the system's folders), so a new setting cannot quietly take its default from the code
@@ -481,10 +507,10 @@ int main(int argc, char** argv)
         ancient["configVersion"] = 17;
         CHECK(ToolbarBuilder::saveConfigTo(dir, ancient));
         const QJsonObject reset = ToolbarBuilder::loadConfig();
-        CHECK(reset["configVersion"].toInt() == 39 && reset["toolbars"] == ToolbarBuilder::defaultConfig()["toolbars"]);
+        CHECK(reset["configVersion"].toInt() == 41 && reset["toolbars"] == ToolbarBuilder::defaultConfig()["toolbars"]);
         CHECK(QFile::exists(dir + "/setup.json.v17.bak") && QFile::exists(dir + "/toolbar_buttons.json.v17.bak"));
         CHECK(readObj(dir + "/toolbar_buttons.json.v17.bak")["title"] == "My Buttons");
-        CHECK(readObj(dir + "/setup.json")["configVersion"].toInt() == 39);   // saved: only once
+        CHECK(readObj(dir + "/setup.json")["configVersion"].toInt() == 41);   // saved: only once
         CHECK(ToolbarBuilder::saveConfigTo(dir, m));
         CHECK(ToolbarBuilder::loadConfig()["toolbars"] == m["toolbars"]);
         CHECK(readObj(dir + "/toolbar_buttons.json")["title"] == "My Buttons");
@@ -925,6 +951,7 @@ int main(int argc, char** argv)
         CHECK(entries.contains("item.open") && entries.contains("file.rename") && entries.contains("file.delete")
               && entries.contains("file.deletePermanent") && entries.contains("file.copy"));
         CHECK(!entries.contains("item.openInNewTab"));   // only for a folder
+        CHECK(!entries.contains("openLocation"));        // only in find results
         CHECK(!entries.contains("file.getFolderSize"));
         CHECK(QApplication::clipboard()->text() == QDir::toNativeSeparators(R + "/k/one.txt"));
 
@@ -1488,13 +1515,17 @@ int main(int argc, char** argv)
         // the menu is deleted after it was "shown": keep what the checks need
         QPointer<QMenu> last;
         QString lastName, lastFirst;
-        QStringList lastNames;
+        QStringList lastNames, lastAdds;   // lastAdds: the entries of its Add menu
         ContextMenu::setTestHook([&](QMenu* m) {
             last = m;
             lastName = m->objectName();
             lastFirst = m->actions().isEmpty() ? QString() : m->actions().first()->text();
             lastNames.clear();
             for (QAction* a : m->actions()) if (!a->objectName().isEmpty()) lastNames << a->objectName();
+            lastAdds.clear();
+            for (QAction* a : m->actions())
+                if (a->objectName() == "barAdd" && a->menu())
+                    for (QAction* s : a->menu()->actions()) lastAdds << s->objectName();
         });
         auto rightClick = [&](QWidget* w, QPoint local, bool alt) {
             last = nullptr; lastName.clear(); lastFirst.clear(); lastNames.clear();
@@ -1517,6 +1548,31 @@ int main(int argc, char** argv)
         rightClick(l->tabs()->tabBar(), QPoint(5, 5), false);
         CHECK(lastName.isEmpty() && lastNames.isEmpty());
 
+        // plain right-click on a bar's free space: the toolbar menu (bars to show, Lock, Customize Toolbars);
+        // the right mouse button there does not run the file display's "empty space" action (the folder menu)
+        {
+            QPoint free(-1, -1);
+            for (int x = buttons->width() - 2; x > 0 && free.x() < 0; --x) {
+                const QPoint at(x, buttons->height() / 2);
+                QAction* a = buttons->actionAt(at);
+                if (!a || a->isSeparator() || !qobject_cast<QToolButton*>(buttons->widgetForAction(a))) free = at;
+            }
+            CHECK(free.x() >= 0);
+            if (free.x() >= 0) {
+                rightClick(buttons, free, false);
+                CHECK(lastName == "barMenu" && lastNames.contains("customizeToolbars") && lastNames.contains("lockToolbars"));
+                last = nullptr; lastName.clear(); lastNames.clear();
+                QMouseEvent press(QEvent::MouseButtonPress, QPointF(free), buttons->mapToGlobal(QPointF(free)),
+                                  Qt::RightButton, Qt::RightButton, Qt::NoModifier);
+                QApplication::sendEvent(buttons, &press);
+                QMouseEvent release(QEvent::MouseButtonRelease, QPointF(free), buttons->mapToGlobal(QPointF(free)),
+                                    Qt::RightButton, Qt::NoButton, Qt::NoModifier);
+                QApplication::sendEvent(buttons, &release);
+                settle(50);
+                CHECK(lastName.isEmpty() && lastNames.isEmpty());
+            }
+        }
+
         // Alt+right-click on a button: its edit menu
         rightClick(refreshBtn, QPoint(5, 5), true);
         CHECK(lastName == "barEditMenu");
@@ -1525,7 +1581,7 @@ int main(int argc, char** argv)
             QStringList adds;
             if (QAction* add = last->findChild<QAction*>("barAdd"); add && add->menu())
                 for (QAction* a : add->menu()->actions()) adds << a->objectName();
-            CHECK(adds == (QStringList{"barAddButton", "barAddMenu", "barAddSpacer", "barAddSeparator"}));
+            CHECK(adds == (QStringList{"barAddButton", "barAddMenu", "barAddClickButton", "barAddSpacer", "barAddSeparator"}));
         }
 
         // add a separator after it, then delete it again through the menu
@@ -1559,8 +1615,63 @@ int main(int argc, char** argv)
             CHECK(ToolbarBuilder::loadConfig()["toolbars"].toArray().at(1).toObject()["items"].toArray() == itemsBefore);
             // inside a drop-down menu there is no spacer
             QMenu* inMenu = BarMenu::editMenu(l, "menus", "0/0", l);
-            CHECK(inMenu->findChild<QAction*>("barAddSeparator") && !inMenu->findChild<QAction*>("barAddSpacer"));
+            CHECK(inMenu->findChild<QAction*>("barAddSeparator") && !inMenu->findChild<QAction*>("barAddSpacer")
+                  && !inMenu->findChild<QAction*>("barAddClickButton"));
             delete inMenu;
+        }
+        // Add > Button..., Menu..., 3-Click Button...: the entry is made at once (a menu or 3-click button with
+        // a new button in it), the Command Editor opens on that button; Cancel removes the entry again
+        auto addAndEdit = [&](const char* name) -> ButtonEditDialog* {
+            QMenu* em = BarMenu::editMenu(l, "buttons", refreshPath, l);
+            em->findChild<QAction*>(name)->trigger();
+            delete em;
+            settle(100);
+            return findSingle<ButtonEditDialog>();
+        };
+        {
+            ButtonEditDialog* d = addAndEdit("barAddButton");
+            CHECK(d && d->isVisible() && d->path() == sepPath && BarMenu::itemType("buttons", sepPath) == "");
+            if (d) d->reject();
+            settle(100);
+            CHECK(ToolbarBuilder::loadConfig()["toolbars"].toArray().at(1).toObject()["items"].toArray() == itemsBefore);
+            d = addAndEdit("barAddMenu");
+            CHECK(d && d->isVisible() && d->path() == sepPath + "/0" && BarMenu::itemType("buttons", sepPath) == "menu");
+            if (d) d->reject();
+            settle(100);
+            CHECK(ToolbarBuilder::loadConfig()["toolbars"].toArray().at(1).toObject()["items"].toArray() == itemsBefore);
+        }
+        {
+            ButtonEditDialog* d = addAndEdit("barAddClickButton");
+            CHECK(d && d->isVisible() && d->path() == sepPath + "/0" && BarMenu::itemType("buttons", sepPath) == "clicks");
+            // Advanced...: Customize Toolbars takes over, the new 3-click button stays
+            if (QPushButton* adv = d ? d->findChild<QPushButton*>("buttonAdvanced") : nullptr) adv->click();
+            settle(100);
+            CHECK(BarMenu::itemType("buttons", sepPath) == "clicks");
+            ToolbarEditor* ed = findSingle<ToolbarEditor>();
+            CHECK(ed && ed->isVisible());
+            if (ed) { ed->reject(); delete ed; }
+            settle(100);
+            // with an action in it: Add on that action goes after the 3-click button on the bar, not into it
+            QJsonObject cfg = ToolbarBuilder::loadConfig();
+            QJsonArray bars = cfg["toolbars"].toArray();
+            QJsonObject bar = bars.at(1).toObject();
+            QJsonArray items = bar["items"].toArray();
+            QJsonObject box = items.at(sepPath.toInt()).toObject();
+            box["items"] = QJsonArray{QJsonObject{{"command", "nav.up"}}};
+            items[sepPath.toInt()] = box;
+            bar["items"] = items;
+            bars[1] = bar;
+            cfg["toolbars"] = bars;
+            CHECK(ToolbarBuilder::saveUserConfig(cfg));
+            QMenu* onAction = BarMenu::editMenu(l, "buttons", sepPath + "/0", l);
+            onAction->findChild<QAction*>("barAddSeparator")->trigger();
+            delete onAction;
+            settle(100);
+            const QString afterBox = QString::number(sepPath.toInt() + 1);
+            CHECK(BarMenu::itemType("buttons", afterBox) == "separator" && BarMenu::itemType("buttons", sepPath + "/1").isNull());
+            CHECK(BarMenu::removeItem("buttons", afterBox) && BarMenu::removeItem("buttons", sepPath));
+            settle(100);
+            CHECK(ToolbarBuilder::loadConfig()["toolbars"].toArray().at(1).toObject()["items"].toArray() == itemsBefore);
         }
 
         // entries of a drop-down menu: Alt+right-click closes the menu and shows the edit menu
@@ -1576,6 +1687,11 @@ int main(int argc, char** argv)
             for (QAction* a : fm->actions()) if (!a->isSeparator() && a->isVisible()) { first = a; break; }
             CHECK(first && first->property("cfgPath").toString().startsWith("0/"));
             const QPoint at = fm->actionGeometry(first).center();
+            // pressing Alt (to Alt+click an entry) leaves the menu open (QMenu would close itself)
+            QTest::keyPress(fm, Qt::Key_Alt, Qt::AltModifier);
+            QTest::keyRelease(fm, Qt::Key_Alt);
+            settle();
+            CHECK(fm->isVisible());
             lastName.clear();
             QTest::mousePress(fm, Qt::RightButton, Qt::AltModifier, at);
             QTest::mouseRelease(fm, Qt::RightButton, Qt::AltModifier, at);
@@ -1750,6 +1866,8 @@ int main(int argc, char** argv)
                 QTest::mouseRelease(bar, Qt::LeftButton, Qt::AltModifier, freeAt);
                 CHECK(waitFor([&] { return lastNames.contains("barBackground"); }));
                 CHECK(lastNames.contains("barAdd") && lastNames.contains("barBackgroundDefault"));   // a colour is set: Default too
+                // its Add menu is the one of a button's menu (at the end of the bar)
+                CHECK(lastAdds == (QStringList{"barAddButton", "barAddMenu", "barAddClickButton", "barAddSpacer", "barAddSeparator"}));
                 // its entry: the colour dialog
                 bool dialogSeen = false;
                 auto* poll = new QTimer;
@@ -1803,23 +1921,23 @@ int main(int argc, char** argv)
                 // rounded push buttons: General > Appearance, a preview first, the radius on Apply
                 {
                     CHECK(DisplayConfig::load().buttonRadius == ButtonStyle::kDefaultRadius);
-                    CHECK(qobject_cast<RoundButtonStyle*>(QApplication::style()) && ButtonStyle::radius() == 4);
+                    CHECK(qobject_cast<RoundButtonStyle*>(QApplication::style()) && ButtonStyle::radius() == ButtonStyle::kDefaultRadius);
                     l->openPreferences("appearance");
                     auto* pd = findSingle<PreferencesDialog>();
                     CHECK(pd && pd->currentPage() == "appearance");
                     auto* spin = pd->findChild<QSpinBox*>("buttonRadius");
                     auto* sample = pd->findChild<QPushButton*>("buttonSample1");
-                    CHECK(spin && sample && spin->value() == 4);
+                    CHECK(spin && sample && spin->value() == ButtonStyle::kDefaultRadius);
                     auto shot = [](QPushButton* b) { b->resize(90, 28); return b->grab().toImage(); };
                     spin->setValue(0);
                     const QImage square = shot(sample);
                     spin->setValue(12);
                     const QImage round = shot(sample);
-                    CHECK(square != round && ButtonStyle::radius() == 4);   // only the sample so far
+                    CHECK(square != round && ButtonStyle::radius() == ButtonStyle::kDefaultRadius);   // only the sample so far
                     CHECK(pd->apply());
                     CHECK(DisplayConfig::load().buttonRadius == 12 && ButtonStyle::radius() == 12);
-                    spin->setValue(4);
-                    CHECK(pd->apply() && ButtonStyle::radius() == 4);
+                    spin->setValue(ButtonStyle::kDefaultRadius);
+                    CHECK(pd->apply() && ButtonStyle::radius() == ButtonStyle::kDefaultRadius);
                     pd->reject();
                     CHECK(waitFor([&] { return !findSingle<PreferencesDialog>(); }));
                 }
@@ -1945,6 +2063,10 @@ int main(int argc, char** argv)
                 QApplication::sendEvent(win, &move);
                 QWidget* dropLine = fb->findChild<QWidget*>("toolbarDropLine");
                 CHECK(move.isAccepted() && dropLine && dropLine->isVisible());
+                // a small window of its own (painted during a real drag too), on the bar, light blue
+                CHECK(dropLine && dropLine->isWindow() && QRect(fb->mapToGlobal(QPoint(0, 0)), fb->size())
+                                                              .intersects(dropLine->geometry()));
+                CHECK(dropLine && dropLine->palette().color(QPalette::Window) == QColor(0x5a, 0xb4, 0xff));
                 // over the file display: no place for a button
                 const QPoint overFiles = l->source()->view()->viewport()->mapTo(l, QPoint(20, 20));
                 QDragMoveEvent away(overFiles, Qt::MoveAction | Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
@@ -2401,6 +2523,23 @@ int main(int argc, char** argv)
         pane.resize(3000, 300);
         settle(50);
         CHECK(over->isHidden());
+
+        // the path does not set the pane's minimum width (it held the window wide, more or less per
+        // folder); a last folder name too long for the bar is shortened, its full path in the tooltip
+        const QString longName = QString(60, u'x') + "end";
+        QDir().mkpath(R + "/pb/" + longName);
+        const int minShort = pane.minimumSizeHint().width();
+        pane.goTo(R + "/pb/" + longName);
+        settle(50);
+        CHECK(pane.minimumSizeHint().width() == minShort);
+        pane.resize(220, 300);
+        settle(50);
+        QToolButton* lastBtn = bar->findChildren<QToolButton*>("crumb").last();
+        CHECK(lastBtn->text() != longName && lastBtn->text().endsWith("end") && lastBtn->toolTip().endsWith(longName));
+        CHECK(lastBtn->geometry().right() < bar->width());
+        pane.resize(3000, 300);
+        settle(50);
+        CHECK(bar->findChildren<QToolButton*>("crumb").last()->text() == longName);
     }
 
 
@@ -3080,19 +3219,19 @@ int main(int argc, char** argv)
         {
             ToolbarEditor ed(l);
             CHECK(ed.selectItem("buttons", "2"));
-            auto* status = ed.findChild<QLabel*>("iconStatus");
-            auto* edit = ed.findChild<QLineEdit*>("iconEdit");
+            auto* status = ed.findChild<QLabel*>("itemIconStatus");
+            auto* edit = ed.findChild<QLineEdit*>("itemIcon");
             CHECK(status && status->text().contains("File not found"));
             CHECK(edit && edit->placeholderText().contains("edit-delete"));
             CHECK(ed.selectItem("buttons", "0"));
             CHECK(status->text().contains(QDir::toNativeSeparators(R + "/pics/red.png").toHtmlEscaped()));
-            auto* preview = ed.findChild<QLabel*>("iconPreview");
-            CHECK(preview && QColor(preview->pixmap().toImage().pixel(11, 11)) == QColor(Qt::red));
+            auto* preview = ed.findChild<QToolButton*>("itemIconPreview");
+            CHECK(preview && QColor(preview->icon().pixmap(22, 22).toImage().pixel(11, 11)) == QColor(Qt::red));
             // the menu has an icon row too; Default takes the icon off again
             CHECK(ed.selectItem("buttons", "3"));
-            CHECK(!ed.findChild<QWidget*>("iconBrowse")->isHidden() || ed.findChild<QWidget*>("iconBrowse")->isVisibleTo(&ed));
+            CHECK(!ed.findChild<QWidget*>("itemIconBrowse")->isHidden() || ed.findChild<QWidget*>("itemIconBrowse")->isVisibleTo(&ed));
             CHECK(edit->text() == QDir::toNativeSeparators(R + "/pics/two.ico") || edit->text() == R + "/pics/two.ico");
-            ed.findChild<QToolButton*>("iconClear")->click();
+            ed.findChild<QToolButton*>("itemIconClear")->click();
             CHECK(ed.save());
         }
         settle(50);
@@ -3343,7 +3482,7 @@ int main(int argc, char** argv)
             for (QAction* a : plain->actions()) if (a->isVisible()) names << a->text();
             CHECK(names == QStringList({"Move to Destination", "NAS", "Web"}));
         }
-        // the editor: "Entries show" for menus, "+ SFTP Bookmarks"
+        // the editor: "Actions show" for menus, "+ SFTP Bookmarks"
         {
             ToolbarEditor ed(l);
             CHECK(ed.selectItem("buttons", "1"));
@@ -3721,6 +3860,17 @@ int main(int argc, char** argv)
             CHECK(rp->currentItemPath() == O + "/sub/utf16b.txt");
             l->runCommand("file.rename", {{"path", O + "/sub/utf16b.txt"}, {"name", "utf16.txt"}});
             CHECK(FindResults::paths(rp->path()).contains(O + "/sub/utf16.txt"));
+            // Clipboard COPYNAMES in the results: each name with its own folder; =nopaths: the names alone
+            {
+                l->runCommand("Select ALL", {});
+                const int n = rp->view()->model()->rowCount(rp->view()->rootIndex());
+                l->runCommand("Clipboard COPYNAMES", {});
+                QStringList lines = QApplication::clipboard()->text().split('\n');
+                CHECK(n == 2 && lines.size() == n && lines.contains(QDir::toNativeSeparators(O + "/sub/utf16.txt")));
+                l->runCommand("Clipboard copynames=NoPaths", {});
+                lines = QApplication::clipboard()->text().split('\n');
+                CHECK(lines.size() == n && lines.contains("utf16.txt") && !lines.join('\n').contains(QDir::toNativeSeparators(O)));
+            }
             rp->clearSelection();
             rp->view()->setCurrentIndex({});
 
@@ -3747,6 +3897,25 @@ int main(int argc, char** argv)
             f->start();
             CHECK(!f->isSearching() && f->resultsUrl() == before && f->findChild<QLabel*>("findStatus")->text().contains("regular expression"));
             f->findChild<QComboBox*>("findNameMode")->setCurrentIndex(0);
+            // the context menu of a hit: Open Location goes to its folder with the hit selected; Back returns
+            {
+                const QString resultsPath = rp->path();
+                CHECK(waitFor([&] { return rp->view()->model()->rowCount(rp->view()->rootIndex()) == 1; }));
+                rp->selectPath(O + "/sub/note.md");
+                bool offered = false;
+                ContextMenu::setTestHook([&](QMenu* m) {
+                    for (QAction* a : m->actions())
+                        if (a->objectName() == "openLocation") { offered = true; a->trigger(); }
+                });
+                ContextMenu::showForSelection(l, false);
+                ContextMenu::setTestHook({});
+                CHECK(offered);
+                CHECK(waitFor([&] { return !rp->isResults() && QDir::cleanPath(rp->path()) == QDir::cleanPath(O + "/sub")
+                                           && rp->currentItemPath() == O + "/sub/note.md"; }));
+                CHECK(rp->selectedPaths() == QStringList{O + "/sub/note.md"});
+                rp->goBack();
+                CHECK(waitFor([&] { return rp->path() == resultsPath; }));
+            }
             // Up goes to the folder searched; Esc closes the panel
             rp->goUp();
             CHECK(waitFor([&] { return QDir::cleanPath(rp->path()) == QDir::cleanPath(O); }) && !rp->isResults());
@@ -4302,6 +4471,64 @@ int main(int argc, char** argv)
         CHECK(waitFor([&] { return pv->path() == V + "/hello.cpp" && pv->shownKind() == "text"; }));
         CHECK(pv->shownLanguage() == "cpp" && pv->shownText().contains("int main"));
 
+        // wrapping and line numbers: off by default, from Preferences > Windows > Preview (DisplayConfig), also
+        // switched in the preview's own menu (saved as that setting, every preview follows)
+        {
+            auto* text = pv->findChild<QPlainTextEdit*>("previewText");
+            auto* numbers = pv->findChild<QWidget*>("previewLineNumbers");
+            const DisplayConfig before = DisplayConfig::load();
+            CHECK(!DisplayConfig::defaults().previewWrap && !DisplayConfig::defaults().previewLineNumbers);
+            CHECK(text && numbers && !numbers->isVisible() && !pv->lineNumbers());
+            DisplayConfig on = before;
+            on.previewWrap = on.previewLineNumbers = true;
+            CHECK(DisplayConfig::save(on));   // as Preferences' Apply does
+            Window::applyDisplayToAll(on);
+            settle();
+            CHECK(pv->wordWrap() && pv->lineNumbers() && text->lineWrapMode() == QPlainTextEdit::WidgetWidth);
+            CHECK(numbers->isVisible() && numbers->width() > 0 && text->viewport()->x() >= numbers->width());
+            CHECK(DisplayConfig::fromJson(on.toJson()).previewLineNumbers && DisplayConfig::fromJson(on.toJson()).previewWrap);
+            PreviewPane::storeOption(false, false);   // the menu: line numbers off, saved
+            settle();
+            CHECK(!numbers->isVisible() && pv->wordWrap() && !DisplayConfig::load().previewLineNumbers);
+            {
+                PreferencesDialog dlg(l);
+                auto* wrapBox = dlg.findChild<QCheckBox*>("previewWrap");
+                auto* numBox = dlg.findChild<QCheckBox*>("previewLineNumbers");
+                CHECK(wrapBox && numBox && !numBox->isChecked());
+                if (numBox) numBox->setChecked(true);
+                CHECK(dlg.currentDisplay().previewLineNumbers);
+            }
+            CHECK(DisplayConfig::save(before));
+            Window::applyDisplayToAll(before);
+            settle();
+            CHECK(!pv->wordWrap() && !pv->lineNumbers() && !numbers->isVisible());
+        }
+
+        // the preview keeps its own keys (PreviewPane::ownKeys) while its text has the focus: Ctrl+A and
+        // Ctrl+C select and copy the text, not the list's files (Select All, Copy Files); in the list they do
+        {
+            auto* text = pv->findChild<QPlainTextEdit*>("previewText");
+            CHECK(text != nullptr);
+            if (text) {
+                l->activateWindow();
+                text->setFocus();
+                settle();
+                const QStringList selBefore = p->selectedPaths();
+                const QStringList filesBefore = FileClipboard::current().paths;
+                QApplication::clipboard()->setText("before");
+                QTest::keyClick(text, Qt::Key_A, Qt::ControlModifier);
+                QTest::keyClick(text, Qt::Key_C, Qt::ControlModifier);
+                CHECK(text->textCursor().selectedText().contains("int main"));
+                CHECK(QApplication::clipboard()->text().contains("int main"));
+                CHECK(p->selectedPaths() == selBefore && FileClipboard::current().paths == filesBefore);
+                p->view()->setFocus();
+                settle();
+                QTest::keyClick(p->view(), Qt::Key_C, Qt::ControlModifier);
+                CHECK(FileClipboard::current().paths == QStringList{V + "/hello.cpp"});
+                QApplication::clipboard()->clear();
+            }
+        }
+
         // find in the preview: Ctrl+F (file.find) with the focus in the preview; F3 / Shift+F3 / Esc
         {
             auto* text = pv->findChild<QPlainTextEdit*>("previewText");
@@ -4335,9 +4562,19 @@ int main(int argc, char** argv)
                 CHECK(bar->isHidden() && text->extraSelections().isEmpty());
                 CHECK(pv->scrollMarks().isEmpty() && pv->currentScrollMark() < 0);
                 pv->findChild<QCheckBox*>("previewFindCase")->setChecked(false);
-                // with File Find open, Ctrl+F goes to the preview wherever the focus is
+                // with File Find open: focus in a file list (clicked into it) -> File Find; anywhere else
+                // (File Find itself, the preview) -> the preview
                 l->showFind();
                 p->view()->setFocus();
+                settle();
+                l->runCommand("file.find", {});
+                CHECK(bar->isHidden() && l->findPanel()->isVisible());
+                CHECK(QApplication::focusWidget() && l->findPanel()->isAncestorOf(QApplication::focusWidget()));
+                l->runCommand("file.find", {});   // the focus is in File Find now
+                CHECK(!bar->isHidden());
+                pv->closeFind();
+                text->setFocus();
+                settle();
                 l->runCommand("file.find", {});
                 CHECK(!bar->isHidden());
                 pv->closeFind();
@@ -5619,7 +5856,7 @@ int main(int argc, char** argv)
             CHECK(SettingsSets::switchTo("toolbars", "Old", &err));
             const QJsonObject live = ToolbarBuilder::loadConfig();
             CHECK(live["toolbars"] == ToolbarBuilder::defaultConfig()["toolbars"]);
-            CHECK(live["configVersion"].toInt() == 39);
+            CHECK(live["configVersion"].toInt() == 41);
             CHECK(SettingsSets::switchTo("toolbars", before, &err));
             CHECK(SettingsSets::remove("toolbars", "Old", &err));
             CHECK(commandsOf(ToolbarBuilder::loadConfig(), "View").contains("view.details"));
@@ -5982,16 +6219,41 @@ int main(int argc, char** argv)
             QJsonObject v34 = QJsonDocument::fromJson(R"({"configVersion":34,
                 "toolbars":[{"id":"menus","items":[{"label":"File","items":[{"command":"lister.new","shortcut":"Ctrl+N"}]}]}],
                 "display":{"windowTitle":"{dir} - mine"}})").object();
-            CHECK(ToolbarBuilder::migrateConfig(v34) && v34.value("configVersion").toInt() == 39);
+            CHECK(ToolbarBuilder::migrateConfig(v34) && v34.value("configVersion").toInt() == 41);
             const QString bars = QString::fromUtf8(QJsonDocument(v34.value("toolbars").toArray()).toJson(QJsonDocument::Compact));
             CHECK(!bars.contains("lister") && bars.contains(R"("command":"window.new")"));
             CHECK(v34.value("display").toObject().value("windowTitle") == "{dir} - mine");   // display settings stay
+        }
+        {   // 41: Open Location in a saved files menu, after the Open entries, locked; not twice
+            QJsonObject v39 = QJsonDocument::fromJson(R"({"configVersion":39,"toolbars":[],"contextMenus":{
+                "files":{"items":[{"command":"item.open"},{"command":"item.openInDest"},{"command":"file.copy"}]},
+                "windowsFiles":{"position":"top","items":[{"id":"openLocation","command":"nav.goto"}]}}})").object();
+            CHECK(ToolbarBuilder::migrateConfig(v39) && v39.value("configVersion").toInt() == 41);
+            const QJsonObject menus = v39.value("contextMenus").toObject();
+            const QJsonArray files = menus.value("files").toObject().value("items").toArray();
+            CHECK(files.size() == 4 && files.at(2).toObject().value("id") == "openLocation"
+                  && files.at(2).toObject().value("args").toObject().value("path") == "{targetDir}"
+                  && files.at(2).toObject().value("locked").toBool());
+            const QJsonArray win = menus.value("windowsFiles").toObject().value("items").toArray();
+            CHECK(win.size() == 1 && win.at(0).toObject().value("locked").toBool());   // the one there, locked now
+            CHECK(!menus.contains("background"));   // not saved: stays the default
+        }
+        {   // 40 (Open Location without the lock, the Explorer one deleted): locked, and back
+            QJsonObject v40 = QJsonDocument::fromJson(R"({"configVersion":40,"toolbars":[],"contextMenus":{
+                "files":{"items":[{"command":"item.open"},{"id":"openLocation","command":"nav.goto","label":"Mine"}]},
+                "windowsFiles":{"position":"top","items":[]}}})").object();
+            CHECK(ToolbarBuilder::migrateConfig(v40) && v40.value("configVersion").toInt() == 41);
+            const QJsonObject menus = v40.value("contextMenus").toObject();
+            const QJsonArray files = menus.value("files").toObject().value("items").toArray();
+            CHECK(files.size() == 2 && files.at(1).toObject().value("locked").toBool() && files.at(1).toObject().value("label") == "Mine");
+            const QJsonArray win = menus.value("windowsFiles").toObject().value("items").toArray();
+            CHECK(win.size() == 1 && win.at(0).toObject().value("id") == "openLocation" && win.at(0).toObject().value("locked").toBool());
         }
         {   // 38: Ctrl+N = new folder (F7 stays, as a key of its own), Ctrl+Shift+N = new window
             const QByteArray v37json = R"({"configVersion":37,"toolbars":[{"id":"menus","items":[{"type":"menu","label":"File","items":[
                 {"command":"window.new","shortcut":"Ctrl+N"},{"command":"file.newFolder","shortcut":"F7"}]}]}],"hotkeys":[]})";
             QJsonObject v37 = QJsonDocument::fromJson(v37json).object();
-            CHECK(ToolbarBuilder::migrateConfig(v37) && v37.value("configVersion").toInt() == 39);
+            CHECK(ToolbarBuilder::migrateConfig(v37) && v37.value("configVersion").toInt() == 41);
             CHECK(ToolbarBuilder::commandShortcut(v37, "window.new") == "Ctrl+Shift+N");
             CHECK(ToolbarBuilder::commandShortcut(v37, "file.newFolder") == "Ctrl+N");
             const QJsonArray hk = v37.value("hotkeys").toArray();

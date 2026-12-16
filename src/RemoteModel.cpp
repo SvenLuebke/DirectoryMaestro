@@ -1,4 +1,5 @@
 #include "RemoteModel.h"
+#include "Utils.h"
 #include "ArchiveMime.h"
 #include "Archive.h"
 #include "Async.h"
@@ -214,31 +215,6 @@ QVariant RemoteModel::headerData(int section, Qt::Orientation o, int role) const
     return {};
 }
 
-static QString relTime(const QDateTime& t)
-{
-    if (!t.isValid()) return {};
-    const qint64 s = t.secsTo(QDateTime::currentDateTime());
-    if (s < 60) return QCoreApplication::translate("FileModel", "just now");
-    if (s < 3600) {
-        const int qlN = int(s / 60);
-        return QCoreApplication::translate("FileModel", "%n min ago", nullptr, qlN);
-    }
-    if (s < 86400) {
-        const int qlN = int(s / 3600);
-        return QCoreApplication::translate("FileModel", "%n hour(s) ago", nullptr, qlN);
-    }
-    if (s < 86400 * 31) {
-        const int qlN = int(s / 86400);
-        return QCoreApplication::translate("FileModel", "%n day(s) ago", nullptr, qlN);
-    }
-    if (s < 86400 * 365) {
-        const int qlN = int(s / (86400 * 30));
-        return QCoreApplication::translate("FileModel", "%n month(s) ago", nullptr, qlN);
-    }
-    const int qlN = int(s / (86400 * 365));
-    return QCoreApplication::translate("FileModel", "%n year(s) ago", nullptr, qlN);
-}
-
 QVariant RemoteModel::data(const QModelIndex& idx, int role) const
 {
     if (!idx.isValid() || idx.row() >= m_rows.size()) return {};
@@ -300,7 +276,7 @@ QVariant RemoteModel::data(const QModelIndex& idx, int role) const
     case C::PathLength:  return archive ? int(pathAt(idx.row()).size()) : int(Remote::join(l.path, e.name).size());
     case C::ModDate:     return e.modified.isValid() ? loc.toString(e.modified.date(), QLocale::ShortFormat) : QString();
     case C::ModTime:     return e.modified.isValid() ? loc.toString(e.modified.time(), QLocale::ShortFormat) : QString();
-    case C::ModRelative: return relTime(e.modified);
+    case C::ModRelative: return Utils::relativeTime(e.modified);
     case C::SizeBytes: case C::SizeKB:
         return e.isDir ? folderSizeText(pathAt(idx.row()), col) : sizeColumnText(e.size, col);
     case C::Owner:       return e.owner;

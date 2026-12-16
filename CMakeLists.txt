@@ -4,7 +4,7 @@ if(NOT DEFINED CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_CONFIGURATION_TYPES "Release;Debug;RelWithDebInfo;MinSizeRel" CACHE STRING "")
 endif()
 
-project(DirectoryMaestro VERSION 0.1.0 LANGUAGES CXX)
+project(DirectoryMaestro VERSION 0.1.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -40,6 +40,9 @@ add_library(maestro_core OBJECT
     src/PreviewPane.cpp
     src/FolderTreeWindow.cpp
     src/ButtonEditDialog.cpp
+    src/CommandForm.cpp
+    src/Utils.cpp
+    src/UtilsJson.cpp
     src/CommandCompleter.cpp
     src/Job.cpp
     src/FileLog.cpp
@@ -320,6 +323,17 @@ if(NOT DIRMAESTRO_BUILD_TESTS)
 endif()
 
 # Headless tests of the file-operation engine: ctest --test-dir build
+# The source code manual (docs/Doxyfile): cmake --build . --target maestro_docs -> <build>/docs/html/index.html
+find_package(Doxygen QUIET)
+if(DOXYGEN_FOUND)
+    add_custom_target(maestro_docs
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/docs
+        COMMAND ${CMAKE_COMMAND} -E env MAESTRO_DOCS_OUT=${CMAKE_BINARY_DIR}/docs ${DOXYGEN_EXECUTABLE} docs/Doxyfile
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        COMMENT "Source code manual: ${CMAKE_BINARY_DIR}/docs/html/index.html"
+        VERBATIM)
+endif()
+
 enable_testing()
 find_package(Qt6 REQUIRED COMPONENTS Core)
 add_executable(jobtest tests/jobtest.cpp src/Job.cpp src/Job.h src/FileLog.cpp src/Platform.cpp src/Sftp.cpp src/Messages.cpp src/Messages.h)
@@ -331,7 +345,7 @@ endif()
 add_test(NAME jobs COMMAND jobtest)
 
 add_executable(editortest tests/editortest.cpp)
-target_link_libraries(editortest PRIVATE maestro_core)
+target_link_libraries(editortest PRIVATE maestro_core Qt6::Test)
 add_test(NAME toolbar-editor COMMAND editortest)
 set_tests_properties(toolbar-editor PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 

@@ -1,6 +1,7 @@
 #pragma once
 #include <QDateTime>
 #include <QImage>
+#include <QKeySequence>
 #include <QRegularExpression>
 #include <QTimer>
 #include <QWidget>
@@ -17,6 +18,8 @@ class ImagePreview;
 // SOURCE pane. Pictures scaled to fit, text files as text, source code coloured (built-in
 // SyntaxHighlighter, no extra library), other files as a hex dump of their start, folders
 // with how many items they hold. Loading runs in the background; the newest request wins.
+struct DisplayConfig;
+
 class PreviewPane : public QWidget
 {
     Q_OBJECT
@@ -48,6 +51,10 @@ public:
     QString shownText() const;
     bool wordWrap() const { return m_wrap; }
     void setWordWrap(bool on);
+    bool lineNumbers() const { return m_lineNumbers; }
+    void setLineNumbers(bool on);
+    void applyDisplay(const DisplayConfig& cfg);
+    static void storeOption(bool wrap, bool on);
 
     // Editing a text file in the preview (complete local text files only): Edit, then Save (Ctrl+S)
     // or Cancel. Saving keeps the encoding, a BOM and the line ends.
@@ -66,8 +73,13 @@ public:
 
     // Find in the text shown (text files, the hex dump): a bar under it with the matches highlighted.
     // Enter / F3 next, Shift+Enter / Shift+F3 previous (both go round), Esc closes. Ctrl+F opens it while
-    // the preview has the focus or File Find is open already (the command file.find decides).
+    // the preview has the focus, or File Find is open and the focus is not in a file list (file.find decides).
     bool canFind() const;                     // text is shown
+
+    // The keys the preview keeps while its text has the focus, instead of the window's commands with the same
+    // key (Ctrl+C would copy the files, Ctrl+A select all of the list). The one list: add a key here.
+    // While editing, the text box keeps its usual editing keys anyway. (Ctrl+F: file.find decides, see above.)
+    static QList<QKeySequence::StandardKey> ownKeys();
     bool openFind();                          // false when there is no text to search
     void closeFind();
     // File Find's "Containing" text: the find bar opens with it for every text shown until it is closed
@@ -117,6 +129,7 @@ private:
     QString m_kind;
     int m_gen = 0;
     bool m_wrap = false;
+    bool m_lineNumbers = false;
     bool m_editing = false;
     bool m_loading = false;    // showNow() asked for an item that is not on screen yet
     bool m_pinned = false;     // "Keep editing" was chosen: stays on the file, asks no more

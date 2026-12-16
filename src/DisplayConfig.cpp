@@ -1,4 +1,5 @@
 #include "Messages.h"
+#include "UtilsJson.h"
 #include "Commands.h"
 #include "AdminMode.h"
 #include "DisplayConfig.h"
@@ -176,9 +177,8 @@ DisplayConfig DisplayConfig::defaults()
 {
     // read once: the "display" section of the shipped setup.json, over the code's own values
     static const DisplayConfig d = [] {
-        QJsonObject display;
-        QFile f(QStringLiteral(":/defaults/setup.json"));
-        if (f.open(QIODevice::ReadOnly)) display = QJsonDocument::fromJson(f.readAll()).object().value("display").toObject();
+        QJsonObject setup, display;
+        if (UtilsJson::read(QStringLiteral(":/defaults/setup.json"), &setup)) display = setup.value("display").toObject();
         else Messages::add(QStringLiteral("setup.json is missing from the resources: built-in display defaults are used"), Messages::Level::Warning);
         return fromJsonOver(builtInDefaults(), display);
     }();
@@ -353,6 +353,9 @@ DisplayConfig DisplayConfig::fromJsonOver(DisplayConfig c, const QJsonObject& o)
                 c.pathAliases << PathAlias{name, v.toObject().value("path").toString(), ToolbarBuilder::isEnabled(v.toObject())};
         }
     }
+    const QJsonObject previewObj = o.value("preview").toObject();
+    c.previewWrap = previewObj.value("wrap").toBool(c.previewWrap);
+    c.previewLineNumbers = previewObj.value("lineNumbers").toBool(c.previewLineNumbers);
     const QJsonObject tabsObj = o.value("tabs").toObject();
     c.tabsHideSingle = tabsObj.value("hideSingle").toBool(c.tabsHideSingle);
     c.tabsCloseButtons = tabsObj.value("closeButtons").toBool(c.tabsCloseButtons);
@@ -435,6 +438,7 @@ QJsonObject DisplayConfig::toJson() const
         {"windowsProperties", QJsonObject{{"enabled", propsEnabled}, {"network", propsNetwork}, {"cloud", propsCloud}}},
         {"backdrops", QJsonObject{{"fileDisplay", fileBackdrop.toJson()}, {"window", windowBackdrop.toJson()}}},
         {"tray", QJsonObject{{"icon", trayIcon}, {"keepRunning", trayKeepRunning}}},
+        {"preview", QJsonObject{{"wrap", previewWrap}, {"lineNumbers", previewLineNumbers}}},
         {"rename", QJsonObject{{"inPlace", renameInPlace}, {"onClick", renameOnClick}, {"select", renameSelect}}},
         {"jobs", QJsonObject{{"shown", jobsShown}, {"logEntries", logEntries}}},
         {"undo", QJsonObject{{"steps", undoSteps}, {"trashOverwritten", undoTrashOverwritten}}},
@@ -482,6 +486,7 @@ bool DisplayConfig::operator==(const DisplayConfig& o) const
         && renameInPlace == o.renameInPlace && renameOnClick == o.renameOnClick && renameSelect == o.renameSelect
         && jobsShown == o.jobsShown && logEntries == o.logEntries
         && undoSteps == o.undoSteps && adminDurations == o.adminDurations && undoTrashOverwritten == o.undoTrashOverwritten && iconTheme == o.iconTheme
+        && previewWrap == o.previewWrap && previewLineNumbers == o.previewLineNumbers
         && pathAliases == o.pathAliases && tabsHideSingle == o.tabsHideSingle && tabsCloseButtons == o.tabsCloseButtons && tabIcons == o.tabIcons
         && pathActiveBorder == o.pathActiveBorder && pathActiveBack == o.pathActiveBack
         && pathInactiveBorder == o.pathInactiveBorder && pathInactiveBack == o.pathInactiveBack

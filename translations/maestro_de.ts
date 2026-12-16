@@ -409,22 +409,6 @@
         <translation>Befehlseditor</translation>
     </message>
     <message>
-        <source>Choose a picture file</source>
-        <translation>Eine Bilddatei wählen</translation>
-    </message>
-    <message>
-        <source>Default</source>
-        <translation>Standard</translation>
-    </message>
-    <message>
-        <source>The command&apos;s own picture</source>
-        <translation>Das eigene Bild des Befehls</translation>
-    </message>
-    <message>
-        <source>Picture:</source>
-        <translation>Bild:</translation>
-    </message>
-    <message>
         <source>Show label</source>
         <translation>Beschriftung zeigen</translation>
     </message>
@@ -433,46 +417,8 @@
         <translation>Teilweise markiert: wie der Schaltflächenstil der Symbolleiste</translation>
     </message>
     <message>
-        <source>Label:</source>
-        <translation>Beschriftung:</translation>
-    </message>
-    <message>
-        <source>Name:</source>
-        <translation>Name:</translation>
-    </message>
-    <message>
         <source>Shown in the list of shortcuts (empty: the command&apos;s name)</source>
         <translation>Steht in der Liste der Tastenkürzel (leer: der Name des Befehls)</translation>
-    </message>
-    <message>
-        <source>Tooltip:</source>
-        <translation>Tooltip:</translation>
-    </message>
-    <message>
-        <source>Clear</source>
-        <translation>Leeren</translation>
-    </message>
-    <message>
-        <source>Shortcut:</source>
-        <translation>Tastenkürzel:</translation>
-    </message>
-    <message>
-        <source>The command, with its value after it: nav.goto D:\Projects, item.run notepad.exe {path},
-Go D:\Projects NEWTAB. Several lines run one after the other.
-A program with its arguments: echo.exe {F!}. Codes for the selection: {f} the first file,
-{F} all files, {d} {D} folders, {o} {O} both; ! needed, ? may be missing.</source>
-        <translation>Der Befehl, mit seinem Wert dahinter: nav.goto D:\Projects, item.run notepad.exe {path},
-Go D:\Projects NEWTAB. Mehrere Zeilen laufen nacheinander.
-Ein Programm mit seinen Argumenten: echo.exe {F!}. Codes für die Auswahl: {f} die erste Datei,
-{F} alle Dateien, {d} {D} Ordner, {o} {O} beides; ! nötig, ? darf fehlen.</translation>
-    </message>
-    <message>
-        <source>Choose a folder: written after the command (Go To when there is none)</source>
-        <translation>Einen Ordner wählen: wird hinter den Befehl geschrieben (Gehe zu, wenn keiner da ist)</translation>
-    </message>
-    <message>
-        <source>Command:</source>
-        <translation>Befehl:</translation>
     </message>
     <message>
         <source>Advanced...</source>
@@ -487,44 +433,16 @@ Ein Programm mit seinen Argumenten: echo.exe {F!}. Codes für die Auswahl: {f} d
         <translation>Einen Befehl eingeben.</translation>
     </message>
     <message>
+        <source>Name</source>
+        <translation>Name</translation>
+    </message>
+    <message>
         <source>Press the key for it in the Shortcut field.</source>
         <translation>Die Taste dafür im Feld Tastenkürzel drücken.</translation>
     </message>
     <message>
-        <source>Also used by: %1. Only one of them works.</source>
-        <translation>Auch benutzt von: %1. Nur eins davon funktioniert.</translation>
-    </message>
-    <message>
         <source>A button needs a command: the previous one is kept</source>
         <translation>Eine Schaltfläche braucht einen Befehl: der bisherige bleibt</translation>
-    </message>
-    <message>
-        <source>default: %1</source>
-        <translation>Standard: %1</translation>
-    </message>
-    <message>
-        <source>picture file or theme icon name</source>
-        <translation>Bilddatei oder Name eines Theme-Symbols</translation>
-    </message>
-    <message>
-        <source>For example: %1</source>
-        <translation>Zum Beispiel: %1</translation>
-    </message>
-    <message>
-        <source>Folder</source>
-        <translation>Ordner</translation>
-    </message>
-    <message>
-        <source>Icon File</source>
-        <translation>Symboldatei</translation>
-    </message>
-    <message>
-        <source>Pictures (%1)</source>
-        <translation>Bilder (%1)</translation>
-    </message>
-    <message>
-        <source>All files (*)</source>
-        <translation>Alle Dateien (*)</translation>
     </message>
 </context>
 <context>
@@ -547,6 +465,147 @@ Ein Programm mit seinen Argumenten: echo.exe {F!}. Codes für die Auswahl: {f} d
     </message>
 </context>
 <context>
+    <name>CommandForm</name>
+    <message>
+        <source>A command, or one per line (run top to bottom; comments: // or /* */)</source>
+        <translation>Ein Befehl oder einer pro Zeile (von oben nach unten ausgeführt; Kommentare: // oder /* */)</translation>
+    </message>
+    <message>
+        <source>A command, with its value after it: nav.goto D:\Projects, item.run notepad.exe {path},
+view.sortBy size order=descending, or a one-line command (Copy D:\Backup MOVE).
+Several lines run one after the other; the action takes its name and icon from the first.
+// comments to the end of the line, /* ... */ also over several lines
+(at the start of a line or after a blank, not inside quotes).
+A program with its arguments also works: echo.exe {F!}  (on the PATH, or its full path).
+Codes for the selection: {f} the first file, {F} all files, {d} {D} folders, {o} {O} both;
+{f!} needs one (else nothing runs), {f?} may be missing.</source>
+        <translation>Ein Befehl, mit seinem Wert dahinter: nav.goto D:\Projects, item.run notepad.exe {path},
+view.sortBy size order=descending, oder ein einzeiliger Befehl (Copy D:\Backup MOVE).
+Mehrere Zeilen laufen nacheinander; die Aktion nimmt Name und Symbol von der ersten.
+// Kommentare bis zum Zeilenende, /* ... */ auch über mehrere Zeilen
+(am Zeilenanfang oder nach einem Leerzeichen, nicht in Anführungszeichen).
+Auch ein Programm mit seinen Argumenten geht: echo.exe {F!}  (im PATH oder mit vollem Pfad).
+Codes für die Auswahl: {f} die erste Datei, {F} alle Dateien, {d} {D} Ordner, {o} {O} beides;
+{f!} braucht eine (sonst läuft nichts), {f?} darf fehlen.</translation>
+    </message>
+    <message>
+        <source>Choose a folder: written after the command (Go To when there is none)</source>
+        <translation>Einen Ordner wählen: wird hinter den Befehl geschrieben (Gehe zu, wenn keiner da ist)</translation>
+    </message>
+    <message>
+        <source>Command</source>
+        <translation>Befehl</translation>
+    </message>
+    <message>
+        <source>Label</source>
+        <translation>Beschriftung</translation>
+    </message>
+    <message>
+        <source>(the command&apos;s name)</source>
+        <translation>(Name des Befehls)</translation>
+    </message>
+    <message>
+        <source>Tooltip</source>
+        <translation>Tooltip</translation>
+    </message>
+    <message>
+        <source>Choose a picture file</source>
+        <translation>Eine Bilddatei wählen</translation>
+    </message>
+    <message>
+        <source>Browse...</source>
+        <translation>Durchsuchen...</translation>
+    </message>
+    <message>
+        <source>Use a picture file (PNG, ICO, SVG, ...) as the icon</source>
+        <translation>Eine Bilddatei (PNG, ICO, SVG, ...) als Symbol verwenden</translation>
+    </message>
+    <message>
+        <source>Default</source>
+        <translation>Standard</translation>
+    </message>
+    <message>
+        <source>Back to the command&apos;s own icon</source>
+        <translation>Zurück zum eigenen Symbol des Befehls</translation>
+    </message>
+    <message>
+        <source>Icon</source>
+        <translation>Symbol</translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation>Leeren</translation>
+    </message>
+    <message>
+        <source>Shortcut</source>
+        <translation>Tastenkürzel</translation>
+    </message>
+    <message>
+        <source>Locked: this action can be deleted and its command changed only in Expert mode. Click to unlock it.</source>
+        <translation>Gesperrt: Diese Aktion kann nur im Expertenmodus gelöscht und ihr Befehl nur dort geändert werden. Klicken zum Entsperren.</translation>
+    </message>
+    <message>
+        <source>Not locked. Click to lock it: then it can be deleted and its command changed only in Expert mode.</source>
+        <translation>Nicht gesperrt. Klicken zum Sperren: Dann kann sie nur im Expertenmodus gelöscht und ihr Befehl nur dort geändert werden.</translation>
+    </message>
+    <message>
+        <source>For example: %1</source>
+        <translation>Zum Beispiel: %1</translation>
+    </message>
+    <message>
+        <source>picture file or theme icon name (none)</source>
+        <translation>Bilddatei oder Symbolname (keiner)</translation>
+    </message>
+    <message>
+        <source>picture file or theme icon name (default: %1)</source>
+        <translation>Bilddatei oder Symbolname (Standard: %1)</translation>
+    </message>
+    <message>
+        <source>Icon theme: %1</source>
+        <translation>Symbolthema: %1</translation>
+    </message>
+    <message>
+        <source>File not found: the default icon is shown instead</source>
+        <translation>Datei nicht gefunden: stattdessen wird das Standardsymbol gezeigt</translation>
+    </message>
+    <message>
+        <source>This picture cannot be read: the default icon is shown instead</source>
+        <translation>Dieses Bild kann nicht gelesen werden: stattdessen wird das Standardsymbol gezeigt</translation>
+    </message>
+    <message>
+        <source>No icon with this name in the icon theme or the system</source>
+        <translation>Kein Symbol dieses Namens im Symbolthema oder im System</translation>
+    </message>
+    <message>
+        <source>Also used by: %1. Only one of them works.</source>
+        <translation>Auch benutzt von: %1. Nur eins davon funktioniert.</translation>
+    </message>
+    <message>
+        <source>Folder</source>
+        <translation>Ordner</translation>
+    </message>
+    <message>
+        <source>Icon File</source>
+        <translation>Symboldatei</translation>
+    </message>
+    <message>
+        <source>Pictures (%1)</source>
+        <translation>Bilder (%1)</translation>
+    </message>
+    <message>
+        <source>All files (*)</source>
+        <translation>Alle Dateien (*)</translation>
+    </message>
+    <message>
+        <source>Insert a code for the selected files and folders</source>
+        <translation>Einen Code für die ausgewählten Dateien und Ordner einfügen</translation>
+    </message>
+    <message>
+        <source>! = needed: without such an item nothing runs.   ? = may be missing.</source>
+        <translation>! = nötig: ohne so einen Eintrag läuft nichts.   ? = darf fehlen.</translation>
+    </message>
+</context>
+<context>
     <name>CommandList</name>
     <message>
         <source>Function</source>
@@ -559,6 +618,21 @@ Ein Programm mit seinen Argumenten: echo.exe {F!}. Codes für die Auswahl: {f} d
     <message>
         <source>Action name</source>
         <translation>Aktionsname</translation>
+    </message>
+</context>
+<context>
+    <name>CommandPicker</name>
+    <message>
+        <source>&lt;b&gt;Commands&lt;/b&gt; (drag into the actions, or double-click)</source>
+        <translation>&lt;b&gt;Befehle&lt;/b&gt; (in die Aktionen ziehen oder doppelklicken)</translation>
+    </message>
+    <message>
+        <source>All</source>
+        <translation>Alle</translation>
+    </message>
+    <message>
+        <source>Search</source>
+        <translation>Suchen</translation>
     </message>
 </context>
 <context>
@@ -1367,8 +1441,20 @@ Ein Programm mit seinen Argumenten: echo.exe {F!}. Codes für die Auswahl: {f} d
         <translation>Ein Ordner darunter</translation>
     </message>
     <message>
+        <source>In find results</source>
+        <translation>In Suchergebnissen</translation>
+    </message>
+    <message>
         <source>&lt;b&gt;Menus&lt;/b&gt;</source>
         <translation>&lt;b&gt;Menüs&lt;/b&gt;</translation>
+    </message>
+    <message>
+        <source>Right-click: Restore Default</source>
+        <translation>Rechtsklick: Standard wiederherstellen</translation>
+    </message>
+    <message>
+        <source>Its actions as shipped (nothing is saved until OK or Apply)</source>
+        <translation>Seine Aktionen wie ausgeliefert (gespeichert wird erst mit OK oder Übernehmen)</translation>
     </message>
     <message>
         <source>Show the Windows Explorer menu here</source>
@@ -1379,10 +1465,6 @@ Ein Programm mit seinen Argumenten: echo.exe {F!}. Codes für die Auswahl: {f} d
         <translation>Aus: diese Liste ist das ganze Menü, auch für lokale Dateien und Ordner</translation>
     </message>
     <message>
-        <source>These entries go</source>
-        <translation>Diese Einträge stehen</translation>
-    </message>
-    <message>
         <source>above Explorer&apos;s</source>
         <translation>über denen des Explorers</translation>
     </message>
@@ -1391,20 +1473,16 @@ Ein Programm mit seinen Argumenten: echo.exe {F!}. Codes für die Auswahl: {f} d
         <translation>unter denen des Explorers</translation>
     </message>
     <message>
-        <source>&lt;b&gt;Entries&lt;/b&gt; (drag to reorder; drop onto a submenu to nest; drag commands in from the right)</source>
-        <translation>&lt;b&gt;Einträge&lt;/b&gt; (zum Umordnen ziehen; auf ein Untermenü ziehen zum Verschachteln; Befehle von rechts hereinziehen)</translation>
-    </message>
-    <message>
         <source>Icon</source>
         <translation>Symbol</translation>
     </message>
     <message>
-        <source>Entry</source>
-        <translation>Eintrag</translation>
-    </message>
-    <message>
         <source>Shown for</source>
         <translation>Gezeigt für</translation>
+    </message>
+    <message>
+        <source>Action</source>
+        <translation>Aktion</translation>
     </message>
     <message>
         <source>+ Separator</source>
@@ -1419,66 +1497,52 @@ Ein Programm mit seinen Argumenten: echo.exe {F!}. Codes für die Auswahl: {f} d
         <translation>Entfernen</translation>
     </message>
     <message>
-        <source>Entry properties</source>
-        <translation>Eigenschaften des Eintrags</translation>
-    </message>
-    <message>
-        <source>A command with its values, e.g. Go {target} NEWTAB or item.run notepad.exe.
-{target} is the item the menu is for (the folder for the empty space, the drive&apos;s root
-for a drive button), {targets} all of them.</source>
-        <translation>Ein Befehl mit seinen Werten, z. B. Go {target} NEWTAB oder item.run notepad.exe.
-{target} ist der Eintrag, für den das Menü ist (der Ordner bei der freien Fläche, das Stammverzeichnis
-des Laufwerks bei einer Laufwerksschaltfläche), {targets} alle davon.</translation>
-    </message>
-    <message>
-        <source>(the command&apos;s name)</source>
-        <translation>(Name des Befehls)</translation>
-    </message>
-    <message>
-        <source>(the command&apos;s icon)</source>
-        <translation>(Symbol des Befehls)</translation>
+        <source>(menu)</source>
+        <translation>(Menü)</translation>
     </message>
     <message>
         <source>Only when files are on the clipboard</source>
         <translation>Nur wenn Dateien in der Zwischenablage sind</translation>
     </message>
     <message>
+        <source>These actions go</source>
+        <translation>Diese Aktionen stehen</translation>
+    </message>
+    <message>
+        <source>&lt;b&gt;Actions&lt;/b&gt; (drag to reorder; drop onto a submenu to nest; drag commands in from the right)</source>
+        <translation>&lt;b&gt;Aktionen&lt;/b&gt; (zum Umordnen ziehen; auf ein Untermenü ziehen zum Verschachteln; Befehle von rechts hereinziehen)</translation>
+    </message>
+    <message>
+        <source>A command with its values, e.g. Go {target} NEWTAB or item.run notepad.exe.
+{target} is the item the menu is for (the folder for the empty space, the drive&apos;s root
+for a drive button), {targets} all of them, {targetDir} the folder {target} is in.
+Several lines run one after the other; the action takes its name and icon from the first.</source>
+        <translation>Ein Befehl mit seinen Werten, z. B. Go {target} NEWTAB oder item.run notepad.exe.
+{target} ist der Eintrag, für den das Menü ist (der Ordner bei der freien Fläche, das Stammverzeichnis
+des Laufwerks bei einer Laufwerksschaltfläche), {targets} alle davon, {targetDir} der Ordner, in dem {target} liegt.
+Mehrere Zeilen laufen nacheinander; die Aktion nimmt Name und Symbol von der ersten.</translation>
+    </message>
+    <message>
+        <source>An action needs a command: the previous one is kept</source>
+        <translation>Eine Aktion braucht einen Befehl: der bisherige bleibt</translation>
+    </message>
+    <message>
+        <source>A key for this action: it runs it for what the menu would be for now
+(Tabs: the current tab; Files: the selection; the others: the current folder)</source>
+        <translation>Eine Taste für diese Aktion: Sie führt sie für das aus, wofür das Menü jetzt wäre
+(Tabs: der aktuelle Tab; Dateien: die Auswahl; die anderen: der aktuelle Ordner)</translation>
+    </message>
+    <message>
         <source>e.g. *.txt;*.md (empty = every name)</source>
         <translation>z. B. *.txt;*.md (leer = jeder Name)</translation>
     </message>
     <message>
-        <source>Command</source>
-        <translation>Befehl</translation>
-    </message>
-    <message>
-        <source>Label</source>
-        <translation>Beschriftung</translation>
-    </message>
-    <message>
-        <source>A key for this entry: it runs the entry for what the menu would be for now
-(Tabs: the current tab; Files: the selection; the others: the current folder)</source>
-        <translation>Eine Taste für diesen Eintrag: Sie führt ihn für das aus, wofür das Menü jetzt wäre
-(Tabs: der aktuelle Tab; Dateien: die Auswahl; die anderen: der aktuelle Ordner)</translation>
-    </message>
-    <message>
-        <source>Clear</source>
-        <translation>Leeren</translation>
-    </message>
-    <message>
-        <source>Shortcut</source>
-        <translation>Tastenkürzel</translation>
+        <source>Action properties</source>
+        <translation>Eigenschaften der Aktion</translation>
     </message>
     <message>
         <source>Names</source>
         <translation>Namen</translation>
-    </message>
-    <message>
-        <source>&lt;b&gt;Commands&lt;/b&gt; (drag into the entries, or double-click)</source>
-        <translation>&lt;b&gt;Befehle&lt;/b&gt; (in die Einträge ziehen oder doppelklicken)</translation>
-    </message>
-    <message>
-        <source>Search</source>
-        <translation>Suchen</translation>
     </message>
     <message>
         <source>Add to menu</source>
@@ -2234,8 +2298,8 @@ Die Symbolnamen, die Directory Maestro verwendet:
         <translation>Tastenkürzel</translation>
     </message>
     <message>
-        <source>On: uncheck to leave this entry out (it stays here)</source>
-        <translation>Ein: Haken entfernen, um den Eintrag wegzulassen (er bleibt hier erhalten)</translation>
+        <source>On: uncheck to leave this action out (it stays here)</source>
+        <translation>Ein: Haken entfernen, um die Aktion wegzulassen (sie bleibt hier erhalten)</translation>
     </message>
     <message>
         <source>Off: left out of the menu or toolbar; check to use it again</source>
@@ -2244,6 +2308,10 @@ Die Symbolnamen, die Directory Maestro verwendet:
     <message>
         <source>Off: left out of the menu or toolbar (Expert mode in Preferences &gt; Appearance shows the switches)</source>
         <translation>Aus: nicht im Menü oder in der Symbolleiste (der Expertenmodus unter Einstellungen &gt; Erscheinungsbild zeigt die Schalter)</translation>
+    </message>
+    <message>
+        <source>Locked: can be deleted and its command changed only in Expert mode</source>
+        <translation>Gesperrt: nur im Expertenmodus zu löschen und im Befehl zu ändern</translation>
     </message>
 </context>
 <context>
@@ -2976,6 +3044,26 @@ Die Symbolnamen, die Directory Maestro verwendet:
         <translation>strecken</translation>
     </message>
     <message>
+        <source>text</source>
+        <translation>Text</translation>
+    </message>
+    <message>
+        <source>wrap</source>
+        <translation>umbrechen</translation>
+    </message>
+    <message>
+        <source>word wrap</source>
+        <translation>Zeilenumbruch</translation>
+    </message>
+    <message>
+        <source>line numbers</source>
+        <translation>Zeilennummern</translation>
+    </message>
+    <message>
+        <source>long lines</source>
+        <translation>lange Zeilen</translation>
+    </message>
+    <message>
         <source>drives</source>
         <translation>laufwerke</translation>
     </message>
@@ -3295,6 +3383,22 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
     <message>
         <source>Open Log</source>
         <translation>Protokoll öffnen</translation>
+    </message>
+    <message>
+        <source>Wrap long lines at the width of the preview</source>
+        <translation>Lange Zeilen an der Breite der Vorschau umbrechen</translation>
+    </message>
+    <message>
+        <source>Text files</source>
+        <translation>Textdateien</translation>
+    </message>
+    <message>
+        <source>Show line numbers</source>
+        <translation>Zeilennummern zeigen</translation>
+    </message>
+    <message>
+        <source>&lt;small&gt;Both can also be switched with a right-click in the preview&apos;s text.&lt;/small&gt;</source>
+        <translation>&lt;small&gt;Beides lässt sich auch mit einem Rechtsklick in den Text der Vorschau umschalten.&lt;/small&gt;</translation>
     </message>
     <message>
         <source>Show Directory Maestro in the notification area (tray)</source>
@@ -4594,6 +4698,10 @@ ein Programm und seine Argumente für Programm ausführen (notepad.exe {path}), 
         <translation>Lange Zeilen umbrechen</translation>
     </message>
     <message>
+        <source>Line Numbers</source>
+        <translation>Zeilennummern</translation>
+    </message>
+    <message>
         <source>Colour As</source>
         <translation>Einfärben als</translation>
     </message>
@@ -4757,8 +4865,16 @@ ein Programm und seine Argumente für Programm ausführen (notepad.exe {path}), 
         <translation>Schaltfläche...</translation>
     </message>
     <message>
+        <source>New Button</source>
+        <translation>Neue Schaltfläche</translation>
+    </message>
+    <message>
         <source>Menu...</source>
         <translation>Menü...</translation>
+    </message>
+    <message>
+        <source>3-Click Button...</source>
+        <translation>3-Klick-Schaltfläche...</translation>
     </message>
     <message>
         <source>Delete %1</source>
@@ -4795,6 +4911,10 @@ ein Programm und seine Argumente für Programm ausführen (notepad.exe {path}), 
     <message>
         <source>Entries</source>
         <translation>Einträge</translation>
+    </message>
+    <message>
+        <source>3-click button</source>
+        <translation>3-Klick-Schaltfläche</translation>
     </message>
     <message>
         <source>Command</source>
@@ -5810,6 +5930,10 @@ Vergleichen Sie ihn mit dem, den Ihnen der Administrator des Servers gegeben hat
         <translation>Windows-Fehler %1</translation>
     </message>
     <message>
+        <source>macOS Keychain</source>
+        <translation>macOS-Schlüsselbund</translation>
+    </message>
+    <message>
         <source>the system keyring (Secret Service)</source>
         <translation>den Schlüsselbund des Systems (Secret Service)</translation>
     </message>
@@ -6402,6 +6526,26 @@ Vergleichen Sie ihn mit dem, den Ihnen der Administrator des Servers gegeben hat
 <context>
     <name>ToolbarBuilder</name>
     <message>
+        <source>This action can&apos;t be deleted and its command can&apos;t be changed (only in Expert mode: Preferences &gt; Appearance)</source>
+        <translation>Diese Aktion kann nicht gelöscht und ihr Befehl nicht geändert werden (nur im Expertenmodus: Einstellungen &gt; Erscheinungsbild)</translation>
+    </message>
+    <message>
+        <source>Right-click: %1</source>
+        <translation>Rechtsklick: %1</translation>
+    </message>
+    <message>
+        <source>Middle-click: %1</source>
+        <translation>Mittelklick: %1</translation>
+    </message>
+    <message>
+        <source>Left-click: %1</source>
+        <translation>Linksklick: %1</translation>
+    </message>
+    <message>
+        <source>%1 (off)</source>
+        <translation>%1 (aus)</translation>
+    </message>
+    <message>
         <source>%1  (network drive: %2)</source>
         <translation>%1  (Netzlaufwerk: %2)</translation>
     </message>
@@ -6427,6 +6571,10 @@ Vergleichen Sie ihn mit dem, den Ihnen der Administrator des Servers gegeben hat
     <message>
         <source>&lt;b&gt;Toolbars&lt;/b&gt;</source>
         <translation>&lt;b&gt;Symbolleisten&lt;/b&gt;</translation>
+    </message>
+    <message>
+        <source>Right-click: Restore Default, Delete</source>
+        <translation>Rechtsklick: Standard wiederherstellen, Löschen</translation>
     </message>
     <message>
         <source>New</source>
@@ -6487,10 +6635,6 @@ Leer: nach dem Titel benannt. Ein geänderter Name ersetzt beim Speichern die al
         <translation>Datei</translation>
     </message>
     <message>
-        <source>&lt;b&gt;Items&lt;/b&gt; (drag to reorder; drop onto a menu to nest; drag commands in from the right)</source>
-        <translation>&lt;b&gt;Einträge&lt;/b&gt; (ziehen zum Umsortieren; auf ein Menü ablegen zum Verschachteln; Befehle von rechts hineinziehen)</translation>
-    </message>
-    <message>
         <source>+ Separator</source>
         <translation>+ Trennlinie</translation>
     </message>
@@ -6515,54 +6659,64 @@ Leer: nach dem Titel benannt. Ein geänderter Name ersetzt beim Speichern die al
         <translation>Entfernen</translation>
     </message>
     <message>
-        <source>Item properties</source>
-        <translation>Eigenschaften des Eintrags</translation>
+        <source>Left (LMB)</source>
+        <translation>Links (LMT)</translation>
     </message>
     <message>
-        <source>A command, or one per line (run top to bottom; comments: // or /* */)</source>
-        <translation>Ein Befehl oder einer pro Zeile (von oben nach unten ausgeführt; Kommentare: // oder /* */)</translation>
+        <source>Right (RMB)</source>
+        <translation>Rechts (RMT)</translation>
     </message>
     <message>
-        <source>A command, with its value after it: nav.goto D:\Projects, item.run notepad.exe {path},
-view.sortBy size order=descending, or a one-line command (Copy D:\Backup MOVE).
-Several lines run one after the other; the button takes its name and icon from the first.
-// comments to the end of the line, /* ... */ also over several lines
-(at the start of a line or after a blank, not inside quotes).
-A program with its arguments also works: echo.exe {F!}  (on the PATH, or its full path).
-Codes for the selection: {f} the first file, {F} all files, {d} {D} folders, {o} {O} both;
-{f!} needs one (else nothing runs), {f?} may be missing.</source>
-        <translation>Ein Befehl, mit seinem Wert dahinter: nav.goto D:\Projects, item.run notepad.exe {path},
-view.sortBy size order=descending, oder ein einzeiliger Befehl (Copy D:\Backup MOVE).
-Mehrere Zeilen laufen nacheinander; die Schaltfläche nimmt Name und Symbol von der ersten.
-// Kommentare bis zum Zeilenende, /* ... */ auch über mehrere Zeilen
-(am Zeilenanfang oder nach einem Leerzeichen, nicht in Anführungszeichen).
-Auch ein Programm mit seinen Argumenten geht: echo.exe {F!}  (im PATH oder mit vollem Pfad).
-Codes für die Auswahl: {f} die erste Datei, {F} alle Dateien, {d} {D} Ordner, {o} {O} beides;
-{f!} braucht eine (sonst läuft nichts), {f?} darf fehlen.</translation>
+        <source>Middle (MMB)</source>
+        <translation>Mitte (MMT)</translation>
     </message>
     <message>
-        <source>(default)</source>
-        <translation>(Standard)</translation>
+        <source>Mouse button</source>
+        <translation>Maustaste</translation>
     </message>
     <message>
-        <source>Clear</source>
-        <translation>Leeren</translation>
+        <source>Restore All Defaults...</source>
+        <translation>Alle Standardwerte...</translation>
+    </message>
+    <message>
+        <source>All toolbars, or all context menus on that tab. For one of them: right-click it in the list.</source>
+        <translation>Alle Symbolleisten bzw. alle Kontextmenüs auf diesem Reiter. Für eine/eines davon: in der Liste rechtsklicken.</translation>
+    </message>
+    <message>
+        <source>This toolbar holds actions that can&apos;t be deleted (only in Expert mode: Preferences &gt; Appearance).</source>
+        <translation>Diese Symbolleiste enthält Aktionen, die nicht gelöscht werden können (nur im Expertenmodus: Einstellungen &gt; Erscheinungsbild).</translation>
+    </message>
+    <message>
+        <source>Restore Default of &quot;%1&quot;</source>
+        <translation>Standard von „%1“ wiederherstellen</translation>
+    </message>
+    <message>
+        <source>Its buttons and settings as shipped (nothing is saved until OK or Apply)</source>
+        <translation>Ihre Schaltflächen und Einstellungen wie ausgeliefert (gespeichert wird erst mit OK oder Übernehmen)</translation>
+    </message>
+    <message>
+        <source>A toolbar of your own: there is no shipped version of it</source>
+        <translation>Eine eigene Symbolleiste: Es gibt keine ausgelieferte Fassung davon</translation>
+    </message>
+    <message>
+        <source>Delete...</source>
+        <translation>Löschen...</translation>
+    </message>
+    <message>
+        <source>RMB</source>
+        <translation>RMT</translation>
+    </message>
+    <message>
+        <source>MMB</source>
+        <translation>MMT</translation>
+    </message>
+    <message>
+        <source>LMB</source>
+        <translation>LMT</translation>
     </message>
     <message>
         <source>Command</source>
         <translation>Befehl</translation>
-    </message>
-    <message>
-        <source>Label</source>
-        <translation>Beschriftung</translation>
-    </message>
-    <message>
-        <source>Icon</source>
-        <translation>Symbol</translation>
-    </message>
-    <message>
-        <source>Shortcut</source>
-        <translation>Tastenkürzel</translation>
     </message>
     <message>
         <source>Show the label next to the icon</source>
@@ -6571,18 +6725,6 @@ Codes für die Auswahl: {f} die erste Datei, {F} alle Dateien, {d} {D} Ordner, {
     <message>
         <source>On or off for this button only; unchanged buttons follow the toolbar&apos;s button style</source>
         <translation>Nur für diese Schaltfläche ein oder aus; unveränderte Schaltflächen folgen dem Stil der Symbolleiste</translation>
-    </message>
-    <message>
-        <source>&lt;b&gt;Commands&lt;/b&gt; (drag into the items, or double-click)</source>
-        <translation>&lt;b&gt;Befehle&lt;/b&gt; (in die Einträge ziehen oder doppelklicken)</translation>
-    </message>
-    <message>
-        <source>All</source>
-        <translation>Alle</translation>
-    </message>
-    <message>
-        <source>Search</source>
-        <translation>Suchen</translation>
     </message>
     <message>
         <source>Add to toolbar</source>
@@ -6640,10 +6782,6 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
         <translation>   ⚠ unbekannter Befehl</translation>
     </message>
     <message>
-        <source>%1 (off)</source>
-        <translation>%1 (aus)</translation>
-    </message>
-    <message>
         <source>(menu)</source>
         <translation>(Menü)</translation>
     </message>
@@ -6652,16 +6790,32 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
         <translation>Eine Schaltfläche braucht einen Befehl: der bisherige bleibt</translation>
     </message>
     <message>
-        <source>For example: %1</source>
-        <translation>Zum Beispiel: %1</translation>
+        <source>&lt;b&gt;Actions&lt;/b&gt; (drag to reorder; drop onto a menu to nest; drag commands in from the right)</source>
+        <translation>&lt;b&gt;Aktionen&lt;/b&gt; (ziehen zum Umsortieren; auf ein Menü ablegen zum Verschachteln; Befehle von rechts hineinziehen)</translation>
     </message>
     <message>
-        <source>Insert a code for the selected files and folders</source>
-        <translation>Einen Code für die ausgewählten Dateien und Ordner einfügen</translation>
+        <source>+ 3-Click Button</source>
+        <translation>+ 3-Klick-Schaltfläche</translation>
     </message>
     <message>
-        <source>! = needed: without such an item nothing runs.   ? = may be missing.</source>
-        <translation>! = nötig: ohne so einen Eintrag läuft nichts.   ? = darf fehlen.</translation>
+        <source>Action properties</source>
+        <translation>Eigenschaften der Aktion</translation>
+    </message>
+    <message>
+        <source>Actions show</source>
+        <translation>Aktionen zeigen</translation>
+    </message>
+    <message>
+        <source>The mouse button this action of the 3-click button is for; the button looks like its left-click action</source>
+        <translation>Die Maustaste, für die diese Aktion der 3-Klick-Schaltfläche gilt; die Schaltfläche sieht aus wie ihre Aktion für die linke Maustaste</translation>
+    </message>
+    <message>
+        <source>3-click button</source>
+        <translation>3-Klick-Schaltfläche</translation>
+    </message>
+    <message>
+        <source>%1  (3-click button)</source>
+        <translation>%1  (3-Klick-Schaltfläche)</translation>
     </message>
     <message>
         <source>Could not write %1</source>
@@ -6750,28 +6904,8 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
         <translation>Doppelklick auf eine Zeile bearbeitet sie. Bei Tasten ohne Schaltfläche steht das unter „Wo“.</translation>
     </message>
     <message>
-        <source>Browse...</source>
-        <translation>Durchsuchen...</translation>
-    </message>
-    <message>
-        <source>Use a picture file (PNG, ICO, SVG, ...) as this button&apos;s icon</source>
-        <translation>Eine Bilddatei (PNG, ICO, SVG, ...) als Symbol dieser Schaltfläche verwenden</translation>
-    </message>
-    <message>
         <source>Default</source>
         <translation>Standard</translation>
-    </message>
-    <message>
-        <source>Back to the command&apos;s own icon</source>
-        <translation>Zurück zum eigenen Symbol des Befehls</translation>
-    </message>
-    <message>
-        <source>Icon File</source>
-        <translation>Symboldatei</translation>
-    </message>
-    <message>
-        <source>Pictures (%1)</source>
-        <translation>Bilder (%1)</translation>
     </message>
     <message>
         <source>Another toolbar uses %1</source>
@@ -6784,30 +6918,6 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
     <message>
         <source>Saved as %1</source>
         <translation>Gespeichert als %1</translation>
-    </message>
-    <message>
-        <source>picture file or theme icon name (none)</source>
-        <translation>Bilddatei oder Symbolname (keiner)</translation>
-    </message>
-    <message>
-        <source>picture file or theme icon name (default: %1)</source>
-        <translation>Bilddatei oder Symbolname (Standard: %1)</translation>
-    </message>
-    <message>
-        <source>Icon theme: %1</source>
-        <translation>Symbolthema: %1</translation>
-    </message>
-    <message>
-        <source>File not found: the default icon is shown instead</source>
-        <translation>Datei nicht gefunden: stattdessen wird das Standardsymbol gezeigt</translation>
-    </message>
-    <message>
-        <source>This picture cannot be read: the default icon is shown instead</source>
-        <translation>Dieses Bild kann nicht gelesen werden: stattdessen wird das Standardsymbol gezeigt</translation>
-    </message>
-    <message>
-        <source>No icon with this name in the icon theme or the system</source>
-        <translation>Kein Symbol dieses Namens im Symbolthema oder im System</translation>
     </message>
     <message>
         <source>+ SFTP Bookmarks</source>
@@ -6826,10 +6936,6 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
         <translation>Nur Symbol (Text als Tooltip)</translation>
     </message>
     <message>
-        <source>Entries show</source>
-        <translation>Einträge zeigen</translation>
-    </message>
-    <message>
         <source>Show a small down arrow (▾) after the label</source>
         <translation>Einen kleinen Pfeil nach unten (▾) hinter der Beschriftung zeigen</translation>
     </message>
@@ -6844,10 +6950,6 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
     <message>
         <source>☰ SFTP bookmarks (automatic)</source>
         <translation>☰ SFTP-Lesezeichen (automatisch)</translation>
-    </message>
-    <message>
-        <source>All files (*)</source>
-        <translation>Alle Dateien (*)</translation>
     </message>
     <message>
         <source>+ Network Drives</source>
@@ -6923,6 +7025,10 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
     <message>
         <source>Extension</source>
         <translation>Endung</translation>
+    </message>
+    <message>
+        <source>Open Location</source>
+        <translation>Speicherort öffnen</translation>
     </message>
     <message>
         <source>Window</source>

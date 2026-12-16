@@ -1,4 +1,5 @@
 #include "SettingsSets.h"
+#include "UtilsJson.h"
 #include "DisplayConfig.h"
 #include "Window.h"
 #include "InternalCommands.h"
@@ -14,7 +15,6 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
@@ -51,22 +51,6 @@ QString configDir() { return ToolbarBuilder::configDir(); }
 QString serversFile() { return configDir() + QStringLiteral("/servers.json"); }
 QString scriptsDir() { return configDir() + QStringLiteral("/scripts"); }
 
-QJsonObject readJson(const QString& f)
-{
-    QFile in(f);
-    if (!in.open(QIODevice::ReadOnly)) return {};
-    return QJsonDocument::fromJson(in.readAll()).object();
-}
-
-bool writeJson(const QString& f, const QJsonObject& o)
-{
-    QDir().mkpath(QFileInfo(f).absolutePath());
-    QSaveFile out(f);
-    if (!out.open(QIODevice::WriteOnly)) return false;
-    out.write(QJsonDocument(o).toJson(QJsonDocument::Indented));
-    return out.commit();
-}
-
 bool copyFile(const QString& from, const QString& to)
 {
     QDir().mkpath(QFileInfo(to).absolutePath());
@@ -87,7 +71,7 @@ bool copyDir(const QString& from, const QString& to)
     return ok;
 }
 
-QJsonObject activeMap() { return readJson(setsDir() + QStringLiteral("/active.json")); }
+QJsonObject activeMap() { return UtilsJson::read(setsDir() + QStringLiteral("/active.json")); }
 
 // live -> folder
 bool capture(const QString& group, const QString& dir)
@@ -96,7 +80,7 @@ bool capture(const QString& group, const QString& dir)
     if (group == "toolbars") {
         const QJsonObject cfg = ToolbarBuilder::loadConfig();
         // with the version, so a set saved by an older Directory Maestro gets the later menu changes when it comes back
-        return writeJson(dir + "/settings.json", QJsonObject{{"toolbars", cfg.value("toolbars")}, {"contextMenus", cfg.value("contextMenus")},
+        return UtilsJson::write(dir + "/settings.json", QJsonObject{{"toolbars", cfg.value("toolbars")}, {"contextMenus", cfg.value("contextMenus")},
                                                      {"hotkeys", cfg.value("hotkeys")}, {"configVersion", cfg.value("configVersion")}});
     }
     if (isDisplayGroup(group)) {
@@ -104,7 +88,7 @@ bool capture(const QString& group, const QString& dir)
         QJsonObject mine;
         for (auto it = display.begin(); it != display.end(); ++it)
             if (groupOfKey(it.key()) == group) mine[it.key()] = it.value();
-        return writeJson(dir + "/settings.json", QJsonObject{{"display", mine}});
+        return UtilsJson::write(dir + "/settings.json", QJsonObject{{"display", mine}});
     }
     if (group == "sftp") {
         const QString live = serversFile();
@@ -121,7 +105,7 @@ bool restore(const QString& group, const QString& dir, bool defaults)
 {
     if (group == "toolbars") {
         QJsonObject cfg = ToolbarBuilder::loadConfig();
-        const QJsonObject set = defaults ? QJsonObject() : readJson(dir + "/settings.json");
+        const QJsonObject set = defaults ? QJsonObject() : UtilsJson::read(dir + "/settings.json");
         cfg["toolbars"] = set.contains("toolbars") ? set.value("toolbars") : ToolbarBuilder::defaultConfig().value("toolbars");
         cfg["contextMenus"] = set.contains("contextMenus") ? set.value("contextMenus") : ToolbarBuilder::defaultConfig().value("contextMenus");
         cfg["hotkeys"] = (set.contains("hotkeys") ? set.value("hotkeys") : ToolbarBuilder::defaultConfig().value("hotkeys")).toArray();
@@ -137,7 +121,7 @@ bool restore(const QString& group, const QString& dir, bool defaults)
         QJsonObject display = cfg.value("display").toObject();
         for (const QString& k : display.keys())
             if (groupOfKey(k) == group) display.remove(k);
-        const QJsonObject set = defaults ? QJsonObject() : readJson(dir + "/settings.json").value("display").toObject();
+        const QJsonObject set = defaults ? QJsonObject() : UtilsJson::read(dir + "/settings.json").value("display").toObject();
         for (auto it = set.begin(); it != set.end(); ++it)
             if (groupOfKey(it.key()) == group) display[it.key()] = it.value();
         // keys left out take the built-in defaults: written in full, so the file says what is used
@@ -162,7 +146,7 @@ void setActive(const QString& group, const QString& set)
 {
     QJsonObject m = activeMap();
     m[group] = set;
-    writeJson(setsDir() + QStringLiteral("/active.json"), m);
+    UtilsJson::write(setsDir() + QStringLiteral("/active.json"), m);
 }
 
 bool known(const QString& group)
@@ -350,7 +334,7 @@ bool resetAll(QString* error)
     QDirIterator it(setsDir() + "/sftp", {QStringLiteral("servers.json")}, QDir::Files, QDirIterator::Subdirectories);
     while (it.hasNext()) files << it.next();
     for (const QString& f : files)
-        for (const QJsonValue& v : readJson(f).value("servers").toArray()) {
+        for (const QJsonValue& v : UtilsJson::read(f).value("servers").toArray()) {
             const QJsonObject o = v.toObject();
             ids.insert(o.value("id").toString().isEmpty() ? o.value("url").toString() : o.value("id").toString());
         }

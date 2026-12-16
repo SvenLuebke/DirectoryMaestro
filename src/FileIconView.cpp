@@ -3,7 +3,6 @@
 #include "DragImage.h"
 #include "FileView.h"
 #include "Thumbnails.h"
-#include "Backdrop.h"
 
 #include <QDragEnterEvent>
 #include <QMimeData>
@@ -327,11 +326,7 @@ void FileIconView::wheelEvent(QWheelEvent* e)
         return;
     }
     if (e->modifiers() & Qt::ControlModifier) {   // list and icons: the font size
-        m_wheelRest += e->angleDelta().y();
-        const int steps = m_wheelRest / 120;
-        m_wheelRest -= steps * 120;
-        if (steps != 0) emit fontSizeStep(steps);
-        e->accept();
+        if (const int steps = FileView::fontWheelSteps(e, &m_wheelRest)) emit fontSizeStep(steps);
         return;
     }
     // Thumbnails scroll per pixel (IconMode), so a notch moved only a few pixels: scroll whole rows.
@@ -360,13 +355,8 @@ void FileIconView::updateGeometries()
 
 QString FileIconView::dropTarget(const QPoint& pos, const QStringList& sources, QModelIndex* hit) const
 {
-    *hit = QModelIndex();
-    const QModelIndex idx = indexAt(pos);
-    if (idx.isValid() && m_isDir && m_isDir(idx)) {
-        const QString p = itemInfo(idx).first;
-        if (!p.isEmpty() && !sources.contains(p)) { *hit = idx; return p; }
-    }
-    return m_currentDir;
+    return FileView::dropTargetAt(indexAt(pos), rootIndex(), sources, m_currentDir,
+                                  [this](const QModelIndex& i) { return itemInfo(i).first; }, m_isDir, hit);
 }
 
 void FileIconView::startDrag(Qt::DropActions supported)
@@ -377,10 +367,7 @@ void FileIconView::startDrag(Qt::DropActions supported)
 void FileIconView::dragEnterEvent(QDragEnterEvent* e)
 {
     QListView::dragEnterEvent(e);
-    const QStringList src = FileView::localPaths(e->mimeData());
-    if (src.isEmpty()) { e->ignore(); return; }
-    e->setDropAction(FileView::chooseAction(e, src, m_currentDir));
-    e->accept();
+    FileView::dragEntered(e, m_currentDir);
 }
 
 void FileIconView::dragMoveEvent(QDragMoveEvent* e)
@@ -393,13 +380,8 @@ void FileIconView::dragMoveEvent(QDragMoveEvent* e)
     updateDragScroll(e->position().toPoint());   // also when nothing can be dropped here: the target may be further on
     QModelIndex hit;
     const QString target = dropTarget(e->position().toPoint(), src, &hit);
-    const Qt::DropAction a = FileView::chooseAction(e, src, target);
-    m_dragAction = a;
-    if (a == Qt::IgnoreAction) { e->ignore(); DragImage::hideDropLabel(); return; }
-    DragImage::showDropLabel(viewport()->mapToGlobal(e->position().toPoint()), a, target);
-    e->setDropAction(a);
-    e->accept();
-    if (QModelIndex(m_hit) != hit) { m_hit = hit; viewport()->update(); }
+    m_dragAction = FileView::dragMoved(e, src, target, viewport());
+    if (m_dragAction != Qt::IgnoreAction) FileView::showHit(m_hit, hit, viewport());
 }
 
 int FileIconView::dragScrollSpeed(int* dx, int* dy) const
@@ -456,7 +438,7 @@ void FileIconView::dragScrollStep()
     if (m_dragSources.isEmpty()) return;
     QModelIndex hit;
     const QString target = dropTarget(m_dragPos, m_dragSources, &hit);
-    if (QModelIndex(m_hit) != hit) { m_hit = hit; viewport()->update(); }
+    FileView::showHit(m_hit, hit, viewport());
     if (m_dragAction != Qt::IgnoreAction)
         DragImage::showDropLabel(viewport()->mapToGlobal(m_dragPos), m_dragAction, target);
 }
@@ -465,32 +447,17 @@ void FileIconView::dragLeaveEvent(QDragLeaveEvent* e)
 {
     QListView::dragLeaveEvent(e);
     stopDragScroll();
-    DragImage::hideDropLabel();
-    m_hit = QModelIndex();
-    viewport()->update();
+    FileView::dragEnded(m_hit, viewport());
 }
 
 void FileIconView::dropEvent(QDropEvent* e)
 {
-    // Never QListView::dropEvent: the model would copy/move on the GUI thread.
     const QStringList src = FileView::localPaths(e->mimeData());
-    bool handled = false;
-    if (!src.isEmpty()) {
-        QModelIndex hit;
-        const QString target = dropTarget(e->position().toPoint(), src, &hit);
-        const Qt::DropAction a = FileView::chooseAction(e, src, target);
-        if (a != Qt::IgnoreAction) {
-            emit filesDropped(src, target, a);
-            e->setDropAction((e->possibleActions() & Qt::CopyAction) ? Qt::CopyAction : a);
-            e->accept();
-            handled = true;
-        }
-    }
-    if (!handled) e->ignore();
+    QModelIndex hit;
+    const QString target = src.isEmpty() ? QString() : dropTarget(e->position().toPoint(), src, &hit);
+    if (const Qt::DropAction a = FileView::dropped(e, src, target); a != Qt::IgnoreAction) emit filesDropped(src, target, a);
     stopDragScroll();
-    DragImage::hideDropLabel();
-    m_hit = QModelIndex();
-    viewport()->update();
+    FileView::dragEnded(m_hit, viewport());
     stopAutoScroll();
     setState(NoState);
 }
@@ -498,19 +465,12 @@ void FileIconView::dropEvent(QDropEvent* e)
 void FileIconView::scrollContentsBy(int dx, int dy)
 {
     QListView::scrollContentsBy(dx, dy);
-    if (Backdrop::get(Backdrop::FileDisplay).isOn()) viewport()->update();   // the moved picture is drawn again in place
+    FileView::backdropScrolled(viewport());
 }
 
 void FileIconView::paintEvent(QPaintEvent* e)
 {
-    if (const Backdrop::Spec bd = Backdrop::get(Backdrop::FileDisplay); bd.isOn()) {
-        QPainter p(viewport());
-        Backdrop::paint(p, viewport()->rect(), bd, viewport()->palette().color(viewport()->backgroundRole()));
-    }
+    FileView::paintBackdrop(viewport());
     QListView::paintEvent(e);
-    if (m_hit.isValid()) {
-        QPainter p(viewport());
-        p.setPen(QPen(palette().color(QPalette::Highlight), 2));
-        p.drawRect(visualRect(m_hit).adjusted(1, 1, -1, -1));
-    }
+    if (m_hit.isValid()) FileView::paintHit(viewport(), visualRect(m_hit));
 }

@@ -13,17 +13,21 @@
 #include <QTextDocument>
 #include <algorithm>
 
+/// Proposals for `edit` from now on (the completer belongs to the edit)
 CommandCompleter* CommandCompleter::attach(QPlainTextEdit* edit)
 {
     if (auto* existing = edit->findChild<CommandCompleter*>(QString(), Qt::FindDirectChildrenOnly)) return existing;
     return new CommandCompleter(edit);
 }
 
+/// One line for the command fields' tooltips: that proposals come, and how
 QString CommandCompleter::hint()
 {
     return tr("While typing, commands and their switches are proposed (Ctrl+Space: always).");
 }
 
+/// Proposals for edit from now on (the completer belongs to the edit): the list opens when a character is
+/// typed and follows the cursor while it is open. Example: new CommandCompleter(commandEdit)
 CommandCompleter::CommandCompleter(QPlainTextEdit* edit)
     : QObject(edit), m_edit(edit)
 {
@@ -54,7 +58,8 @@ CommandCompleter::CommandCompleter(QPlainTextEdit* edit)
     });
 }
 
-// after the edit has moved its cursor
+/// Refreshes the list once the edit has moved its cursor (queued; several calls count once). open: open the
+/// list if it is closed.
 void CommandCompleter::scheduleRefresh(bool open)
 {
     m_pendingOpen = m_pendingOpen || open;
@@ -67,6 +72,8 @@ void CommandCompleter::scheduleRefresh(bool open)
     }, Qt::QueuedConnection);
 }
 
+/// Ctrl+Space in the edit opens the list; in the open list Enter, Return and Tab take the chosen proposal and
+/// Esc closes the list (not the dialog).
 bool CommandCompleter::eventFilter(QObject* watched, QEvent* event)
 {
     if (event->type() != QEvent::KeyPress) return QObject::eventFilter(watched, event);
@@ -98,8 +105,8 @@ bool CommandCompleter::eventFilter(QObject* watched, QEvent* event)
     }
 }
 
-// Inside a comment or quotes at the end of `text` (the document up to the cursor)? As parseFunction
-// reads them: // and /* only at the start of a line or after a blank, not inside quotes.
+/// Inside a comment or quotes at the end of `text` (the document up to the cursor)? As parseFunction
+/// reads them: // and /* only at the start of a line or after a blank, not inside quotes.
 static bool inCommentOrQuotes(const QString& text)
 {
     bool block = false, quote = false, lineComment = false, afterBlank = true;
@@ -121,6 +128,7 @@ static bool inCommentOrQuotes(const QString& text)
     return block || quote || lineComment;
 }
 
+/// The command named name (its id, also in other upper / lower case); nullptr if there is none.
 static const Command* findCommand(const QString& name)
 {
     const CommandRegistry& r = CommandRegistry::instance();
@@ -130,6 +138,8 @@ static const Command* findCommand(const QString& name)
     return nullptr;
 }
 
+/// What is typed at the cursor: the word with its start, whether it is the line's first word, the line's
+/// command and the switches already written; not valid inside comments, quotes or values.
 CommandCompleter::Context CommandCompleter::context() const
 {
     Context c;
@@ -159,6 +169,8 @@ CommandCompleter::Context CommandCompleter::context() const
     return c;
 }
 
+/// The proposals for context c, best first: commands for the first word, else the command's switches and
+/// NAME= arguments not written yet, or the selection codes for a word starting with {.
 QList<CommandCompleter::Proposal> CommandCompleter::proposalsFor(const Context& c) const
 {
     QList<Proposal> out;
@@ -218,6 +230,7 @@ QList<CommandCompleter::Proposal> CommandCompleter::proposalsFor(const Context& 
     return out;
 }
 
+/// What would be offered at the cursor now (the text each proposal puts in place); for tests
 QStringList CommandCompleter::proposals() const
 {
     QStringList out;
@@ -225,6 +238,8 @@ QStringList CommandCompleter::proposals() const
     return out;
 }
 
+/// Fills the list from the cursor's context and shows it at the cursor (open: also when it was closed);
+/// nothing to offer, or only what is written already, closes it.
 void CommandCompleter::refresh(bool open)
 {
     QAbstractItemView* popup = m_completer->popup();
@@ -254,6 +269,7 @@ void CommandCompleter::refresh(bool open)
     m_completer->complete(r);
 }
 
+/// Puts `text` in place of the word at the cursor, as taking a proposal does
 void CommandCompleter::insert(const QString& text)
 {
     if (text.isEmpty()) return;

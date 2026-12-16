@@ -34,14 +34,18 @@
 #include <QMessageBox>
 #include <QPushButton>
 
-// Re-reads every remote folder shown with this URL (local folders are watched by the system).
+/// Re-reads every remote folder shown with this URL (local folders are watched by the system).
 static void refreshRemote(const QString& dirUrl)
 {
     for (QWidget* w : QApplication::allWidgets())
         if (auto* p = qobject_cast<FilePane*>(w); p && p->isRemote() && p->path() == dirUrl) p->refresh();
 }
 
-// A quick operation on a server (rename, new folder) on a worker thread, then the folder is re-read.
+/// A quick operation on a server (rename, new folder) on a worker thread, then the folder is re-read.
+//// A quick operation on a server (rename, new folder) on a worker thread; then the folder is re-read.
+//// op gets the path on the server (not the URL). On failure "failText: error" is shown above the file list.
+//// Example: runRemote(l, url, tr("Rename failed"),
+////     [=](Remote::Connection* c, const QString& p, QString* e) { return c->rename(p, newPath, e); });
 void runRemote(Window* l, const QString& url, const QString& failText,
                std::function<bool(Remote::Connection*, const QString& path, QString* err)> op)
 {
@@ -58,7 +62,7 @@ void runRemote(Window* l, const QString& url, const QString& failText,
     });
 }
 
-// Archives are read-only: changing commands stop with a message there.
+/// Archives are read-only: changing commands stop with a message there.
 static bool refuseInArchive(Window* l, FilePane* p)
 {
     if (!p || !p->isArchive()) return false;
@@ -77,8 +81,8 @@ static bool pickDestination(Window* l, QString* out)
     return true;
 }
 
-// args: {"to": folder} instead of the destination, {"here": true} = into the source folder
-// (copies get a new name), {"files": [...]} instead of the selection
+/// args: {"to": folder} instead of the destination, {"here": true} = into the source folder
+/// (copies get a new name), {"files": [...]} instead of the selection
 static void transfer(Window* l, Job::Type type, const QVariantMap& args = {})
 {
     FilePane* src = l->source();
@@ -143,8 +147,8 @@ static void remove(Window* l, bool toTrash, bool confirm = true)
 
 static void renameItem(Window* l, FilePane* p, const QString& src, const QString& name);
 
-// Change Name after a conflict: the name editor again, holding the name that was typed (in the file
-// display when renaming happens there, else the Rename dialog).
+/// Change Name after a conflict: the name editor again, holding the name that was typed (in the file
+/// display when renaming happens there, else the Rename dialog).
 static void renameAgain(Window* l, FilePane* p, const QString& src, const QString& typed)
 {
     if (p && DisplayConfig::load().renameInPlace) {
@@ -156,7 +160,7 @@ static void renameAgain(Window* l, FilePane* p, const QString& src, const QStrin
     if (ok) renameItem(l, p, src, name.trimmed());
 }
 
-// Renames one item (local or on a server) to a new name in the same folder, then selects it.
+/// Renames one item (local or on a server) to a new name in the same folder, then selects it.
 static void renameItem(Window* l, FilePane* p, const QString& src, const QString& name)
 {
     const QString old = Vfs::fileName(src);
@@ -213,8 +217,8 @@ static void renameItem(Window* l, FilePane* p, const QString& src, const QString
     }
 }
 
-// Starts the walks and reports when the last one is done: one folder with its numbers, several
-// with their total.
+/// Starts the walks and reports when the last one is done: one folder with its numbers, several
+/// with their total.
 static void getFolderSize(Window* l, const QString& only)
 {
     FilePane* p = l->source();
@@ -285,7 +289,7 @@ void CmdRun::FileDeletePermanent(Window* l, Args a)
     remove(l, false, a.value("confirm", true).toBool());
 }
 
-// Batch rename: pattern / find & replace / case for the selection, with a preview.
+/// Batch rename: pattern / find & replace / case for the selection, with a preview.
 void CmdRun::FileBatchRename(Window* l, Args)
 {
     FilePane* p = l->source();
@@ -298,7 +302,7 @@ void CmdRun::FileBatchRename(Window* l, Args)
     if (dlg.exec() == QDialog::Accepted) l->showMessage(QObject::tr("%n item(s) renamed", nullptr, int(sel.size())));
 }
 
-// The paths as text: {"paths": [...]} (a context menu's items), else the selection
+/// The paths as text: {"paths": [...]} (a context menu's items), else the selection
 void CmdRun::EditCopyPath(Window* l, Args a)
 {
     QStringList paths = a.value("paths").toStringList();
@@ -311,7 +315,7 @@ void CmdRun::EditCopyPath(Window* l, Args a)
     QApplication::clipboard()->setText(native.join('\n'));
 }
 
-// Files on the system clipboard (also to and from Explorer / other file managers)
+/// Files on the system clipboard (also to and from Explorer / other file managers)
 void CmdRun::EditCopyFiles(Window* l, Args)
 {
     FilePane* p = l->source();
@@ -333,7 +337,7 @@ void CmdRun::EditCutFiles(Window* l, Args)
     l->showMessage(QObject::tr("%n item(s) cut: paste them where they should go", nullptr, int(sel.size())));
 }
 
-// into the SOURCE folder; {"dir": ...} pastes elsewhere
+/// into the SOURCE folder; {"dir": ...} pastes elsewhere
 void CmdRun::EditPaste(Window* l, Args a)
 {
     FilePane* p = l->source();
@@ -359,17 +363,17 @@ void CmdRun::EditPaste(Window* l, Args a)
     l->showJobs();
 }
 
-// The size of everything inside the selected folders (or the folder shown when no folder is
-// selected), on a worker thread. The result shows in the Size column and in the status bar.
-// {"path": ...} sizes that folder.
+/// The size of everything inside the selected folders (or the folder shown when no folder is
+/// selected), on a worker thread. The result shows in the Size column and in the status bar.
+/// {"path": ...} sizes that folder.
 void CmdRun::FileGetFolderSize(Window* l, Args a)
 {
     getFolderSize(l, a.value("path").toString());
 }
 
-// F2: the name editor in the file display (Preferences > File Displays > Renaming), else a dialog.
-// With {"name": ...} (and optionally {"path": ...}) it renames straight away: the in-place editor
-// and scripts use that.
+/// F2: the name editor in the file display (Preferences > File Displays > Renaming), else a dialog.
+/// With {"name": ...} (and optionally {"path": ...}) it renames straight away: the in-place editor
+/// and scripts use that.
 void CmdRun::FileRename(Window* l, Args a)
 {
     FilePane* p = l->source();

@@ -1,4 +1,5 @@
 #include "ToolbarEditor.h"
+#include "CommandForm.h"
 #include <QDir>
 #include <QTimer>
 #include <QFileDialog>
@@ -17,6 +18,8 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QDragMoveEvent>
+#include <QPainter>
 #include <QDialogButtonBox>
 #include <QTabWidget>
 #include <QFormLayout>
@@ -46,8 +49,8 @@
 #include <optional>
 #include <QPointer>
 
-// The alternating rows as a faint grey: the style's own colour is too strong in some (Windows) styles.
-// 5 % of the text colour into the background: #f3f3f3 on white, a touch lighter on dark themes.
+/// The alternating rows as a faint grey: the style's own colour is too strong in some (Windows) styles.
+/// 5 % of the text colour into the background: `#f3f3f3` on white, a touch lighter on dark themes.
 static void softAlternateRows(QAbstractItemView* v)
 {
     QPalette p = v->palette();
@@ -64,6 +67,8 @@ static void softAlternateRows(QAbstractItemView* v)
 
 // ------------------------------------------------------------------ drag & drop widgets
 
+/// The command list of Customize Toolbars (Function | Icon | Action name), sorted; its entries are dragged
+/// out as copies (the list keeps them).
 CommandList::CommandList(QWidget* parent)
     : QTreeWidget(parent)
 {
@@ -79,8 +84,10 @@ CommandList::CommandList(QWidget* parent)
     setDefaultDropAction(Qt::CopyAction);   // the list keeps its entries
 }
 
+/// The one drag format of the list: mimeFormat() (the command id).
 QStringList CommandList::mimeTypes() const { return {mimeFormat()}; }
 
+/// The drag data of the first dragged entry: its command id.
 QMimeData* CommandList::mimeData(const QList<QTreeWidgetItem*>& items) const
 {
     if (items.isEmpty()) return nullptr;
@@ -89,6 +96,73 @@ QMimeData* CommandList::mimeData(const QList<QTreeWidgetItem*>& items) const
     return m;
 }
 
+/// The Commands column: a label, the category and search fields, the list of every command, the add button
+/// with addText. prefix names the widgets (see the class). Used by ToolbarEditor and ContextMenuPage.
+CommandPicker::CommandPicker(const QString& addText, const QString& prefix, QWidget* parent)
+    : QWidget(parent)
+{
+    auto name = [&prefix](const char* n) {   // "commandList" or "contextCommandList"
+        const QString s = QLatin1String(n);
+        return prefix.isEmpty() ? s.left(1).toLower() + s.mid(1) : prefix + s;
+    };
+    auto* lay = new QVBoxLayout(this);
+    lay->setContentsMargins(0, 0, 0, 0);
+    lay->addWidget(new QLabel(tr("<b>Commands</b> (drag into the actions, or double-click)")));
+    auto* filters = new QHBoxLayout;
+    m_category = new QComboBox;
+    m_category->setObjectName(name("CommandCategory"));
+    m_category->addItem(tr("All"), QString());
+    for (const QString& cat : CommandRegistry::categories()) m_category->addItem(cat, cat);
+    m_search = new QLineEdit;
+    m_search->setObjectName(name("CommandSearch"));
+    m_search->setPlaceholderText(tr("Search"));
+    m_search->setClearButtonEnabled(true);
+    filters->addWidget(m_category, 1);
+    filters->addWidget(m_search, 1);
+    lay->addLayout(filters);
+    m_list = new CommandList;
+    m_list->setObjectName(name("CommandList"));
+    m_list->setIconSize(QSize(18, 18));
+    for (const Command* c : CommandRegistry::instance().all()) {
+        auto* it = new QTreeWidgetItem(m_list, {c->text, QString(), c->id});
+        it->setData(0, Qt::UserRole, c->id);
+        it->setData(0, Qt::UserRole + 1, CommandRegistry::category(c->id));
+        it->setToolTip(0, CommandRegistry::category(c->id));
+        if (!c->iconName.isEmpty()) it->setIcon(1, Icons::get(c->iconName));
+    }
+    m_list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_list->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    m_list->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    m_list->header()->setStretchLastSection(false);
+    lay->addWidget(m_list, 1);
+    auto* add = new QPushButton(addText);
+    add->setObjectName(name("AddCommand"));
+    lay->addWidget(add);
+    connect(m_category, &QComboBox::currentIndexChanged, this, &CommandPicker::filter);
+    connect(m_search, &QLineEdit::textChanged, this, &CommandPicker::filter);
+    connect(m_list, &QTreeWidget::itemDoubleClicked, this,
+            [this](QTreeWidgetItem* it) { emit chosen(it->data(0, Qt::UserRole).toString()); });
+    connect(add, &QPushButton::clicked, this, [this] {
+        if (QTreeWidgetItem* it = m_list->currentItem()) emit chosen(it->data(0, Qt::UserRole).toString());
+    });
+}
+
+/// Shows only the commands of the chosen category whose function or action name contains the search text.
+void CommandPicker::filter()
+{
+    const QString cat = m_category->currentData().toString();
+    const QString text = m_search->text().trimmed();
+    for (int i = 0; i < m_list->topLevelItemCount(); ++i) {
+        QTreeWidgetItem* it = m_list->topLevelItem(i);
+        const bool inCat = cat.isEmpty() || it->data(0, Qt::UserRole + 1).toString() == cat;
+        const bool match = text.isEmpty() || it->text(0).contains(text, Qt::CaseInsensitive)
+                           || it->text(2).contains(text, Qt::CaseInsensitive);
+        it->setHidden(!(inCat && match));
+    }
+}
+
+/// The item tree of one toolbar (Icon | Function name | Shortcut): reorders by drag & drop, takes commands
+/// from CommandList (commandDropped); its check boxes switch entries on and off (entryToggled).
 ItemTree::ItemTree(QWidget* parent)
     : QTreeWidget(parent)
 {
@@ -118,6 +192,8 @@ ItemTree::ItemTree(QWidget* parent)
     });
 }
 
+/// The check box of an entry (column 0) and its look, from its "disabled" (struck out and grey when off).
+/// Call after the entry's text is set; a click on the box changes "disabled" and emits entryToggled.
 void ItemTree::showEnabled(QTreeWidgetItem* it)
 {
     const QJsonObject o = QJsonObject::fromVariantMap(it->data(0, Qt::UserRole).toMap());
@@ -126,7 +202,7 @@ void ItemTree::showEnabled(QTreeWidgetItem* it)
     if (DisplayConfig::expert()) {   // the check box only in expert mode
         it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
         it->setCheckState(0, on ? Qt::Checked : Qt::Unchecked);
-        it->setToolTip(0, on ? tr("On: uncheck to leave this entry out (it stays here)")
+        it->setToolTip(0, on ? tr("On: uncheck to leave this action out (it stays here)")
                              : tr("Off: left out of the menu or toolbar; check to use it again"));
     } else {
         it->setFlags(it->flags() & ~Qt::ItemIsUserCheckable);
@@ -134,6 +210,23 @@ void ItemTree::showEnabled(QTreeWidgetItem* it)
         it->setToolTip(0, on ? QString() : tr("Off: left out of the menu or toolbar (Expert mode in Preferences > "
                                               "Appearance shows the switches)"));
     }
+    // a locked action: a lock behind its name (grey outside Expert mode, where it can't be deleted)
+    const bool expert = DisplayConfig::expert();
+    const QString lockTip = expert ? tr("Locked: can be deleted and its command changed only in Expert mode") : ToolbarBuilder::lockedMessage();
+    QString tip = it->toolTip(1);
+    for (const QString& t : {tr("Locked: can be deleted and its command changed only in Expert mode"), ToolbarBuilder::lockedMessage()})
+        tip.remove(QLatin1Char('\n') + t).remove(t);
+    if (o.value("locked").toBool()) {
+        const QIcon lock = Icons::get(QStringLiteral("builtin:lock"));
+        QIcon shown;
+        for (const QSize& s : lock.availableSizes().isEmpty() ? QList<QSize>{{16, 16}, {32, 32}} : lock.availableSizes())
+            shown.addPixmap(lock.pixmap(s, expert ? QIcon::Normal : QIcon::Disabled));
+        it->setIcon(1, shown);
+        tip = tip.isEmpty() ? lockTip : tip + QLatin1Char('\n') + lockTip;
+    } else {
+        it->setIcon(1, QIcon());
+    }
+    it->setToolTip(1, tip);
     const QColor off = it->treeWidget() ? it->treeWidget()->palette().color(QPalette::Disabled, QPalette::Text) : QColor(Qt::gray);
     for (int c = 0; c < it->columnCount(); ++c) {
         QFont f = it->font(c);
@@ -143,43 +236,177 @@ void ItemTree::showEnabled(QTreeWidgetItem* it)
     }
 }
 
-// Advertising our format makes the view show its normal drop indicator (above / below / onto a menu).
+/// May it be removed: not locked ("locked", itself or an action inside it), or Expert mode
+bool ItemTree::mayRemove(const QTreeWidgetItem* it)
+{
+    if (!it || DisplayConfig::expert()) return true;
+    if (QJsonObject::fromVariantMap(it->data(0, Qt::UserRole).toMap()).value("locked").toBool()) return false;
+    for (int i = 0; i < it->childCount(); ++i)
+        if (!mayRemove(it->child(i))) return false;
+    return true;
+}
+
+/// Tells about items put into the tree (loading, adding, moving) with itemsInserted, so their text can
+/// follow where they are now (an entry of a click button shows LMB, RMB or MMB).
+void ItemTree::rowsInserted(const QModelIndex& parent, int start, int end)
+{
+    QTreeWidget::rowsInserted(parent, start, end);
+    emit itemsInserted(parent.isValid() ? itemFromIndex(parent) : nullptr, start, end);
+}
+
+/// Advertising our format makes the view show its normal drop indicator (above / below / onto a menu).
 QStringList ItemTree::mimeTypes() const { return QTreeWidget::mimeTypes() << CommandList::mimeFormat(); }
 
+/// Where a drop at the mouse puts a new item: *parent (nullptr: top level) and *row. Onto a menu or a 3-click
+/// button: at its end; elsewhere above or below the item under the mouse; on free space: at the end.
+void ItemTree::dropTarget(QDropEvent* e, QTreeWidgetItem** parent, int* row)
+{
+    QTreeWidgetItem* item = itemAt(e->position().toPoint());
+    *parent = nullptr;
+    *row = topLevelItemCount();
+    if (!item) return;
+    auto rowOf = [this](QTreeWidgetItem* it) { return it->parent() ? it->parent()->indexOfChild(it) : indexOfTopLevelItem(it); };
+    DropIndicatorPosition pos = dropIndicatorPosition();
+    if (pos == OnItem && !(item->flags() & Qt::ItemIsDropEnabled)) pos = BelowItem;   // only menus take children
+    switch (pos) {
+    case OnItem:     *parent = item; *row = item->childCount(); break;
+    case AboveItem:  *parent = item->parent(); *row = rowOf(item); break;
+    default:         *parent = item->parent(); *row = rowOf(item) + 1; break;
+    }
+}
+
+/// Takes the keys off an item and the items inside it (a copy must not take a key along, as on the bars).
+static void dropKeys(QTreeWidgetItem* it)
+{
+    const QJsonObject o = QJsonObject::fromVariantMap(it->data(0, Qt::UserRole).toMap());
+    it->setData(0, Qt::UserRole, ToolbarBuilder::withoutKeys(o).toVariantMap());
+    for (int i = 0; i < it->childCount(); ++i) dropKeys(it->child(i));
+}
+
+/// While something is dragged over the list: where it would go, as a clear mark (the style's own is a thin
+/// line, or none): a line between items, a frame around a menu or 3-click button it would go into, a line
+/// after the last item over free space. The place is the one dropTarget takes.
+void ItemTree::dragMoveEvent(QDragMoveEvent* e)
+{
+    QTreeWidget::dragMoveEvent(e);
+    if (!e->isAccepted()) { setDropMark({}, false); return; }
+    const int width = viewport()->width();
+    auto rowRect = [&](QTreeWidgetItem* it) { QRect r = visualItemRect(it); r.setLeft(0); r.setRight(width - 1); return r; };
+    auto lineAt = [&](int y) { return QRect(0, y - 1, width, 2); };
+    QTreeWidgetItem* item = itemAt(e->position().toPoint());
+    if (!item) {   // free space: after the last row shown
+        QTreeWidgetItem* last = topLevelItemCount() ? topLevelItem(topLevelItemCount() - 1) : nullptr;
+        while (last && last->isExpanded() && last->childCount()) last = last->child(last->childCount() - 1);
+        setDropMark(last ? lineAt(rowRect(last).bottom() + 1) : lineAt(1), false);
+        return;
+    }
+    DropIndicatorPosition pos = dropIndicatorPosition();
+    if (pos == OnItem && !(item->flags() & Qt::ItemIsDropEnabled)) pos = BelowItem;
+    const QRect r = rowRect(item);
+    if (pos == OnItem) setDropMark(r, true);
+    else setDropMark(lineAt(pos == AboveItem ? r.top() : r.bottom() + 1), false);
+}
+
+/// The drag left the list: no mark.
+void ItemTree::dragLeaveEvent(QDragLeaveEvent* e)
+{
+    QTreeWidget::dragLeaveEvent(e);
+    setDropMark({}, false);
+}
+
+/// Shows the drop mark at r (empty: none); onto: a frame, else a line.
+void ItemTree::setDropMark(const QRect& r, bool onto)
+{
+    if (r == m_dropMark && onto == m_dropOnto) return;
+    m_dropMark = r;
+    m_dropOnto = onto;
+    viewport()->update();
+}
+
+/// The list, then the drop mark over it in the highlight colour.
+void ItemTree::paintEvent(QPaintEvent* e)
+{
+    QTreeWidget::paintEvent(e);
+    if (m_dropMark.isEmpty()) return;
+    QPainter p(viewport());
+    const QColor c = palette().color(QPalette::Highlight);
+    if (m_dropOnto) {
+        p.setPen(QPen(c, 2));
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(m_dropMark.adjusted(1, 1, -1, -1));
+    } else {
+        p.fillRect(m_dropMark, c);
+    }
+}
+
+/// Puts a clone of it (with the entries of a menu or 3-click button, without keys) under parent (nullptr: top
+/// level) at row and selects it; returns the clone. What Ctrl+drop does. Example: tree->cloneTo(item, nullptr, 0)
+QTreeWidgetItem* ItemTree::cloneTo(QTreeWidgetItem* it, QTreeWidgetItem* parent, int row)
+{
+    QTreeWidgetItem* copy = it->clone();
+    dropKeys(copy);
+    insertAt(copy, parent, row);
+    return copy;
+}
+
+/// Puts a new item under parent (nullptr: top level) at row, then (after newItemPlaced) selects it. The one
+/// way new items get into the tree: added from the buttons or the command list, dropped commands, clones.
+void ItemTree::insertAt(QTreeWidgetItem* it, QTreeWidgetItem* parent, int row)
+{
+    if (parent) { parent->insertChild(row, it); parent->setExpanded(true); }
+    else insertTopLevelItem(row, it);
+    emit newItemPlaced(it);
+    setCurrentItem(it);
+}
+
+/// Puts a new item after the selected one (into a selected menu or 3-click button: at its end; nothing
+/// selected: at the end) and selects it.
+void ItemTree::insertAfterCurrent(QTreeWidgetItem* it)
+{
+    QTreeWidgetItem* cur = currentItem();
+    if (!cur) insertAt(it, nullptr, topLevelItemCount());
+    else if (ToolbarBuilder::hasEntries(QJsonObject::fromVariantMap(cur->data(0, Qt::UserRole).toMap())))
+        insertAt(it, cur, cur->childCount());
+    else if (QTreeWidgetItem* par = cur->parent()) insertAt(it, par, par->indexOfChild(cur) + 1);
+    else insertAt(it, nullptr, indexOfTopLevelItem(cur) + 1);
+}
+
+/// A command from the list becomes a new entry where it was dropped (onto a menu: inside it) through
+/// commandDropped. Own items are moved; with Ctrl held at the drop the item is cloned there instead (with
+/// the entries of a menu or 3-click button, without keys).
 void ItemTree::dropEvent(QDropEvent* e)
 {
-    if (e->mimeData()->hasFormat(CommandList::mimeFormat())) {
-        const QString id = QString::fromUtf8(e->mimeData()->data(CommandList::mimeFormat()));
-        QTreeWidgetItem* item = itemAt(e->position().toPoint());
-        QTreeWidgetItem* parent = nullptr;
-        int row = topLevelItemCount();
-        auto rowOf = [this](QTreeWidgetItem* it) {
-            return it->parent() ? it->parent()->indexOfChild(it) : indexOfTopLevelItem(it);
-        };
-        if (item) {
-            DropIndicatorPosition pos = dropIndicatorPosition();
-            if (pos == OnItem && !(item->flags() & Qt::ItemIsDropEnabled)) pos = BelowItem;   // only menus take children
-            switch (pos) {
-            case OnItem:     parent = item; row = item->childCount(); break;
-            case AboveItem:  parent = item->parent(); row = rowOf(item); break;
-            default:         parent = item->parent(); row = rowOf(item) + 1; break;
-            }
-        }
-        emit commandDropped(id, parent, row);
+    setDropMark({}, false);
+    auto finish = [this, e] {
         e->setDropAction(Qt::CopyAction);
         e->accept();
         stopAutoScroll();
         setState(NoState);
         viewport()->update();
+    };
+    if (e->mimeData()->hasFormat(CommandList::mimeFormat())) {
+        QTreeWidgetItem* parent = nullptr;
+        int row = 0;
+        dropTarget(e, &parent, &row);
+        emit commandDropped(QString::fromUtf8(e->mimeData()->data(CommandList::mimeFormat())), parent, row);
+        finish();
         return;
     }
-    // Reordering our own items: a Ctrl-drag must not duplicate them.
-    if (e->source() == this && e->dropAction() == Qt::CopyAction) e->setDropAction(Qt::MoveAction);
+    if (e->source() == this && (e->modifiers() & Qt::ControlModifier) && currentItem()) {   // Ctrl: a clone
+        QTreeWidgetItem* parent = nullptr;
+        int row = 0;
+        dropTarget(e, &parent, &row);
+        cloneTo(currentItem(), parent, row);
+        finish();
+        return;
+    }
+    if (e->source() == this && e->dropAction() == Qt::CopyAction) e->setDropAction(Qt::MoveAction);   // moved
     QTreeWidget::dropEvent(e);
 }
 
-static bool isMenu(const QJsonObject& o) { return o.value("type").toString() == "menu"; }
-
+/// Builds Customize Toolbars: the Toolbars tab (toolbar list, toolbar settings, item tree, "Action
+/// properties", command list), the Context Menus tab and the Shortcuts tab; loads the current configuration.
+/// Opened through open().
 ToolbarEditor::ToolbarEditor(QWidget* parent)
     : QDialog(parent)
 {
@@ -204,6 +431,9 @@ ToolbarEditor::ToolbarEditor(QWidget* parent)
     left->addWidget(new QLabel(tr("<b>Toolbars</b>")));
     m_barList = new QListWidget;
     m_barList->setObjectName("barList");
+    m_barList->setToolTip(tr("Right-click: Restore Default, Delete"));
+    m_barList->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_barList, &QWidget::customContextMenuRequested, this, &ToolbarEditor::barListMenu);
     left->addWidget(m_barList, 1);
     auto* barButtons = new QHBoxLayout;
     auto* newBarBtn = new QPushButton(tr("New"));
@@ -267,7 +497,7 @@ ToolbarEditor::ToolbarEditor(QWidget* parent)
 
     // ---- middle: items of the selected toolbar
     auto* mid = new QVBoxLayout;
-    mid->addWidget(new QLabel(tr("<b>Items</b> (drag to reorder; drop onto a menu to nest; drag commands in from the right)")));
+    mid->addWidget(new QLabel(tr("<b>Actions</b> (drag to reorder; drop onto a menu to nest; drag commands in from the right)")));
     m_tree = new ItemTree;
     m_tree->setObjectName("itemTree");
     m_tree->setIconSize(QSize(20, 20));
@@ -278,160 +508,53 @@ ToolbarEditor::ToolbarEditor(QWidget* parent)
     auto addSimple = [&](const QString& text, const QJsonObject& proto) {
         auto* b = new QPushButton(text);
         itemButtons->addWidget(b);
-        connect(b, &QPushButton::clicked, this, [this, proto] { insertItem(makeItem(proto)); });
+        connect(b, &QPushButton::clicked, this, [this, proto] { m_tree->insertAfterCurrent(makeItem(proto)); });
     };
     addSimple(tr("+ Separator"), {{"type", "separator"}});
     addSimple(tr("+ Menu"), {{"type", "menu"}, {"label", tr("New Menu")}});
+    addSimple(tr("+ 3-Click Button"), {{"type", "clicks"}});
     addSimple(tr("+ Spacer"), {{"type", "spacer"}});
     addSimple(tr("+ Drives"), {{"type", "drives"}});
     addSimple(tr("+ Network Drives"), {{"type", "networkDrives"}});
     addSimple(tr("+ SFTP Bookmarks"), {{"type", "serverBookmarks"}});
-    auto* removeBtn = new QPushButton(tr("Remove"));
-    itemButtons->addWidget(removeBtn);
+    m_itemRemove = new QPushButton(tr("Remove"));
+    m_itemRemove->setObjectName("itemRemove");
+    itemButtons->addWidget(m_itemRemove);
     mid->addLayout(itemButtons);
 
-    m_itemBox = new QGroupBox(tr("Item properties"));
-    m_itemForm = new QFormLayout(m_itemBox);
-    m_itemCmd = new QPlainTextEdit;
-    m_itemCmd->setObjectName("commandEdit");
-    m_itemCmd->setTabChangesFocus(true);
-    m_itemCmd->setLineWrapMode(QPlainTextEdit::NoWrap);
-    m_itemCmd->setFixedHeight(m_itemCmd->fontMetrics().lineSpacing() * 4 + 12);
-    m_itemCmd->setPlaceholderText(tr("A command, or one per line (run top to bottom; comments: // or /* */)"));
-    m_itemCmd->setToolTip(tr("A command, with its value after it: nav.goto D:\\Projects, item.run notepad.exe {path},\n"
-                             "view.sortBy size order=descending, or a one-line command (Copy D:\\Backup MOVE).\n"
-                             "Several lines run one after the other; the button takes its name and icon from the first.\n"
-                             "// comments to the end of the line, /* ... */ also over several lines\n"
-                             "(at the start of a line or after a blank, not inside quotes).\n"
-                             "A program with its arguments also works: echo.exe {F!}  (on the PATH, or its full path).\n"
-                             "Codes for the selection: {f} the first file, {F} all files, {d} {D} folders, {o} {O} both;\n"
-                             "{f!} needs one (else nothing runs), {f?} may be missing.")
-                          + u'\n' + CommandCompleter::hint());
-    CommandCompleter::attach(m_itemCmd);
-    m_itemCmdStatus = new QLabel;
-    m_itemCmdStatus->setObjectName("commandStatus");
-    m_itemCmdStatus->setWordWrap(true);
-    m_itemCmdStatus->setStyleSheet(QStringLiteral("color:#c0392b;"));
-    m_itemCmdStatus->hide();
-    m_itemCmdHint = new QLabel;   // what may follow the command's name (an example line)
-    m_itemCmdHint->setObjectName("commandHint");
-    m_itemCmdHint->setWordWrap(true);
-    m_itemCmdHint->setEnabled(false);   // drawn gray
-    m_itemCmdHint->hide();
-    m_label = new QLineEdit;
-    m_label->setObjectName("labelEdit");
-    m_label->setPlaceholderText(tr("(default)"));
-    m_icon = new QLineEdit;
-    m_icon->setObjectName("iconEdit");
-    // an icon of its own: a picture file (always used) or a theme icon name
-    m_iconRow = new QWidget;
-    auto* iconLayout = new QHBoxLayout(m_iconRow);
-    iconLayout->setContentsMargins(0, 0, 0, 0);
-    m_iconPreview = new QLabel;
-    m_iconPreview->setObjectName("iconPreview");
-    m_iconPreview->setFixedSize(26, 26);
-    m_iconPreview->setAlignment(Qt::AlignCenter);
-    auto* browseIcon = new QToolButton;
-    browseIcon->setObjectName("iconBrowse");
-    browseIcon->setText(tr("Browse..."));
-    browseIcon->setToolTip(tr("Use a picture file (PNG, ICO, SVG, ...) as this button's icon"));
-    auto* clearIcon = new QToolButton;
-    clearIcon->setObjectName("iconClear");
-    clearIcon->setText(tr("Default"));
-    clearIcon->setToolTip(tr("Back to the command's own icon"));
-    iconLayout->addWidget(m_iconPreview);
-    iconLayout->addWidget(m_icon, 1);
-    iconLayout->addWidget(browseIcon);
-    iconLayout->addWidget(clearIcon);
-    m_iconStatus = new QLabel;
-    m_iconStatus->setObjectName("iconStatus");
-    m_iconStatus->setWordWrap(true);
-    connect(browseIcon, &QToolButton::clicked, this, [this] {
-        QString start = Icons::resolveFile(m_icon->text().trimmed());
-        if (start.isEmpty()) { QDir().mkpath(Icons::userFolder()); start = Icons::userFolder(); }
-        const QString f = QFileDialog::getOpenFileName(this, tr("Icon File"), start,
-                                                       tr("Pictures (%1)").arg(Icons::fileFilters().join(' '))
-                                                           + QStringLiteral(";;") + tr("All files (*)"));
-        if (f.isEmpty()) return;
-        m_icon->setText(QDir::toNativeSeparators(Icons::storedName(f)));
-        applyItemEdit();
-    });
-    connect(clearIcon, &QToolButton::clicked, this, [this] { m_icon->clear(); applyItemEdit(); });
-    connect(m_icon, &QLineEdit::textChanged, this, &ToolbarEditor::showIconState);
-    m_shortcut = new QKeySequenceEdit;
-    m_shortcut->setObjectName("shortcutEdit");
-    auto* clearShortcut = new QToolButton;
-    clearShortcut->setText(tr("Clear"));
-    m_shortcutRow = new QWidget;   // a widget, so the whole row can be hidden with setRowVisible
-    auto* shortcutLayout = new QHBoxLayout(m_shortcutRow);
-    shortcutLayout->setContentsMargins(0, 0, 0, 0);
-    shortcutLayout->addWidget(m_shortcut, 1);
-    shortcutLayout->addWidget(clearShortcut);
-
-    auto* cmdRow = new QHBoxLayout;
-    cmdRow->setContentsMargins(0, 0, 0, 0);
-    cmdRow->addWidget(m_itemCmd, 1);
-    cmdRow->addWidget(codesButton(m_itemCmd), 0, Qt::AlignTop);
-    m_itemForm->addRow(tr("Command"), cmdRow);
-    m_itemForm->addRow(QString(), m_itemCmdStatus);
-    m_itemForm->addRow(QString(), m_itemCmdHint);
-    m_itemForm->addRow(tr("Label"), m_label);
-    m_itemForm->addRow(tr("Icon"), m_iconRow);
-    m_itemForm->addRow(QString(), m_iconStatus);
-    m_itemForm->addRow(tr("Shortcut"), m_shortcutRow);
+    m_itemBox = new QGroupBox(tr("Action properties"));
+    m_itemForm = new CommandForm(QStringLiteral("item"));   // the same fields as the Command Editor
+    m_itemForm->setEmptyCommandMessage(tr("A button needs a command: the previous one is kept"));
+    (new QVBoxLayout(m_itemBox))->addWidget(m_itemForm);
 
     m_showLabel = new QCheckBox(tr("Show the label next to the icon"));
     m_showLabel->setObjectName("showLabel");
     m_showLabel->setToolTip(tr("On or off for this button only; unchanged buttons follow the toolbar's button style"));
-    m_itemForm->addRow(tr("Label"), m_showLabel);
+    m_itemForm->addLabelExtra(m_showLabel);
     m_entryStyle = new QComboBox;
     m_entryStyle->setObjectName("entryStyle");
     m_entryStyle->addItem(tr("Icon and text"), QString());
     m_entryStyle->addItem(tr("Text only"), QStringLiteral("text"));
     m_entryStyle->addItem(tr("Icon only (text as tooltip)"), QStringLiteral("icon"));
-    m_itemForm->addRow(tr("Entries show"), m_entryStyle);
+    m_itemForm->addRow(tr("Actions show"), m_entryStyle);
     m_menuArrow = new QCheckBox(tr("Show a small down arrow (\u25be) after the label"));
     m_menuArrow->setObjectName("menuArrow");
     m_menuArrow->setToolTip(tr("Tells menu buttons from plain buttons; off by default in the menu bar"));
     m_itemForm->addRow(tr("Arrow"), m_menuArrow);
+    m_click = new QComboBox;
+    m_click->setObjectName("clickButton");
+    m_click->addItem(tr("Left (LMB)"), QStringLiteral("left"));
+    m_click->addItem(tr("Right (RMB)"), QStringLiteral("right"));
+    m_click->addItem(tr("Middle (MMB)"), QStringLiteral("middle"));
+    m_click->setToolTip(tr("The mouse button this action of the 3-click button is for; the button looks like its "
+                           "left-click action"));
+    m_itemForm->addRow(tr("Mouse button"), m_click);
     mid->addWidget(m_itemBox);
     cols->addLayout(mid, 4);
 
     // ---- right: available commands
-    auto* right = new QVBoxLayout;
-    right->addWidget(new QLabel(tr("<b>Commands</b> (drag into the items, or double-click)")));
-    auto* cmdFilter = new QHBoxLayout;
-    m_cmdCategory = new QComboBox;
-    m_cmdCategory->setObjectName("commandCategory");
-    m_cmdCategory->addItem(tr("All"), QString());
-    for (const QString& cat : CommandRegistry::categories()) m_cmdCategory->addItem(cat, cat);
-    m_cmdSearch = new QLineEdit;
-    m_cmdSearch->setObjectName("commandSearch");
-    m_cmdSearch->setPlaceholderText(tr("Search"));
-    m_cmdSearch->setClearButtonEnabled(true);
-    cmdFilter->addWidget(m_cmdCategory, 1);
-    cmdFilter->addWidget(m_cmdSearch, 1);
-    right->addLayout(cmdFilter);
-    m_cmdList = new CommandList;
-    m_cmdList->setObjectName("commandList");
-    m_cmdList->setIconSize(QSize(18, 18));
-    for (const Command* c : CommandRegistry::instance().all()) {
-        auto* it = new QTreeWidgetItem(m_cmdList, {c->text, QString(), c->id});
-        it->setData(0, Qt::UserRole, c->id);
-        it->setData(0, Qt::UserRole + 1, CommandRegistry::category(c->id));
-        it->setToolTip(0, CommandRegistry::category(c->id));
-        if (!c->iconName.isEmpty()) it->setIcon(1, Icons::get(c->iconName));
-    }
-    m_cmdList->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-    m_cmdList->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    m_cmdList->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    m_cmdList->header()->setStretchLastSection(false);
-    connect(m_cmdCategory, &QComboBox::currentIndexChanged, this, &ToolbarEditor::filterCommands);
-    connect(m_cmdSearch, &QLineEdit::textChanged, this, &ToolbarEditor::filterCommands);
-    right->addWidget(m_cmdList, 1);
-    auto* addCmdBtn = new QPushButton(tr("Add to toolbar"));
-    right->addWidget(addCmdBtn);
-    cols->addLayout(right, 3);
+    m_commands = new CommandPicker(tr("Add to toolbar"), QString());
+    cols->addWidget(m_commands, 3);
 
     // ---- bottom
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Apply | QDialogButtonBox::Cancel
@@ -451,35 +574,39 @@ ToolbarEditor::ToolbarEditor(QWidget* parent)
     connect(m_barFile, &QLineEdit::textEdited, this, &ToolbarEditor::applyBarEdit);
 
     connect(m_tree, &QTreeWidget::currentItemChanged, this, &ToolbarEditor::onItemSelected);
-    connect(removeBtn, &QPushButton::clicked, this, [this] {
+    connect(m_itemRemove, &QPushButton::clicked, this, [this] {
+        if (!ItemTree::mayRemove(m_tree->currentItem())) return;   // locked
         delete m_tree->currentItem();
         onItemSelected();
     });
-    connect(m_itemCmd, &QPlainTextEdit::textChanged, this, &ToolbarEditor::applyItemEdit);
-    connect(m_label, &QLineEdit::editingFinished, this, &ToolbarEditor::applyItemEdit);
-    connect(m_icon, &QLineEdit::editingFinished, this, &ToolbarEditor::applyItemEdit);
-
-    connect(m_shortcut, &QKeySequenceEdit::keySequenceChanged, this, &ToolbarEditor::applyItemEdit);
+    connect(m_itemForm, &CommandForm::edited, this, &ToolbarEditor::applyItemEdit);
     connect(m_showLabel, &QCheckBox::toggled, this, &ToolbarEditor::applyItemEdit);
     connect(m_entryStyle, &QComboBox::currentIndexChanged, this, &ToolbarEditor::applyItemEdit);
     connect(m_menuArrow, &QCheckBox::toggled, this, &ToolbarEditor::applyItemEdit);
-    connect(clearShortcut, &QToolButton::clicked, this, [this] { m_shortcut->clear(); applyItemEdit(); });
+    connect(m_click, &QComboBox::currentIndexChanged, this, &ToolbarEditor::applyItemEdit);
+    connect(m_tree, &ItemTree::itemsInserted, this, [this](QTreeWidgetItem* parent, int first, int last) {
+        std::function<void(QTreeWidgetItem*)> refresh = [&](QTreeWidgetItem* it) {
+            refreshItemText(it);
+            ItemTree::showEnabled(it);   // after the text: the lock and the switched-off look
+            for (int i = 0; i < it->childCount(); ++i) refresh(it->child(i));
+        };
+        for (int i = first; i <= last; ++i)
+            if (QTreeWidgetItem* it = parent ? parent->child(i) : m_tree->topLevelItem(i)) refresh(it);
+        if (parent && ToolbarBuilder::isClickButton(itemObj(parent))) refreshItemText(parent);   // it looks like its left-click action
+    });
 
     connect(m_tree, &ItemTree::commandDropped, this, [this](const QString& id, QTreeWidgetItem* parent, int row) {
-        QTreeWidgetItem* it = makeItem({{"command", id}});
-        if (parent) { parent->insertChild(row, it); parent->setExpanded(true); }
-        else m_tree->insertTopLevelItem(row, it);
-        m_tree->setCurrentItem(it);
+        m_tree->insertAt(makeItem({{"command", id}}), parent, row);
     });
-    connect(m_cmdList, &QTreeWidget::itemDoubleClicked, this,
-            [this](QTreeWidgetItem* it) { addCommand(it->data(0, Qt::UserRole).toString()); });
-    connect(addCmdBtn, &QPushButton::clicked, this, [this] {
-        if (auto* it = m_cmdList->currentItem()) addCommand(it->data(0, Qt::UserRole).toString());
-    });
+    connect(m_tree, &ItemTree::newItemPlaced, this, &ToolbarEditor::assignClick);
+    connect(m_commands, &CommandPicker::chosen, this, &ToolbarEditor::addCommand);
 
     connect(buttons, &QDialogButtonBox::accepted, this, [this] { if (save()) accept(); });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(buttons->button(QDialogButtonBox::Apply), &QPushButton::clicked, this, [this] { save(); });
+    buttons->button(QDialogButtonBox::RestoreDefaults)->setText(tr("Restore All Defaults..."));
+    buttons->button(QDialogButtonBox::RestoreDefaults)->setToolTip(
+        tr("All toolbars, or all context menus on that tab. For one of them: right-click it in the list."));
     connect(buttons->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, this, [this] {
         if (m_tabs->currentWidget() == m_contextPage) {   // only the context menus
             if (QMessageBox::question(this, tr("Restore Defaults"),
@@ -508,6 +635,7 @@ ToolbarEditor::ToolbarEditor(QWidget* parent)
 
 // ------------------------------------------------------------------ data <-> UI
 
+/// Fills every tab from a configuration (the toolbars, "contextMenus", "hotkeys"; the rest is kept as is).
 void ToolbarEditor::loadFrom(const QJsonObject& cfg)
 {
     m_loading = true;
@@ -522,41 +650,25 @@ void ToolbarEditor::loadFrom(const QJsonObject& cfg)
     m_cur = -1;
     m_barList->clear();
     m_tree->clear();
-    for (const QJsonValue& v : cfg.value("toolbars").toArray()) {
-        QJsonObject o = v.toObject();
-        m_items << o.value("items").toArray();
-        o.remove("items");
-        m_bars << o;
-        m_barList->addItem(QString("%1  (%2)").arg(o.value("title").toString(), o.value("id").toString()));
-    }
+    for (const QJsonValue& v : cfg.value("toolbars").toArray()) putBar(int(m_bars.size()), v.toObject());
     m_loading = false;
     if (!m_bars.isEmpty()) m_barList->setCurrentRow(0);
     else selectBar(-1);
 }
 
+/// the current bar is the menu bar ("menus")
 bool ToolbarEditor::barIsMenuBar() const
 {
     return m_cur >= 0 && m_cur < m_bars.size() && m_bars[m_cur].value("id").toString() == QLatin1String("menus");
 }
 
+/// the current bar's own style shows text
 bool ToolbarEditor::barShowsLabels() const
 {
     return m_cur >= 0 && m_cur < m_bars.size() && m_bars[m_cur].value("style").toString("icon") != "icon";
 }
 
-void ToolbarEditor::filterCommands()
-{
-    const QString cat = m_cmdCategory->currentData().toString();
-    const QString text = m_cmdSearch->text().trimmed();
-    for (int i = 0; i < m_cmdList->topLevelItemCount(); ++i) {
-        QTreeWidgetItem* it = m_cmdList->topLevelItem(i);
-        const bool inCat = cat.isEmpty() || it->data(0, Qt::UserRole + 1).toString() == cat;
-        const bool match = text.isEmpty() || it->text(0).contains(text, Qt::CaseInsensitive)
-                           || it->text(2).contains(text, Qt::CaseInsensitive);
-        it->setHidden(!(inCat && match));
-    }
-}
-
+/// Opens on one item: bar id + index path ("3" = 4th item, "2/0" = first entry of the 3rd item's menu).
 bool ToolbarEditor::selectItem(const QString& barId, const QString& path)
 {
     int row = -1;
@@ -576,17 +688,13 @@ bool ToolbarEditor::selectItem(const QString& barId, const QString& path)
     return true;
 }
 
-void ToolbarEditor::focusCommands()
-{
-    m_cmdList->setFocus();
-    if (m_cmdList->topLevelItemCount()) m_cmdList->setCurrentItem(m_cmdList->topLevelItem(0));
-}
-
+/// Takes the item tree back into the current toolbar's items (before another toolbar is shown or saved).
 void ToolbarEditor::commitCurrentBar()
 {
     if (m_cur >= 0 && m_cur < m_items.size()) m_items[m_cur] = treeToJson();
 }
 
+/// Shows toolbar row (its settings and items; -1 = none) after taking the shown one's tree back.
 void ToolbarEditor::selectBar(int row)
 {
     if (m_loading) return;
@@ -620,7 +728,8 @@ void ToolbarEditor::selectBar(int row)
     onItemSelected();
 }
 
-// The background button shows the bar's colour (a swatch and its name), or "Default"
+/// the Background button: swatch and name, or "Default"
+/// The background button shows the bar's colour (a swatch and its name), or "Default"
 void ToolbarEditor::showBarBackground()
 {
     const QString c = m_cur >= 0 && m_cur < m_bars.size() ? m_bars[m_cur].value("background").toString() : QString();
@@ -636,6 +745,8 @@ void ToolbarEditor::showBarBackground()
     m_barBgClear->setEnabled(!c.isEmpty());
 }
 
+/// Takes the toolbar fields (title, area, style, icon size, break, visible, file) into the current toolbar.
+/// A file name taken by another toolbar is refused (shown in the field); empty = named after the title.
 void ToolbarEditor::applyBarEdit()
 {
     if (m_loading || m_cur < 0) return;
@@ -665,9 +776,38 @@ void ToolbarEditor::applyBarEdit()
         m_barFile->setStyleSheet(QString());
         m_barFile->setToolTip(file == typed ? QString() : tr("Saved as %1").arg(file));
     }
-    m_barList->item(m_cur)->setText(QString("%1  (%2)").arg(b.value("title").toString(), b.value("id").toString()));
+    showBarLine(m_cur);
 }
 
+/// One toolbar (with its "items") into the editor: its settings, its items and its line in the list.
+/// row == number of bars: appended. Loading, New and Restore Default all go through here.
+void ToolbarEditor::putBar(int row, QJsonObject bar)
+{
+    const QJsonArray items = bar.value("items").toArray();
+    bar.remove("items");
+    if (row >= m_bars.size()) {
+        row = int(m_bars.size());
+        m_bars << bar;
+        m_items << items;
+        const bool was = m_loading;
+        m_loading = true;   // adding the first line would select it
+        m_barList->addItem(QString());
+        m_loading = was;
+    } else {
+        m_bars[row] = bar;
+        m_items[row] = items;
+    }
+    showBarLine(row);
+}
+
+/// Shows toolbar row's line in the toolbar list: "Title  (id)".
+void ToolbarEditor::showBarLine(int row)
+{
+    const QJsonObject& b = m_bars[row];
+    m_barList->item(row)->setText(QString("%1  (%2)").arg(b.value("title").toString(), b.value("id").toString()));
+}
+
+/// Adds a new empty toolbar ("New Toolbar", a free id) and shows it.
 void ToolbarEditor::newBar()
 {
     commitCurrentBar();
@@ -678,20 +818,21 @@ void ToolbarEditor::newBar()
         for (const QJsonObject& b : std::as_const(m_bars)) taken |= b.value("id").toString() == id;
         if (!taken) break;
     }
-    QJsonObject b{{"id", id}, {"title", tr("New Toolbar")}, {"area", "top"}, {"style", "icon"},
-                  {"iconSize", 22}, {"break", true}, {"visible", true}};
-    m_bars << b;
-    m_items << QJsonArray();
-    m_loading = true;
-    m_barList->addItem(QString("%1  (%2)").arg(b.value("title").toString(), id));
-    m_loading = false;
+    putBar(int(m_bars.size()), QJsonObject{{"id", id}, {"title", tr("New Toolbar")}, {"area", "top"}, {"style", "icon"},
+                                           {"iconSize", 22}, {"break", true}, {"visible", true}});
     m_barList->setCurrentRow(m_bars.size() - 1);
 }
 
+/// Deletes the current toolbar after asking; one with a locked action only in Expert mode. Not saved yet.
 void ToolbarEditor::deleteBar()
 {
     const int row = m_cur;
     if (row < 0) return;
+    if (!DisplayConfig::expert() && ToolbarBuilder::anyLocked(treeToJson())) {
+        QMessageBox::information(this, tr("Delete Toolbar"), tr("This toolbar holds actions that can't be deleted "
+                                                              "(only in Expert mode: Preferences > Appearance)."));
+        return;
+    }
     if (QMessageBox::question(this, tr("Delete Toolbar"),
                               tr("Delete toolbar \"%1\"?").arg(m_bars[row].value("title").toString())) != QMessageBox::Yes)
         return;
@@ -705,13 +846,74 @@ void ToolbarEditor::deleteBar()
     if (!m_bars.isEmpty()) m_barList->setCurrentRow(m_cur);
 }
 
+/// The shipped version of toolbar id (with its items); empty for a toolbar of one's own.
+static QJsonObject shippedBar(const QString& id)
+{
+    for (const QJsonValue& v : ToolbarBuilder::defaultConfig().value("toolbars").toArray())
+        if (v.toObject().value("id").toString() == id) return v.toObject();
+    return {};
+}
+
+/// the shipped version of that toolbar (by its id); not saved yet
+void ToolbarEditor::restoreBar(int row)
+{
+    if (row < 0 || row >= m_bars.size()) return;
+    const QJsonObject bar = shippedBar(m_bars[row].value("id").toString());
+    if (bar.isEmpty()) return;   // a toolbar of one's own: nothing shipped to go back to
+    commitCurrentBar();
+    putBar(row, bar);   // as when the editor is opened
+    m_cur = -1;   // shown again from what was just set, without taking the old tree back
+    selectBar(row);
+    m_barList->setCurrentRow(row);
+}
+
+/// The right-click menu of the toolbar list: Restore Default of the toolbar under the mouse (shipped ones
+/// only), Delete...
+/// The right-click menu of a list of bars or context menus (named name), starting with "Restore Default of
+/// "title"" (actionName, tooltip tip) that runs restore; the caller adds more and shows it.
+/// Used by barListMenu and the Context Menus tab.
+QMenu* ToolbarEditor::restoreMenu(QWidget* parent, const char* name, const QString& title, const char* actionName,
+                                  const QString& tip, std::function<void()> restore)
+{
+    auto* m = new QMenu(parent);
+    m->setObjectName(QLatin1String(name));
+    m->setToolTipsVisible(true);
+    QAction* a = m->addAction(tr("Restore Default of \"%1\"").arg(title));
+    a->setObjectName(QLatin1String(actionName));
+    a->setToolTip(tip);
+    QObject::connect(a, &QAction::triggered, parent, std::move(restore));
+    return m;
+}
+
+void ToolbarEditor::barListMenu(const QPoint& at)
+{
+    QListWidgetItem* item = m_barList->itemAt(at);
+    if (!item) return;
+    const int row = m_barList->row(item);
+    m_barList->setCurrentRow(row);
+    QMenu* m = restoreMenu(this, "barListMenu", m_bars[row].value("title").toString(), "barRestoreDefault",
+                           tr("Its buttons and settings as shipped (nothing is saved until OK or Apply)"),
+                           [this, row] { restoreBar(row); });
+    QAction* restore = m->actions().constFirst();
+    if (shippedBar(m_bars[row].value("id").toString()).isEmpty()) {
+        restore->setEnabled(false);
+        restore->setToolTip(tr("A toolbar of your own: there is no shipped version of it"));
+    }
+    QAction* del = m->addAction(tr("Delete..."));
+    del->setObjectName("barDelete");
+    connect(del, &QAction::triggered, this, &ToolbarEditor::deleteBar);
+    ContextMenu::exec(m);   // at the pointer
+}
+
 // ------------------------------------------------------------------ item tree
 
+/// The item's entry as stored (without "items": a menu's entries are its child items).
 QJsonObject ToolbarEditor::itemObj(const QTreeWidgetItem* it) const
 {
     return QJsonObject::fromVariantMap(it->data(0, Qt::UserRole).toMap());
 }
 
+/// A tree item for an entry (without its menu's entries: populateTree adds them); only menus accept drops.
 QTreeWidgetItem* ToolbarEditor::makeItem(const QJsonObject& obj)
 {
     auto* it = new QTreeWidgetItem;
@@ -719,23 +921,25 @@ QTreeWidgetItem* ToolbarEditor::makeItem(const QJsonObject& obj)
     o.remove("items");
     it->setData(0, Qt::UserRole, o.toVariantMap());
     Qt::ItemFlags f = Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled;
-    if (isMenu(o)) f |= Qt::ItemIsDropEnabled;   // only menus can contain other items
+    if (ToolbarBuilder::hasEntries(o)) f |= Qt::ItemIsDropEnabled;   // only menus and click buttons contain items
     it->setFlags(f);
     refreshItemText(it);
     ItemTree::showEnabled(it);
     return it;
 }
 
+/// Adds the entries items (with their menus' entries) under parent (nullptr: top level).
 void ToolbarEditor::populateTree(QTreeWidgetItem* parent, const QJsonArray& items)
 {
     for (const QJsonValue& v : items) {
         const QJsonObject o = v.toObject();
         QTreeWidgetItem* it = makeItem(o);
         if (parent) parent->addChild(it); else m_tree->addTopLevelItem(it);
-        if (isMenu(o)) populateTree(it, o.value("items").toArray());
+        if (ToolbarBuilder::hasEntries(o)) populateTree(it, o.value("items").toArray());
     }
 }
 
+/// The entries under parent (nullptr: the whole tree) as stored, menus with their "items".
 QJsonArray ToolbarEditor::treeToJson(QTreeWidgetItem* parent) const
 {
     QTreeWidgetItem* p = parent ? parent : m_tree->invisibleRootItem();
@@ -743,12 +947,14 @@ QJsonArray ToolbarEditor::treeToJson(QTreeWidgetItem* parent) const
     for (int i = 0; i < p->childCount(); ++i) {
         QTreeWidgetItem* c = p->child(i);
         QJsonObject o = itemObj(c);
-        if (isMenu(o)) o["items"] = treeToJson(c);
+        if (ToolbarBuilder::hasEntries(o)) o["items"] = treeToJson(c);
         out << o;
     }
     return out;
 }
 
+/// Shows the item's icon, name, shortcut and tooltip from its entry (commands, menus, separators, spacers,
+/// drive and bookmark lists).
 void ToolbarEditor::refreshItemText(QTreeWidgetItem* it)
 {
     const QJsonObject o = itemObj(it);
@@ -771,6 +977,14 @@ void ToolbarEditor::refreshItemText(QTreeWidgetItem* it)
     } else if (type == "menu") {
         text = tr("%1  (menu)").arg(o.value("label").toString());
         icon = Icons::get(o.value("icon").toString());
+    } else if (type == "clicks") {   // looks like its left-click action
+        text = tr("3-click button");
+        for (int i = 0; i < it->childCount(); ++i)
+            if (ToolbarBuilder::clickOf(itemObj(it->child(i))) == Qt::LeftButton) {
+                text = tr("%1  (3-click button)").arg(ToolbarBuilder::actionName(itemObj(it->child(i))));
+                icon = it->child(i)->icon(0);
+                break;
+            }
     } else {
         const QString id = o.value("command").toString();
         const Command* c = CommandRegistry::leadCommand(id);   // also one-line commands and multi-line functions
@@ -783,11 +997,14 @@ void ToolbarEditor::refreshItemText(QTreeWidgetItem* it)
             if (lines.size() > 1) text += tr("   (%n commands)", nullptr, int(lines.size()));
         }
         if (!c) text += tr("   \u26a0 unknown command");
-        shortcut = QKeySequence(o.value("shortcut").toString()).toString(QKeySequence::NativeText);
-        if (!shortcut.isEmpty() && !ToolbarBuilder::isKeyEnabled(o)) shortcut = tr("%1 (off)").arg(shortcut);
+        shortcut = ToolbarBuilder::keyText(o);
         icon = Icons::get(o.value("icon").toString());
         if (icon.isNull() && c) icon = Icons::get(c->iconName);
         tip = commandText(o);   // the action name, with its arguments
+        if (it->parent() && ToolbarBuilder::isClickButton(itemObj(it->parent()))) {   // LMB / RMB / MMB first
+            const Qt::MouseButton b = ToolbarBuilder::clickOf(o);
+            text = (b == Qt::RightButton ? tr("RMB") : b == Qt::MiddleButton ? tr("MMB") : tr("LMB")) + u' ' + text;
+        }
     }
     it->setIcon(0, icon);
     it->setText(1, text);
@@ -795,27 +1012,40 @@ void ToolbarEditor::refreshItemText(QTreeWidgetItem* it)
     it->setToolTip(1, tip);
 }
 
-void ToolbarEditor::insertItem(QTreeWidgetItem* it)
+/// An action put into a click button gets the first mouse button not taken yet there (left, right, middle;
+/// all taken: left). Nothing for other items or one that has a "click" already. On ItemTree::newItemPlaced.
+void ToolbarEditor::assignClick(QTreeWidgetItem* it)
 {
-    QTreeWidgetItem* cur = m_tree->currentItem();
-    if (cur && isMenu(itemObj(cur))) {
-        cur->addChild(it);
-        cur->setExpanded(true);
-    } else if (cur) {
-        if (QTreeWidgetItem* par = cur->parent()) par->insertChild(par->indexOfChild(cur) + 1, it);
-        else m_tree->insertTopLevelItem(m_tree->indexOfTopLevelItem(cur) + 1, it);
-    } else {
-        m_tree->addTopLevelItem(it);
-    }
-    m_tree->setCurrentItem(it);
+    QTreeWidgetItem* p = it ? it->parent() : nullptr;
+    QJsonObject o = it ? itemObj(it) : QJsonObject();
+    if (!p || !ToolbarBuilder::isClickButton(itemObj(p)) || o.contains("click") || !o.value("type").toString().isEmpty()) return;
+    QSet<int> taken;
+    for (int i = 0; i < p->childCount(); ++i)
+        if (p->child(i) != it) taken.insert(ToolbarBuilder::clickOf(itemObj(p->child(i))));
+    o["click"] = !taken.contains(Qt::LeftButton) ? "left" : !taken.contains(Qt::RightButton) ? "right"
+               : !taken.contains(Qt::MiddleButton) ? "middle" : "left";
+    it->setData(0, Qt::UserRole, o.toVariantMap());
+    refreshItemText(it);
+    refreshItemText(p);
 }
 
+/// Adds a button for command id after the selected item (a double-click in the command list).
 void ToolbarEditor::addCommand(const QString& id)
 {
     if (m_cur < 0) return;
-    insertItem(makeItem({{"command", id}}));
+    m_tree->insertAfterCurrent(makeItem({{"command", id}}));
 }
 
+/// Whether it is a button on the bar itself: a top-level item, or an action of a top-level click button.
+/// Only those have a tooltip and their own label setting.
+static bool onBar(const QTreeWidgetItem* it)
+{
+    const QTreeWidgetItem* p = it ? it->parent() : nullptr;
+    return it && (!p || (!p->parent() && ToolbarBuilder::isClickButton(QJsonObject::fromVariantMap(p->data(0, Qt::UserRole).toMap()))));
+}
+
+/// Fills "Action properties" from the selected item: which fields apply (commands, menus, top-level
+/// buttons, the mouse button of a click button's action), the lock, and whether it may be removed.
 void ToolbarEditor::onItemSelected()
 {
     QTreeWidgetItem* it = m_tree->currentItem();
@@ -823,62 +1053,33 @@ void ToolbarEditor::onItemSelected()
     const QJsonObject o = it ? itemObj(it) : QJsonObject();
     const QString type = o.value("type").toString();
     const bool isCmd = it && type.isEmpty();
-    const bool isMenuItem = it && type == "menu";
+    const bool isMenuItem = it && ToolbarBuilder::isMenu(o);
     m_itemBox->setEnabled(isCmd || isMenuItem);
-    m_itemCmd->setReadOnly(!isCmd);
-    m_itemCmd->setPlainText(isCmd ? commandText(o) : (isMenuItem ? tr("(menu)") : QString()));
-    showCommandState();
-    m_label->setText(o.value("label").toString());
-    m_icon->setText(o.value("icon").toString());
-    m_shortcut->setKeySequence(QKeySequence(o.value("shortcut").toString()));
+    m_itemForm->setCommandEditable(isCmd, isCmd || !isMenuItem ? QString() : tr("(menu)"));
+    m_itemForm->load(o);
+    m_itemForm->setLockAvailable(isCmd || isMenuItem);
+    m_itemRemove->setEnabled(it && ItemTree::mayRemove(it));
+    m_itemRemove->setToolTip(it && !m_itemRemove->isEnabled() ? ToolbarBuilder::lockedMessage() : QString());
+    const bool topButton = isCmd && onBar(it);   // entries inside menus always show their text
+    m_itemForm->setRowVisible(CommandForm::IconRow, isCmd || isMenuItem);
+    m_itemForm->setRowVisible(CommandForm::TipRow, topButton);   // only the bar's own buttons show a tooltip
+    m_itemForm->setRowVisible(CommandForm::ShortcutRow, isCmd);
 
-    m_itemForm->setRowVisible(m_iconRow, isCmd || isMenuItem);
-    m_itemForm->setRowVisible(m_iconStatus, isCmd || isMenuItem);
-    {
-        const Command* c = isCmd ? CommandRegistry::leadCommand(o.value("command").toString()) : nullptr;
-        m_defaultIcon = c ? c->iconName : QString();
-        m_icon->setPlaceholderText(m_defaultIcon.isEmpty() ? tr("picture file or theme icon name (none)")
-                                                           : tr("picture file or theme icon name (default: %1)").arg(m_defaultIcon));
-        showIconState();
-    }
-    m_itemForm->setRowVisible(m_shortcutRow, isCmd);
-
-    const bool topButton = isCmd && !it->parent();   // entries inside menus always show their text
-    m_itemForm->setRowVisible(m_showLabel, topButton);
+    m_showLabel->setVisible(topButton);
     m_showLabel->setChecked(o.contains("showLabel") ? o.value("showLabel").toBool() : barShowsLabels());
-    m_itemForm->setRowVisible(m_entryStyle, isMenuItem);
-    m_itemForm->setRowVisible(m_menuArrow, isMenuItem && !it->parent());
+    m_itemForm->formLayout()->setRowVisible(m_entryStyle, isMenuItem);
+    m_itemForm->formLayout()->setRowVisible(m_menuArrow, isMenuItem && !it->parent());
+    const bool clickEntry = isCmd && it->parent() && ToolbarBuilder::isClickButton(itemObj(it->parent()));
+    m_itemForm->formLayout()->setRowVisible(m_click, clickEntry);
+    m_click->setCurrentIndex(ToolbarBuilder::clickOf(o) == Qt::RightButton ? 1 : ToolbarBuilder::clickOf(o) == Qt::MiddleButton ? 2 : 0);
     m_menuArrow->setChecked(o.contains("arrow") ? o.value("arrow").toBool() : !barIsMenuBar());
     m_entryStyle->setCurrentIndex(qMax(0, m_entryStyle->findData(o.value("entryStyle").toString())));
     m_loading = false;
 }
 
-// Under the command: why it cannot run (an unknown line, nothing typed); hidden while all is well.
-void ToolbarEditor::showCommandState()
-{
-    QString err;
-    if (!m_itemCmd->isReadOnly()) {
-        const QString cmd = m_itemCmd->toPlainText();
-        if (cmd.trimmed().isEmpty()) err = tr("A button needs a command: the previous one is kept");
-        else CommandRegistry::leadCommand(cmd.trimmed(), &err);   // sets err for an unknown line
-    }
-    m_itemCmdStatus->setText(err.isEmpty() ? QString() : QStringLiteral("<small>%1</small>").arg(err.toHtmlEscaped()));
-    m_itemCmdStatus->setVisible(!err.isEmpty());
-    // the commands that take a value: an example line
-    QString example;
-    if (err.isEmpty() && !m_itemCmd->isReadOnly()) {
-        QString id;
-        QVariantMap args;
-        const QString first = m_itemCmd->toPlainText().trimmed();
-        if (!first.contains(u'\n') && CommandRegistry::parseLine(first, &id, &args)) example = CommandRegistry::argumentExample(id);
-    }
-    m_itemCmdHint->setText(example.isEmpty() ? QString()
-                                             : QStringLiteral("<small>%1</small>").arg(tr("For example: %1").arg(example).toHtmlEscaped()));
-    m_itemCmdHint->setVisible(!example.isEmpty());
-}
-
-// The command as one line of text: its own arguments written after it ("nav.goto D:\Projects"),
-// so they never have to be edited as JSON. Several lines (a function) are shown as they are.
+/// The command as one line of text: its own arguments written after it ("nav.goto D:\Projects"),
+/// so they never have to be edited as JSON. Several lines (a function) are shown as they are.
+/// Its counterpart is storeCommand.
 QString ToolbarEditor::commandText(const QJsonObject& item)
 {
     const QString cmd = item.value("command").toString();
@@ -891,9 +1092,9 @@ QString ToolbarEditor::commandText(const QJsonObject& item)
     return CommandRegistry::formatLine(id, all);
 }
 
-// What is typed goes back as "command" + "args" for a single built-in command (so the file stays as
-// before: {"command": "nav.goto", "args": {"path": ...}}); one-line commands and functions as typed.
-// Arguments that cannot be written on one line (formatLine leaves them out) are kept.
+/// What is typed goes back as "command" + "args" for a single built-in command (so the file stays as
+/// before: {"command": "nav.goto", "args": {"path": ...}}); one-line commands and functions as typed.
+/// Arguments that cannot be written on one line (formatLine leaves them out) are kept.
 void ToolbarEditor::storeCommand(QJsonObject& item, const QString& text)
 {
     QVariantMap kept;
@@ -921,63 +1122,8 @@ void ToolbarEditor::storeCommand(QJsonObject& item, const QString& text)
     else item["args"] = QJsonObject::fromVariantMap(kept);
 }
 
-QToolButton* ToolbarEditor::codesButton(QPlainTextEdit* edit, QWidget* parent)
-{
-    auto* b = new QToolButton(parent);
-    b->setObjectName("commandCodes");
-    b->setText(QStringLiteral("{…}"));
-    b->setToolTip(tr("Insert a code for the selected files and folders"));
-    b->setPopupMode(QToolButton::InstantPopup);
-    auto* m = new QMenu(b);
-    m->setObjectName("commandCodesMenu");
-    QChar sign;
-    for (const CommandRegistry::SelectionCode& c : CommandRegistry::selectionCodes()) {
-        if (!sign.isNull() && c.code.at(2) != sign) m->addSeparator();   // the required ones, then the optional ones
-        sign = c.code.at(2);
-        QAction* a = m->addAction(QStringLiteral("%1\t%2").arg(c.code, c.description));
-        a->setData(c.code);
-        QObject::connect(a, &QAction::triggered, edit, [edit, code = c.code] {
-            QTextCursor cur = edit->textCursor();
-            const QString before = cur.block().text().left(cur.positionInBlock());
-            cur.insertText((before.isEmpty() || before.endsWith(u' ') ? QString() : QStringLiteral(" ")) + code);
-            edit->setTextCursor(cur);
-            edit->setFocus();
-        });
-    }
-    m->addSeparator();
-    QAction* help = m->addAction(tr("! = needed: without such an item nothing runs.   ? = may be missing."));
-    help->setEnabled(false);
-    b->setMenu(m);
-    return b;
-}
-
-// The icon the item will show, and why: its own file, the theme, or a warning when the file is missing.
-void ToolbarEditor::showIconState()
-{
-    const QString v = m_icon->text().trimmed();
-    QIcon icon = Icons::get(v);
-    QString state;
-    bool bad = false;
-    if (v.isEmpty()) {
-        icon = Icons::get(m_defaultIcon);
-        state = Icons::theme().isEmpty() ? QString() : tr("Icon theme: %1").arg(Icons::theme());
-    } else if (Icons::isFile(v)) {
-        const QString f = Icons::resolveFile(v);
-        if (f.isEmpty()) { state = tr("File not found: the default icon is shown instead"); bad = true; }
-        else if (icon.isNull()) { state = tr("This picture cannot be read: the default icon is shown instead"); bad = true; }
-        else state = QDir::toNativeSeparators(f);
-        if (icon.isNull()) icon = Icons::get(m_defaultIcon);
-    } else if (icon.isNull()) {
-        state = tr("No icon with this name in the icon theme or the system");
-        bad = true;
-        icon = Icons::get(m_defaultIcon);
-    }
-    m_iconPreview->setPixmap(icon.isNull() ? QPixmap() : icon.pixmap(22, 22));
-    m_iconStatus->setText(state.isEmpty() ? QString() : QStringLiteral("<small>%1</small>").arg(state.toHtmlEscaped()));
-    m_iconStatus->setStyleSheet(bad ? QStringLiteral("color:#c0392b;") : QString());
-    m_iconStatus->setVisible(!state.isEmpty() && m_iconRow->isVisibleTo(this));
-}
-
+/// Takes "Action properties" into the selected item: command (an empty or locked one keeps the old one),
+/// label, tooltip, icon, shortcut, lock, entry style, menu arrow, per-button label.
 void ToolbarEditor::applyItemEdit()
 {
     QTreeWidgetItem* it = m_tree->currentItem();
@@ -986,38 +1132,29 @@ void ToolbarEditor::applyItemEdit()
     auto setOrRemove = [&o](const char* key, const QString& v) {
         if (v.isEmpty()) o.remove(key); else o[key] = v;
     };
-    setOrRemove("label", m_label->text().trimmed());
-    setOrRemove("icon", m_icon->text().trimmed());   // buttons and menus
-    if (isMenu(o)) setOrRemove("entryStyle", m_entryStyle->currentData().toString());
-    if (isMenu(o) && !it->parent()) {   // stored only where it differs from the bar's default
+    m_itemForm->store(o);   // command, label, tooltip, icon, shortcut, lock
+    if (o.value("type").toString().isEmpty() && it->parent() && ToolbarBuilder::isClickButton(itemObj(it->parent())))
+        o["click"] = m_click->currentData().toString();
+    if (ToolbarBuilder::isMenu(o)) setOrRemove("entryStyle", m_entryStyle->currentData().toString());
+    if (ToolbarBuilder::isMenu(o) && !it->parent()) {   // stored only where it differs from the bar's default
         if (m_menuArrow->isChecked() == !barIsMenuBar()) o.remove("arrow");
         else o["arrow"] = m_menuArrow->isChecked();
     }
-    if (o.value("type").toString().isEmpty() && !m_itemCmd->isReadOnly()) {
-        // keep the lines as typed, without trailing blanks; an empty command keeps the old one
-        QString cmd = m_itemCmd->toPlainText();
-        while (!cmd.isEmpty() && cmd.back().isSpace()) cmd.chop(1);
-        if (!cmd.trimmed().isEmpty()) storeCommand(o, cmd);
-        showCommandState();
-        const Command* c = CommandRegistry::leadCommand(o.value("command").toString());
-        m_defaultIcon = c ? c->iconName : QString();
-        showIconState();
-    }
-    if (!isMenu(o)) {
-        setOrRemove("shortcut", m_shortcut->keySequence().toString(QKeySequence::PortableText).section(',', 0, 0));
-        // per-button label: stored only where it differs from the toolbar's style
-        if (!it->parent() && o.value("type").toString().isEmpty()) {
-            if (m_showLabel->isChecked() == barShowsLabels()) o.remove("showLabel");
-            else o["showLabel"] = m_showLabel->isChecked();
-        }
-
+    // per-button label: stored only where it differs from the toolbar's style
+    if (onBar(it) && o.value("type").toString().isEmpty()) {
+        if (m_showLabel->isChecked() == barShowsLabels()) o.remove("showLabel");
+        else o["showLabel"] = m_showLabel->isChecked();
     }
     it->setData(0, Qt::UserRole, o.toVariantMap());
     refreshItemText(it);
+    if (it->parent() && ToolbarBuilder::isClickButton(itemObj(it->parent()))) refreshItemText(it->parent());
+    ItemTree::showEnabled(it);   // the lock behind the name
 }
 
 // ------------------------------------------------------------------ saving
 
+/// The configuration as save() would write it: the toolbars with their items, the context menus, the keys
+/// without a button and everything else as loaded. Also feeds the Shortcuts tab (unsaved edits included).
 QJsonObject ToolbarEditor::currentConfig()
 {
     commitCurrentBar();
@@ -1044,15 +1181,19 @@ QJsonObject ToolbarEditor::currentConfig()
     return all;
 }
 
-ToolbarEditor* ToolbarEditor::open(Window* l, const QString& barId, const QString& path, bool insert)
+/// Customize Toolbars, not modal and once for the app (the open one comes to the front), optionally on
+/// one entry; an open button editor (ButtonEditDialog) closes, as with its Advanced... button.
+/// Example: ToolbarEditor::open(window, "main", "2/0")
+ToolbarEditor* ToolbarEditor::open(Window* l, const QString& barId, const QString& path)
 {
-    if (ButtonEditDialog* small = findSingle<ButtonEditDialog>()) small->reject();
+    if (ButtonEditDialog* small = findSingle<ButtonEditDialog>()) small->closeForEditor();
     ToolbarEditor* ed = showSingle<ToolbarEditor>([l] { return new ToolbarEditor(l); });
     if (!barId.isEmpty()) ed->selectItem(barId, path);
-    if (insert) ed->focusCommands();
     return ed;
 }
 
+/// Writes the configuration (toolbars, context menus, keys without a button; the rest as it is on disk now)
+/// and rebuilds every window's toolbars. False, with a message, when the file can't be written.
 bool ToolbarEditor::save()
 {
     // everything but the toolbars as it is on disk now: Preferences may have changed it meanwhile
@@ -1074,6 +1215,8 @@ bool ToolbarEditor::save()
 
 // ------------------------------------------------------------------ the Shortcuts tab
 
+/// Builds the Shortcuts tab: the filter, the table (Key | Action | Command | Where) and its buttons
+/// New Shortcut..., Edit..., Clone..., Delete.
 QWidget* ToolbarEditor::buildShortcutsPage()
 {
     auto* page = new QWidget;
@@ -1146,6 +1289,7 @@ QWidget* ToolbarEditor::buildShortcutsPage()
     return page;
 }
 
+/// the Shortcuts tab: every key of the toolbars and menus in one table
 void ToolbarEditor::showShortcuts()
 {
     m_tabs->setCurrentIndex(1);
@@ -1153,7 +1297,7 @@ void ToolbarEditor::showShortcuts()
 }
 
 namespace {
-// one key: of a toolbar button / menu entry (bar + path) or of a key without a button (hotkey >= 0)
+/// one key: of a toolbar button / menu entry (bar + path) or of a key without a button (hotkey >= 0)
 struct KeyRow {
     QString key, portable, action, command, where, bar, path;
     int hotkey = -1;
@@ -1162,18 +1306,8 @@ struct KeyRow {
     bool active() const { return keyOn && entryOn; }   // the key works (only these can clash)
 };
 
-QString actionName(const QJsonObject& o)
-{
-    const QString id = o.value("command").toString();
-    QString action = o.value("label").toString();
-    if (action.isEmpty()) {
-        const Command* c = CommandRegistry::leadCommand(id);
-        action = c && c->id != QLatin1String(Cmd::ItemExec) ? c->text : id.section(u'\n', 0, 0).trimmed();
-    }
-    action.remove(u'&');
-    return action;
-}
-
+/// Every key in cfg, one row each: toolbar buttons and menu entries, keys without a button, then the context
+/// menus' entries (a toolbar key wins), with whether the key and its entry are on.
 QList<KeyRow> keyRows(const QJsonObject& cfg)
 {
     QList<KeyRow> rows;
@@ -1186,7 +1320,7 @@ QList<KeyRow> keyRows(const QJsonObject& cfg)
         KeyRow r;
         r.key = seq.toString(QKeySequence::NativeText);
         r.portable = seq.toString(QKeySequence::PortableText);
-        r.action = actionName(o);
+        r.action = ToolbarBuilder::actionName(o);
         r.command = command;
         r.where = where;
         r.entryOn = ToolbarBuilder::isEnabled(o);
@@ -1198,7 +1332,11 @@ QList<KeyRow> keyRows(const QJsonObject& cfg)
         for (int i = 0; i < items.size(); ++i) {
             const QJsonObject o = items[i].toObject();
             const QString path = prefix.isEmpty() ? QString::number(i) : prefix + '/' + QString::number(i);
-            if (isMenu(o)) {
+            if (ToolbarBuilder::isClickButton(o)) {   // its actions are on the bar itself
+                walk(o.value("items").toArray(), bar, where, path, menuOn && ToolbarBuilder::isEnabled(o));
+                continue;
+            }
+            if (ToolbarBuilder::isMenu(o)) {
                 QString label = o.value("label").toString();
                 label.remove(u'&');
                 walk(o.value("items").toArray(), bar, where + QStringLiteral(" > ") + label, path,
@@ -1234,6 +1372,8 @@ QList<KeyRow> keyRows(const QJsonObject& cfg)
 }
 } // namespace
 
+/// Who uses `key` in cfg (toolbars, menus and keys without a button), as "Action (where)", without the
+/// entry at bar/path, or hotkey number skipHotkey
 QStringList ToolbarEditor::keyUsers(const QJsonObject& cfg, const QString& portableKey, const QString& skipBar,
                                     const QString& skipPath, int skipHotkey)
 {
@@ -1247,6 +1387,8 @@ QStringList ToolbarEditor::keyUsers(const QJsonObject& cfg, const QString& porta
     return out;
 }
 
+/// Fills the Shortcuts tab from the configuration being edited (unsaved edits too): every key, keys used
+/// twice marked, keys that do nothing grey; the selected row stays selected.
 void ToolbarEditor::fillShortcuts()
 {
     const QList<KeyRow> rows = keyRows(currentConfig());   // includes edits not saved yet
@@ -1323,23 +1465,27 @@ void ToolbarEditor::fillShortcuts()
     emit m_keyFilter->textChanged(m_keyFilter->text());   // the filter typed before
 }
 
-// The Command Editor on one entry of this editor; OK puts the result back here (not saved before OK / Apply)
+/// The Shortcuts tab's New Shortcut...: the Command Editor (not modal) on a new key without a button; OK puts
+/// it into this editor (saved with OK / Apply here).
 ButtonEditDialog* ToolbarEditor::newShortcut()
 {
     return editShortcut(nullptr);
 }
 
+/// The Shortcuts tab's Edit... (or a double-click): the Command Editor on the row's entry; OK puts the result
+/// back here (saved with OK / Apply here). nullptr without a row.
 ButtonEditDialog* ToolbarEditor::editShortcut(QTreeWidgetItem* row)
 {
     return openShortcut(row, false);
 }
 
+/// Clone...: the Command Editor on a new key without a button with the row's command and name (no key)
 ButtonEditDialog* ToolbarEditor::cloneShortcut(QTreeWidgetItem* row)
 {
     return row ? openShortcut(row, true) : nullptr;
 }
 
-// The entry of `row` (none: a new key); clone: a new key without a button with the row's command and name
+/// The entry of `row` (none: a new key); clone: a new key without a button with the row's command and name
 ButtonEditDialog* ToolbarEditor::openShortcut(QTreeWidgetItem* row, bool clone)
 {
     QString bar = row ? row->data(0, Qt::UserRole).toString() : QString();
@@ -1410,6 +1556,8 @@ ButtonEditDialog* ToolbarEditor::openShortcut(QTreeWidgetItem* row, bool clone)
     return dlg;
 }
 
+/// The row's check box: a key without a button on/off ("disabled"), a button's key on/off ("keyDisabled");
+/// the table is filled again right after
 void ToolbarEditor::setShortcutEnabled(QTreeWidgetItem* row, bool on)
 {
     if (!row) return;
@@ -1441,6 +1589,7 @@ void ToolbarEditor::setShortcutEnabled(QTreeWidgetItem* row, bool on)
     QTimer::singleShot(0, this, [this] { fillShortcuts(); });   // not inside the click on the row being replaced
 }
 
+/// a key without a button goes; a button only loses its key
 void ToolbarEditor::removeShortcut(QTreeWidgetItem* row)
 {
     if (!row) return;

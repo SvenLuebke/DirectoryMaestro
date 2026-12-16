@@ -1,4 +1,5 @@
 #include "FindPanel.h"
+#include "UtilsJson.h"
 #include "Async.h"
 #include "FilePane.h"
 #include "FindResults.h"
@@ -30,7 +31,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QSaveFile>
 #include <QStringListModel>
 #include <QTimer>
 
@@ -521,19 +521,12 @@ void FindPanel::saveState()
                                 {"texts", QJsonArray::fromStringList(m_textHistory)},
                                 {"folders", QJsonArray::fromStringList(m_folderHistory)}}},
     };
-    QDir().mkpath(QFileInfo(stateFile()).absolutePath());
-    QSaveFile f(stateFile());
-    if (f.open(QIODevice::WriteOnly)) {
-        f.write(QJsonDocument(o).toJson(QJsonDocument::Indented));
-        f.commit();
-    }
+    UtilsJson::write(stateFile(), o);
 }
 
 void FindPanel::loadState()
 {
-    QFile f(stateFile());
-    if (!f.open(QIODevice::ReadOnly)) return;
-    const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+    const QJsonObject o = UtilsJson::read(stateFile());
     if (o.isEmpty()) return;
     m_loadingState = true;
     m_names->setText(o.value("names").toString());

@@ -4,6 +4,7 @@
 #include <QPointer>
 #include <QTimer>
 #include <QTreeView>
+#include <functional>
 
 class QMimeData;
 class QRubberBand;
@@ -17,6 +18,10 @@ class FileView : public QTreeView
 public:
     explicit FileView(QWidget* parent = nullptr);
     void setCurrentDir(const QString& dir) { m_currentDir = dir; }
+    // What a row is, asked of the pane (the same for local, SFTP, archive and find results)
+    using PathOf = std::function<QString(const QModelIndex& idx)>;
+    using IsDir = std::function<bool(const QModelIndex& idx)>;
+    void setItemTests(PathOf pathOf, IsDir isDir) { m_pathOf = std::move(pathOf); m_isDir = std::move(isDir); }
 
     // Hit testing: with selectByName, only the icon + name of a row count as the item;
     // the rest of the row behaves like empty space (click deselects, double-click = empty-space action).
@@ -61,11 +66,29 @@ public:
     // Shared with FileIconView: the dragged items (local paths and sftp:// URLs), and copy or move.
     static QStringList localPaths(const QMimeData* mime);
     static Qt::DropAction chooseAction(const QDropEvent* e, const QStringList& sources, const QString& target);
+    // Shared with FileIconView: the steps of a drag over a file view, the drop frame, the background picture,
+    // Ctrl+wheel (each function is described at its definition in FileView.cpp)
+    static void dragEntered(QDragEnterEvent* e, const QString& currentDir);
+    static Qt::DropAction dragMoved(QDragMoveEvent* e, const QStringList& src, const QString& target, QWidget* viewport);
+    static Qt::DropAction dropped(QDropEvent* e, const QStringList& src, const QString& target);
+    static void showHit(QPersistentModelIndex& hit, const QModelIndex& now, QWidget* viewport);
+    static void dragEnded(QPersistentModelIndex& hit, QWidget* viewport);
+    static void paintBackdrop(QWidget* viewport);
+    static void paintHit(QWidget* viewport, const QRect& r);
+    static void backdropScrolled(QWidget* viewport);
+    static int fontWheelSteps(QWheelEvent* e, int* rest);
+    // Where a drop on the row idx goes, for both views: a folder row (not one of those dragged), for a file
+    // row in a subfolder of the recursive view its folder, else the pane's folder (currentDir).
+    // hit: the row to highlight (none for the pane's folder).
+    static QString dropTargetAt(const QModelIndex& idx, const QModelIndex& root, const QStringList& sources,
+                                const QString& currentDir, const PathOf& pathOf, const IsDir& isDir, QModelIndex* hit);
 
 private:
     QString dropTarget(const QPoint& pos, const QStringList& sources, QModelIndex* hit) const;
 
     QString m_currentDir;
+    PathOf m_pathOf;
+    IsDir m_isDir;
     int m_fontWheelRest = 0;   // Ctrl+wheel: parts of a notch from high-resolution wheels
     bool m_selectByName = false;
     void updateBand();

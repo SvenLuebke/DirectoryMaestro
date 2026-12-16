@@ -22,9 +22,11 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMenu>
+#include <QToolButton>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QDrag>
+#include <QPainter>
 #include <QDropEvent>
 #include <QPointer>
 #include <QTimer>
@@ -124,16 +126,12 @@ QString appendItem(const QString& barId, const QJsonObject& entry)
 
 // ------------------------------------------------------------------ dragging buttons (Alt+drag)
 
-// A copy must not take the keys along: a key belongs to one entry (also inside a copied menu)
-static QJsonObject withoutKeys(QJsonObject o)
+/// The entry of the bar a button stands for: for an action of a 3-click button ("3/1") that button ("3"),
+/// else path itself. Dragging and dropping on a bar work with these.
+static QString barEntryOf(const QString& barId, const QString& path)
 {
-    o.remove("shortcut");
-    if (o.contains("items")) {
-        QJsonArray items = o.value("items").toArray();
-        for (int i = 0; i < items.size(); ++i) items[i] = withoutKeys(items.at(i).toObject());
-        o["items"] = items;
-    }
-    return o;
+    const QString parent = path.section(u'/', 0, -2);
+    return path.contains(u'/') && ToolbarBuilder::isClickButton(item(barId, parent)) ? parent : path;
 }
 
 bool moveItem(const QString& fromBar, const QString& fromPath, const QString& toBar, int toIndex, bool copy)
@@ -154,7 +152,7 @@ bool moveItem(const QString& fromBar, const QString& fromPath, const QString& to
     QJsonArray srcItems = src.value("items").toArray();
     if (from < 0 || from >= srcItems.size()) return false;
     QJsonObject entry = srcItems.at(from).toObject();
-    if (copy) entry = withoutKeys(entry);
+    if (copy) entry = ToolbarBuilder::withoutKeys(entry);
     if (fb == tb) {
         if (!copy) {
             if (toIndex == from || toIndex == from + 1) return true;   // dropped where it is: nothing changes
@@ -187,7 +185,7 @@ int dropIndex(QToolBar* tb, const QPoint& pos, QRect* line)
     // the bar's top-level entries in order, each with the room its buttons take (a drive group: several)
     QList<QPair<int, QRect>> entries;
     for (QAction* a : tb->actions()) {
-        const QString path = a->property("cfgPath").toString();
+        const QString path = barEntryOf(tb->objectName(), a->property("cfgPath").toString());
         bool ok = false;
         const int index = path.toInt(&ok);
         QWidget* w = tb->widgetForAction(a);
@@ -197,7 +195,7 @@ int dropIndex(QToolBar* tb, const QPoint& pos, QRect* line)
     }
     const bool across = tb->orientation() == Qt::Horizontal;
     auto lineAt = [&](int at) {
-        return across ? QRect(at - 1, 2, 3, qMax(4, tb->height() - 4)) : QRect(2, at - 1, qMax(4, tb->width() - 4), 3);
+        return across ? QRect(at - 2, 2, 4, qMax(4, tb->height() - 4)) : QRect(2, at - 2, qMax(4, tb->width() - 4), 4);
     };
     for (const auto& e : std::as_const(entries)) {
         const QRect& r = e.second;
@@ -293,18 +291,19 @@ static QString barTitle(Window* l, const QString& barId)
     return barId;
 }
 
-static void openEditor(Window* l, const QString& barId, const QString& path, bool insert)
+/// Customize Toolbars on the entry at path of bar barId, after the click that asked for it.
+static void openEditor(Window* l, const QString& barId, const QString& path)
 {
     QPointer<Window> guard(l);
-    QTimer::singleShot(0, l, [guard, barId, path, insert] {
-        if (guard) ToolbarEditor::open(guard, barId, path, insert);
+    QTimer::singleShot(0, l, [guard, barId, path] {
+        if (guard) ToolbarEditor::open(guard, barId, path);
     });
 }
 
-void editButton(Window* l, const QString& barId, const QString& path)
+void editButton(Window* l, const QString& barId, const QString& path, const QString& removeOnCancel)
 {
     QPointer<Window> guard(l);
-    QTimer::singleShot(0, l, [guard, barId, path] {   // after the click: its bar may be rebuilt
+    QTimer::singleShot(0, l, [guard, barId, path, removeOnCancel] {   // after the click: its bar may be rebuilt
         if (!guard) return;
         // a menu, separator, drives, or Customize Toolbars is open anyway: the full editor, on that entry
         if (!itemType(barId, path).isEmpty() || findSingle<ToolbarEditor>()) {
@@ -316,8 +315,48 @@ void editButton(Window* l, const QString& barId, const QString& path)
             if (open->barId() == barId && open->path() == path) { bringToFront(open); return; }
             open->reject();
         }
-        showSingle<ButtonEditDialog>([&] { return new ButtonEditDialog(guard, barId, path); });
+        ButtonEditDialog* d = showSingle<ButtonEditDialog>([&] { return new ButtonEditDialog(guard, barId, path); });
+        if (d && !removeOnCancel.isEmpty()) d->removeOnCancel(removeOnCancel);
     });
+}
+
+/// Fills addMenu, the Add menu of a bar: Button..., Menu..., 3-Click Button..., Spacer, Separator. A new entry
+/// goes after the entry at `at` (a path), or at the end of the bar when at is empty. Button..., Menu... and
+/// 3-Click Button... make the entry at once (a menu or 3-click button with one new button in it) and open the
+/// Command Editor on that button; Cancel there removes the new entry again. The 3-click button and the spacer
+/// only in a bar, not inside a drop-down menu. Used by editMenu (on a button) and contextMenu (free space).
+static void fillAddMenu(QMenu* addMenu, Window* l, const QString& barId, const QString& at)
+{
+    const QPointer<Window> guard(l);
+    auto put = [barId, at](const QJsonObject& entry) {   // the new entry's path ("" = not saved)
+        if (at.isEmpty()) return appendItem(barId, entry);
+        return insertAfter(barId, at, entry) ? nextPath(at) : QString();
+    };
+    // makes entry, then the Command Editor on its new button (inside: the button's place in it, "" = itself)
+    auto putAndEdit = [guard, barId, put](const QJsonObject& entry, const QString& inside) {
+        const QString path = put(entry);
+        if (guard && !path.isEmpty()) editButton(guard, barId, path + inside, path);
+    };
+    const QJsonObject button{{"label", QObject::tr("New Button")}};
+    auto addTo = [addMenu](const QString& text, const char* name, auto fn) {
+        QAction* a = addMenu->addAction(text);
+        a->setObjectName(QLatin1String(name));
+        QObject::connect(a, &QAction::triggered, addMenu, fn);
+    };
+    addTo(QObject::tr("Button..."), "barAddButton", [putAndEdit, button] { putAndEdit(button, QString()); });
+    addTo(QObject::tr("Menu..."), "barAddMenu", [putAndEdit, button] {
+        QJsonObject menu = newMenuEntry();
+        menu["items"] = QJsonArray{button};
+        putAndEdit(menu, QStringLiteral("/0"));
+    });
+    if (!at.contains(u'/')) {
+        addTo(QObject::tr("3-Click Button..."), "barAddClickButton",
+              [putAndEdit, button] {
+                  putAndEdit(QJsonObject{{"type", "clicks"}, {"items", QJsonArray{button}}}, QStringLiteral("/0"));
+              });
+        addTo(QObject::tr("Spacer"), "barAddSpacer", [put] { put(QJsonObject{{"type", "spacer"}}); });
+    }
+    addTo(QObject::tr("Separator"), "barAddSeparator", [put] { put(QJsonObject{{"type", "separator"}}); });
 }
 
 QMenu* editMenu(Window* l, const QString& barId, const QString& path, QWidget* parent)
@@ -338,17 +377,18 @@ QMenu* editMenu(Window* l, const QString& barId, const QString& path, QWidget* p
                        : type == "separator" ? QObject::tr("Separator") : type == "spacer" ? QObject::tr("Spacer")
                        : QObject::tr("Button");
     add(QObject::tr("Edit %1...").arg(what), "barEdit", [=] { editButton(l, barId, path); });
-    // Add: a new entry right after this one
+    // Add: a new entry right after this one; on an action of a 3-click button: after that button on the bar
+    const QString parentPath = path.section(u'/', 0, -2);
+    const QString at = path.contains(u'/') && ToolbarBuilder::isClickButton(item(barId, parentPath)) ? parentPath : path;
     QMenu* addMenu = m->addMenu(QObject::tr("Add"));
     addMenu->menuAction()->setObjectName("barAdd");
-    addTo(addMenu, QObject::tr("Button..."), "barAddButton", [=] { openEditor(l, barId, path, true); });
-    addTo(addMenu, QObject::tr("Menu..."), "barAddMenu", [=] {
-        if (insertAfter(barId, path, newMenuEntry())) openEditor(l, barId, nextPath(path), false);   // to name it
-    });
-    if (!path.contains('/'))   // a spacer only means something in a bar, not in a drop-down menu
-        addTo(addMenu, QObject::tr("Spacer"), "barAddSpacer", [=] { insertAfter(barId, path, QStringLiteral("spacer")); });
-    addTo(addMenu, QObject::tr("Separator"), "barAddSeparator", [=] { insertAfter(barId, path, QStringLiteral("separator")); });
-    add(QObject::tr("Delete %1").arg(what), "barDelete", [=] { removeItem(barId, path); });
+    fillAddMenu(addMenu, l, barId, at);
+    QAction* del = add(QObject::tr("Delete %1").arg(what), "barDelete", [=] { removeItem(barId, path); });
+    if (!ToolbarBuilder::mayDelete(item(barId, path))) {   // locked: only in Expert mode
+        del->setEnabled(false);
+        del->setToolTip(ToolbarBuilder::lockedMessage());
+        m->setToolTipsVisible(true);
+    }
     m->addSeparator();
     add(QObject::tr("Hide Toolbar “%1”").arg(barTitle(l, barId)), "barHide", [barId] {
         ToolbarBuilder::setToolbarVisible(barId, false);
@@ -356,7 +396,7 @@ QMenu* editMenu(Window* l, const QString& barId, const QString& path, QWidget* p
             for (QToolBar* tb : other->findChildren<QToolBar*>())
                 if (tb->objectName() == barId) { tb->setProperty("cfgVisible", false); tb->hide(); }
     });
-    add(QObject::tr("Customize Toolbars..."), "barCustomize", [=] { openEditor(l, barId, path, false); });
+    add(QObject::tr("Customize Toolbars..."), "barCustomize", [=] { openEditor(l, barId, path); });
     return m;
 }
 
@@ -378,7 +418,14 @@ bool contextMenu(Window* l, const QPoint& globalPos, bool alt)
     if (!alt) {
         if (a && a->property("isDrive").toBool())
             ContextMenu::showForDrive(l, a->property("driveRoot").toString());
-        return true;   // nothing on buttons and free space
+        else if (!a || a->isSeparator() || !qobject_cast<QToolButton*>(tb->widgetForAction(a))) {
+            // free space (a spacer and a separator count as such): the bars to show, Lock, Customize Toolbars
+            if (QMenu* m = l->createPopupMenu()) {
+                m->setObjectName("barMenu");
+                ContextMenu::exec(m);
+            }
+        }
+        return true;   // nothing on buttons
     }
     if (a && a->property("cfgBar").isValid())
         ContextMenu::exec(editMenu(l, a->property("cfgBar").toString(), a->property("cfgPath").toString(), l));
@@ -392,18 +439,7 @@ bool contextMenu(Window* l, const QPoint& globalPos, bool alt)
             m->insertSeparator(first);
             const QString barId = tb->objectName();
             QPointer<Window> guard(l);
-            auto addTo = [&](const QString& text, const char* name, auto fn) {
-                QAction* a = addMenu->addAction(text);
-                a->setObjectName(QLatin1String(name));
-                QObject::connect(a, &QAction::triggered, m, fn);
-            };
-            addTo(QObject::tr("Button..."), "barAddButton", [guard, barId] { if (guard) openEditor(guard, barId, {}, true); });
-            addTo(QObject::tr("Menu..."), "barAddMenu", [guard, barId] {
-                const QString at = appendItem(barId, newMenuEntry());
-                if (guard && !at.isEmpty()) openEditor(guard, barId, at, false);
-            });
-            addTo(QObject::tr("Spacer"), "barAddSpacer", [barId] { appendItem(barId, QJsonObject{{"type", "spacer"}}); });
-            addTo(QObject::tr("Separator"), "barAddSeparator", [barId] { appendItem(barId, QJsonObject{{"type", "separator"}}); });
+            fillAddMenu(addMenu, l, barId, QString());   // at the end of this bar
             QAction* bg = new QAction(QObject::tr("Background Colour..."), m);
             bg->setObjectName("barBackground");
             QObject::connect(bg, &QAction::triggered, m, [guard, barId] { if (guard) chooseBarBackground(guard, barId); });
@@ -459,6 +495,25 @@ QString describe(const QString& barId, const QString& path)
     if (!type.isEmpty()) row(QObject::tr("Type"), esc(type));
     if (type == QLatin1String("menu"))
         row(QObject::tr("Entries"), QString::number(o.value("items").toArray().size()));
+    // a 3-click button (or one of its actions, as hovered): what each mouse button does
+    const QString parentPath = path.section(u'/', 0, -2);
+    const QJsonObject clicks = ToolbarBuilder::isClickButton(o) ? o
+                               : path.contains(u'/') && ToolbarBuilder::isClickButton(item(barId, parentPath)) ? item(barId, parentPath)
+                                                                                                             : QJsonObject();
+    if (!clicks.isEmpty()) {
+        QStringList lines;
+        for (Qt::MouseButton b : {Qt::LeftButton, Qt::RightButton, Qt::MiddleButton})
+            for (const QJsonValue& v : clicks.value("items").toArray()) {
+                const QJsonObject e = v.toObject();
+                if (ToolbarBuilder::clickOf(e) != b || !ToolbarBuilder::isActive(e)) continue;
+                QString what = esc(ToolbarBuilder::clickText(b, ToolbarBuilder::actionName(e)));
+                if (const QString cmd = ToolbarEditor::commandText(e); !cmd.isEmpty())
+                    what += QStringLiteral(" <span style='color:gray'>(%1)</span>").arg(esc(cmd.section(u'\n', 0, 0)));
+                lines << what;
+                break;
+            }
+        row(QObject::tr("3-click button"), lines.join(QStringLiteral("<br>")));
+    }
 
     if (const QString cmd = ToolbarEditor::commandText(o); !cmd.isEmpty()) {
         row(QObject::tr("Command"), QStringLiteral("<pre style='margin:0'>%1</pre>").arg(esc(cmd)));
@@ -527,6 +582,8 @@ QWidget* showInfo(const QString& barId, const QString& path, const QPoint& globa
 
 namespace {
 // Alt+right-click on an entry of an open drop-down menu: close the menus, then show the edit menu.
+// The Alt key alone is taken from the menu: QMenu closes itself on it (menu-bar keyboard navigation),
+// so Alt+click on an entry would never be reached.
 class MenuWatcher : public QObject
 {
 public:
@@ -535,6 +592,10 @@ public:
 protected:
     bool eventFilter(QObject*, QEvent* e) override
     {
+        if (e->type() == QEvent::KeyPress || e->type() == QEvent::KeyRelease) {
+            const int key = static_cast<QKeyEvent*>(e)->key();
+            return key == Qt::Key_Alt || key == Qt::Key_AltGr;
+        }
         if (e->type() != QEvent::MouseButtonPress && e->type() != QEvent::MouseButtonRelease) return false;
         auto* me = static_cast<QMouseEvent*>(e);
         const bool right = me->button() == Qt::RightButton, left = me->button() == Qt::LeftButton;
@@ -560,6 +621,35 @@ private:
 void watchMenu(QMenu* m, Window* l) { new MenuWatcher(m, l); }
 
 namespace {
+/// The line where a dragged button would go: light blue, with round ends.
+class DropLine : public QWidget
+{
+public:
+    explicit DropLine(QWidget* bar)
+        : QWidget(bar, Qt::ToolTip | Qt::FramelessWindowHint | Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus)
+    {
+        setObjectName("toolbarDropLine");
+        setAttribute(Qt::WA_ShowWithoutActivating);
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_TranslucentBackground);   // the round ends: the corners stay see-through
+        QPalette pal = palette();
+        pal.setColor(QPalette::Window, QColor(0x5a, 0xb4, 0xff));   // light blue
+        setPalette(pal);
+    }
+
+protected:
+    /// The rounded line in the colour of the palette's Window role.
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        p.setBrush(palette().color(QPalette::Window));
+        const qreal radius = qMin(width(), height()) / 2.0;
+        p.drawRoundedRect(QRectF(rect()), radius, radius);
+    }
+};
+
 // Alt+click on a toolbar button: its editor instead of running it (press and release are both taken)
 class AltClick : public QObject
 {
@@ -627,7 +717,8 @@ protected:
         const QString bar = a->property("cfgBar").toString(), path = a->property("cfgPath").toString();
         if (me->modifiers() & Qt::ShiftModifier)   // Shift+Alt+click: what the button is, instead of the editor
             showInfo(bar, path, me->globalPosition().toPoint());
-        else if (t != QEvent::MouseButtonRelease && onBar && !path.contains('/') && itemType(bar, path) != QLatin1String("drives")) {
+        else if (t != QEvent::MouseButtonRelease && onBar && !barEntryOf(bar, path).contains('/')
+                 && itemType(bar, path) != QLatin1String("drives")) {
             // wait: released where it was = the editor, moved = dragged
             m_swallowRelease = false;
             m_pending = true;
@@ -685,7 +776,7 @@ protected:
         QToolTip::hideText();
         m_hoverShown = false;
         auto* mime = new QMimeData;
-        mime->setData(kItemMime, QJsonDocument(QJsonObject{{"bar", m_pendBar}, {"path", m_pendPath}}).toJson(QJsonDocument::Compact));
+        mime->setData(kItemMime, QJsonDocument(QJsonObject{{"bar", m_pendBar}, {"path", barEntryOf(m_pendBar, m_pendPath)}}).toJson(QJsonDocument::Compact));
         auto* drag = new QDrag(tb);
         drag->setMimeData(mime);
         if (QWidget* w = tb->widgetForAction(a)) {   // a picture of the button follows the mouse
@@ -703,21 +794,18 @@ protected:
             if (auto* tb = qobject_cast<QToolBar*>(w)) return hasBar(tb->objectName()) ? tb : nullptr;
         return nullptr;
     }
+    // The line where a dragged button would go: a small window of its own over the bar (r in the bar's
+    // coordinates), not a part of the bar: during a drag Windows runs its own loop, and the bar's own painting
+    // did not reach the screen there (only the first place showed). Input passes through it.
     void showLine(QToolBar* tb, const QRect& r)
     {
         if (!m_line || m_line->parentWidget() != tb) {
             delete m_line;
-            m_line = new QWidget(tb);
-            m_line->setObjectName("toolbarDropLine");
-            m_line->setAttribute(Qt::WA_TransparentForMouseEvents);
-            m_line->setAutoFillBackground(true);
-            QPalette pal = m_line->palette();
-            pal.setColor(QPalette::Window, tb->palette().color(QPalette::Highlight));
-            m_line->setPalette(pal);
+            m_line = new DropLine(tb);
         }
-        m_line->setGeometry(r);
-        m_line->raise();
+        m_line->setGeometry(QRect(tb->mapToGlobal(r.topLeft()), r.size()));
         m_line->show();
+        m_line->raise();
     }
     void hideLine() { if (m_line) m_line->hide(); }
 

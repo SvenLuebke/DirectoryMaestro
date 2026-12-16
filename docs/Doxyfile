@@ -1,0 +1,30 @@
+# Source code manual (Doxygen): cmake --build build --target maestro_docs  ->  build/docs/html/index.html
+# The function headers are the /// comments above each function (described at its definition in the .cpp).
+# "Referenced by" (where a function is used) is found by Doxygen itself, so it is never out of date.
+PROJECT_NAME           = "Directory Maestro"
+PROJECT_BRIEF          = "Source code manual"
+OUTPUT_DIRECTORY       = $(MAESTRO_DOCS_OUT)
+INPUT                  = src
+FILE_PATTERNS          = *.h *.cpp
+RECURSIVE              = NO
+EXTRACT_ALL            = YES
+EXTRACT_STATIC         = YES
+EXTRACT_PRIVATE        = YES
+EXTRACT_ANON_NSPACES   = YES
+JAVADOC_AUTOBRIEF      = YES
+SOURCE_BROWSER         = YES
+REFERENCED_BY_RELATION = YES
+REFERENCES_RELATION    = YES
+VERBATIM_HEADERS       = NO
+GENERATE_LATEX         = NO
+HAVE_DOT               = NO
+# the commands' functions (CmdRun::...) are declared by macros over CommandList.h (Commands.h)
+ENABLE_PREPROCESSING   = YES
+MACRO_EXPANSION        = YES
+SEARCH_INCLUDES        = YES
+INCLUDE_PATH           = src
+# document the full builds (SFTP, 7-Zip) on Windows, not the fallbacks for builds without them
+PREDEFINED             = DIRMAESTRO_SFTP DIRMAESTRO_7ZIP Q_OS_WIN _WIN32 _WIN64
+QUIET                  = YES
+WARN_IF_UNDOCUMENTED   = NO
+WARN_LOGFILE           = $(MAESTRO_DOCS_OUT)/warnings.txt

@@ -98,7 +98,7 @@ void registerCommands()
                   fi.absoluteFilePath()};
         if (info.name.isEmpty()) info.name = fi.completeBaseName();
         const QString path = info.file;
-        reg.add({info.id, info.name, info.icon, false, [path](Window* l, Args a) { runFile(l, path, a); }});
+        reg.add({info.id, info.name, info.icon, false, [path](Window* l, Args a) { runFile(l, path, a); }, {}});
         s_scripts << info;
     }
 }

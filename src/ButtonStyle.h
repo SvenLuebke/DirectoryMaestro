@@ -13,7 +13,7 @@ int radius();
 void setToolTipDelay(int ms);
 int toolTipDelay();
 constexpr int kDefaultToolTipDelay = 700;
-constexpr int kDefaultRadius = 4;
+constexpr int kDefaultRadius = 6;
 constexpr int kMaxRadius = 14;
 }
 

@@ -1,4 +1,5 @@
 #include "SftpUi.h"
+#include "UtilsJson.h"
 #include "CommandRegistry.h"
 #include "FilePane.h"
 #include "Window.h"
@@ -32,7 +33,6 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QSaveFile>
 #include <QSpinBox>
 #include <QThread>
 #include <QVBoxLayout>
@@ -162,9 +162,7 @@ void setSessionSecret(const QString& id, const QString& what, const QString& sec
 QList<Bookmark> bookmarks()
 {
     QList<Bookmark> out;
-    QFile f(bookmarksFile());
-    if (!f.open(QIODevice::ReadOnly)) return out;
-    const QJsonArray a = QJsonDocument::fromJson(f.readAll()).object().value("servers").toArray();
+    const QJsonArray a = UtilsJson::read(bookmarksFile()).value("servers").toArray();
     for (const QJsonValue& v : a) {
         const QJsonObject o = v.toObject();
         if (!Remote::isRemote(o.value("url").toString())) continue;
@@ -195,11 +193,7 @@ bool saveBookmarks(const QList<Bookmark>& list)
         if (b.savePassphrase) o["savePassphrase"] = true;
         a.append(o);
     }
-    QDir().mkpath(ToolbarBuilder::configDir());
-    QSaveFile f(bookmarksFile());
-    if (!f.open(QIODevice::WriteOnly)) return false;
-    f.write(QJsonDocument(QJsonObject{{"servers", a}}).toJson());
-    return f.commit();
+    return UtilsJson::write(bookmarksFile(), QJsonObject{{"servers", a}});
 }
 
 std::optional<Bookmark> bookmarkFor(const QString& url)

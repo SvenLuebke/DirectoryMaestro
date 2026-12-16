@@ -1,4 +1,5 @@
 #include "PreviewPane.h"
+#include "DisplayConfig.h"
 #include "Archive.h"
 #include "Async.h"
 #include "FilePane.h"
@@ -6,6 +7,7 @@
 #include "IcoReader.h"
 #include "SyntaxHighlighter.h"
 #include "Thumbnails.h"
+#include <QApplication>
 #include <QContextMenuEvent>
 #include <QDir>
 #include <QFile>
@@ -124,6 +126,92 @@ static PreviewPane::Content nothingSelected()
     return c;
 }
 
+// The text field of the preview, with the line numbers at its left when they are on (as in Qt's "Code
+// Editor" example). A wrapped line gets its number once, on its first row.
+class NumberedText : public QPlainTextEdit
+{
+public:
+    NumberedText() : m_area(new Area(this))
+    {
+        m_area->hide();
+        connect(this, &QPlainTextEdit::blockCountChanged, this, [this] { updateMargin(); });
+        connect(this, &QPlainTextEdit::updateRequest, this, [this](const QRect& r, int dy) {
+            if (!m_on) return;
+            if (dy) m_area->scroll(0, dy);
+            else m_area->update(0, r.y(), m_area->width(), r.height());
+        });
+    }
+    /// Shows or hides the numbers.
+    void setNumbers(bool on)
+    {
+        if (on == m_on) return;
+        m_on = on;
+        m_area->setVisible(on);
+        updateMargin();
+    }
+    bool numbers() const { return m_on; }
+    /// The width of the numbers' column: the digits of the last line, and a little room (0 when off).
+    int numbersWidth() const
+    {
+        if (!m_on) return 0;
+        const int digits = QString::number(qMax(1, blockCount())).size();
+        return 10 + fontMetrics().horizontalAdvance(u'9') * digits;
+    }
+
+protected:
+    void resizeEvent(QResizeEvent* e) override
+    {
+        QPlainTextEdit::resizeEvent(e);
+        placeArea();
+    }
+
+private:
+    class Area : public QWidget
+    {
+    public:
+        explicit Area(NumberedText* text) : QWidget(text), m_text(text) { setObjectName("previewLineNumbers"); }
+    protected:
+        void paintEvent(QPaintEvent* e) override { m_text->paintNumbers(e); }
+    private:
+        NumberedText* m_text;
+    };
+
+    void updateMargin()
+    {
+        setViewportMargins(numbersWidth(), 0, 0, 0);
+        placeArea();
+    }
+    void placeArea()
+    {
+        const QRect cr = contentsRect();
+        m_area->setGeometry(cr.left(), cr.top(), numbersWidth(), cr.height());
+    }
+    /// The numbers of the lines in view, right-aligned, grey on the window colour.
+    void paintNumbers(QPaintEvent* e)
+    {
+        QPainter p(m_area);
+        p.fillRect(e->rect(), palette().color(QPalette::Window));
+        p.setPen(palette().color(QPalette::PlaceholderText));
+        p.setFont(font());
+        QTextBlock block = firstVisibleBlock();
+        int number = block.blockNumber();
+        int top = qRound(blockBoundingGeometry(block).translated(contentOffset()).top());
+        int bottom = top + qRound(blockBoundingRect(block).height());
+        const int w = m_area->width() - 5, h = fontMetrics().height();
+        while (block.isValid() && top <= e->rect().bottom()) {
+            if (block.isVisible() && bottom >= e->rect().top())
+                p.drawText(0, top, w, h, Qt::AlignRight, QString::number(number + 1));
+            block = block.next();
+            top = bottom;
+            bottom = top + qRound(blockBoundingRect(block).height());
+            ++number;
+        }
+    }
+
+    Area* m_area;
+    bool m_on = false;
+};
+
 PreviewPane::PreviewPane(QWidget* parent) : QWidget(parent)
 {
     setObjectName("previewPane");
@@ -175,7 +263,7 @@ PreviewPane::PreviewPane(QWidget* parent) : QWidget(parent)
     m_message->setWordWrap(true);
     m_message->setEnabled(false);
     m_image = new ImagePreview;
-    m_text = new QPlainTextEdit;
+    m_text = new NumberedText;
     m_text->setObjectName("previewText");
     m_text->setReadOnly(true);
     m_text->setLineWrapMode(QPlainTextEdit::NoWrap);
@@ -417,6 +505,7 @@ void PreviewPane::present(const QString& path, const Content& c)
         m_image->setImage({});
         m_highlighter->setLanguage(c.kind == "text" ? c.language : QString());
         m_text->setLineWrapMode(m_wrap && c.kind == "text" ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap);
+        static_cast<NumberedText*>(m_text)->setNumbers(m_lineNumbers && c.kind == "text");
         // the same file again (after Save or Cancel, or changed on disk): stay where it was, cursor included
         const bool same = !path.isEmpty() && path == m_shownPath && m_stack->currentWidget() == m_text;
         const int v = m_text->verticalScrollBar()->value(), h = m_text->horizontalScrollBar()->value();
@@ -607,8 +696,19 @@ bool PreviewPane::findNext(bool backward)
     return found;
 }
 
+QList<QKeySequence::StandardKey> PreviewPane::ownKeys()
+{
+    return {QKeySequence::Copy,        // the selected text (Ctrl+C, Ctrl+Insert)
+            QKeySequence::SelectAll};  // all of the text (Ctrl+A)
+}
+
 bool PreviewPane::eventFilter(QObject* obj, QEvent* e)
 {
+    if (e->type() == QEvent::ShortcutOverride && obj == m_text) {   // asked before a window shortcut runs
+        auto* ke = static_cast<QKeyEvent*>(e);
+        for (QKeySequence::StandardKey k : ownKeys())
+            if (ke->matches(k)) { ke->accept(); return true; }   // the text gets the key (read-only too)
+    }
     if (e->type() == QEvent::KeyPress && (obj == m_findEdit || (obj == m_text && findBarVisible()))) {
         auto* ke = static_cast<QKeyEvent*>(e);
         const bool shift = ke->modifiers() & Qt::ShiftModifier;
@@ -750,10 +850,37 @@ QString PreviewPane::shownText() const
     return m_stack->currentWidget() == m_text ? m_text->toPlainText() : m_message->text();
 }
 
+/// Long lines of a text file wrap at the pane's width (Preferences > Windows > Preview).
 void PreviewPane::setWordWrap(bool on)
 {
     m_wrap = on;
     if (m_kind == "text") m_text->setLineWrapMode(on ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap);
+}
+
+/// The line numbers at the left of a text file (Preferences > Windows > Preview).
+void PreviewPane::setLineNumbers(bool on)
+{
+    m_lineNumbers = on;
+    static_cast<NumberedText*>(m_text)->setNumbers(on && m_kind == "text");
+}
+
+/// Takes the preview settings: wrapping and line numbers. At the window's start and when Preferences are
+/// applied (Window::applyDisplayToAll).
+void PreviewPane::applyDisplay(const DisplayConfig& cfg)
+{
+    setWordWrap(cfg.previewWrap);
+    setLineNumbers(cfg.previewLineNumbers);
+}
+
+/// The preview's own menu switched wrapping (wrap) or the line numbers (else) to on: saved as the setting
+/// of Preferences > Windows > Preview, and every open preview follows.
+void PreviewPane::storeOption(bool wrap, bool on)
+{
+    DisplayConfig cfg = DisplayConfig::load();
+    (wrap ? cfg.previewWrap : cfg.previewLineNumbers) = on;
+    DisplayConfig::save(cfg);
+    for (QWidget* w : QApplication::allWidgets())
+        if (auto* p = qobject_cast<PreviewPane*>(w)) p->applyDisplay(cfg);
 }
 
 void PreviewPane::contextMenuEvent(QContextMenuEvent* e)
@@ -766,7 +893,12 @@ void PreviewPane::contextMenuEvent(QContextMenuEvent* e)
         QAction* wrap = m.addAction(tr("Wrap Long Lines"));
         wrap->setCheckable(true);
         wrap->setChecked(m_wrap);
-        connect(wrap, &QAction::toggled, this, &PreviewPane::setWordWrap);
+        connect(wrap, &QAction::toggled, this, [](bool on) { storeOption(true, on); });
+        QAction* numbers = m.addAction(tr("Line Numbers"));
+        numbers->setCheckable(true);
+        numbers->setChecked(m_lineNumbers);
+        numbers->setEnabled(m_kind == "text");
+        connect(numbers, &QAction::toggled, this, [](bool on) { storeOption(false, on); });
         QMenu* langs = m.addMenu(tr("Colour As"));
         QAction* plain = langs->addAction(tr("Plain Text"));
         plain->setCheckable(true);

@@ -21,6 +21,9 @@ PathBar::PathBar(QWidget* parent)
 {
     setObjectName("pathBar");
     setCursor(Qt::IBeamCursor);   // the free space turns into the text field
+    // The path never sets the pane's minimum width (it would hold the window wide, more or less for every
+    // folder): what does not fit goes into the "«" menu, and the last folder's name is shortened.
+    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     m_lay = new QHBoxLayout(this);
     m_lay->setContentsMargins(2, 0, 2, 0);
     m_lay->setSpacing(0);
@@ -149,7 +152,8 @@ void PathBar::rebuild()
     fitWidth();
 }
 
-// Leftmost folders go into the "«" menu while the path is wider than the bar.
+// Leftmost folders go into the "«" menu while the path is wider than the bar; a last folder still too wide
+// gets its name shortened in the middle.
 void PathBar::fitWidth()
 {
     const int avail = width() - 24 - m_history->sizeHint().width();   // keep some free space to click into
@@ -166,6 +170,17 @@ void PathBar::fitWidth()
         m_crumbs[i].second->setVisible(i >= firstShown);
     }
     m_overflow->setVisible(firstShown > 0);
+    if (m_crumbs.isEmpty()) return;
+    // the last folder alone is still too wide: its name shortened in the middle (the tooltip has the path)
+    QToolButton* last = m_crumbs.last().first;
+    const QString full = m_segments.last().label;
+    last->setText(full);
+    const int room = width() - 4 - m_history->sizeHint().width() - m_crumbs.last().second->sizeHint().width()
+                     - (firstShown > 0 ? m_overflow->sizeHint().width() : 0);
+    if (last->sizeHint().width() > room) {
+        const int padding = last->sizeHint().width() - last->fontMetrics().horizontalAdvance(full);
+        last->setText(last->fontMetrics().elidedText(full, Qt::ElideMiddle, qMax(0, room - padding)));
+    }
 }
 
 void PathBar::resizeEvent(QResizeEvent* e)

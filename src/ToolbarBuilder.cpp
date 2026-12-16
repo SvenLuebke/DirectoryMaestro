@@ -1,4 +1,5 @@
 #include "ContextMenu.h"
+#include "UtilsJson.h"
 #include "Messages.h"
 #include "SftpUi.h"
 #include <QPointer>
@@ -6,6 +7,7 @@
 #include <QCoreApplication>
 #include "BarMenu.h"
 #include "CommandRegistry.h"
+#include "DisplayConfig.h"
 #include "FilePane.h"
 #include "Icons.h"
 #include "Window.h"
@@ -26,12 +28,15 @@
 #include <QJsonObject>
 #include <QMenu>
 #include "MenuHover.h"
-#include <QSaveFile>
 #include <QSet>
 #include <QStandardPaths>
 #include <QStyle>
 #include <QToolBar>
 #include <QToolButton>
+#include <QContextMenuEvent>
+#include <QHash>
+#include <QMouseEvent>
+#include <QTimer>
 #include <QColor>
 #include <QRegularExpression>
 #include <QSettings>
@@ -42,80 +47,70 @@
 
 namespace ToolbarBuilder {
 
+/// The program's own config folder (Qt's AppConfigLocation). Returns e.g. "C:/Users/me/AppData/Local/SvenLuebke/Directory Maestro".
 QString configDir()
 {
     return QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
 }
 
+/// `<config>/layout`: the folder holding one folder per layout.
 QString layoutsDir() { return configDir() + QStringLiteral("/layout"); }
+/// `<config>/layout/Default`: the layout used when none is selected, and the fallback for missing files.
 QString defaultLayoutDir() { return layoutsDir() + QStringLiteral("/Default"); }
+/// `<config>/current_layout.json`: which layout is selected (`{"layout": "<name>"}`).
 QString currentLayoutFile() { return configDir() + QStringLiteral("/current_layout.json"); }
 
+/// Whether n can be a layout's folder name: not empty, at most 60 characters, no \ / : * ? " < > |, no
+/// leading dot or blanks. Used by currentLayout and setCurrentLayout. Example: validLayoutName("Work") is true
 static bool validLayoutName(const QString& n)
 {
     static const QRegularExpression bad(QStringLiteral("[\\\\/:*?\"<>|]"));
     return !n.isEmpty() && n.size() <= 60 && !n.contains(bad) && !n.startsWith('.') && n == n.trimmed();
 }
 
+/// The selected layout's name; "Default" when none is selected or the selected one's folder is missing.
 QString currentLayout()
 {
-    QFile f(currentLayoutFile());
-    if (f.open(QIODevice::ReadOnly)) {
-        const QString n = QJsonDocument::fromJson(f.readAll()).object().value("layout").toString();
-        if (validLayoutName(n) && QFileInfo(layoutsDir() + '/' + n).isDir()) return n;
-    }
+    const QString n = UtilsJson::read(currentLayoutFile()).value("layout").toString();
+    if (validLayoutName(n) && QFileInfo(layoutsDir() + '/' + n).isDir()) return n;
     return QStringLiteral("Default");
 }
 
+/// The selected layout's folder, where the settings are read and written.
 QString settingsDir() { return layoutsDir() + '/' + currentLayout(); }
+/// `<settingsDir>/setup.json`: the main settings file.
 QString userConfigPath() { return settingsDir() + "/setup.json"; }
 
-static bool readJsonFile(const QString& file, QJsonObject* out)
-{
-    QFile f(file);
-    if (!f.open(QIODevice::ReadOnly)) return false;
-    QJsonParseError err;
-    const QJsonDocument d = QJsonDocument::fromJson(f.readAll(), &err);
-    if (err.error != QJsonParseError::NoError || !d.isObject()) {
-        // e.g. a comma too many after editing by hand: shown at once (Tools > Log, Output)
-        Messages::report(QObject::tr("%1 cannot be read (at character %2): %3")
-                             .arg(QDir::toNativeSeparators(file)).arg(err.offset).arg(err.errorString()));
-        return false;
-    }
-    *out = d.object();
-    return true;
-}
-
-static bool writeJsonFile(const QString& path, const QJsonObject& o)
-{
-    QSaveFile f(path);   // atomic: never leaves a half-written file behind
-    if (!f.open(QIODevice::WriteOnly)) return false;
-    f.write(QJsonDocument(o).toJson(QJsonDocument::Indented));
-    return f.commit();
-}
-
-// Only a plain file name inside the config folder: a setup file can never point anywhere else.
+/// The file name part only, so a setup.json can never point outside its folder.
+/// Example: safeName("../x/toolbar_a.json") == "toolbar_a.json"
 static QString safeName(const QString& file) { return QFileInfo(file).fileName(); }
 
+/// Selects a layout (written to current_layout.json). Expects a plain name (no \ / : * ? " < > |, at most 60 characters);
+/// returns false for an unusable name or when the file can't be written. Example: setCurrentLayout("Work")
 bool setCurrentLayout(const QString& name)
 {
     if (!validLayoutName(name)) return false;
     QDir().mkpath(configDir());
-    return writeJsonFile(currentLayoutFile(), QJsonObject{{"layout", name}});
+    return UtilsJson::write(currentLayoutFile(), QJsonObject{{"layout", name}});
 }
 
-// A file a layout folder does not have comes from the Default layout, then from the built-in defaults
+/// Reads file of layout folder dir into *out. Missing or broken there and fallback: from the Default layout,
+/// then from the built-in defaults (not setup.json), and *borrowed is set. False when none could be read.
+/// Used by assemble only.
 static bool readWithFallback(const QString& dir, const QString& file, QJsonObject* out, bool fallback, bool* borrowed)
 {
-    if (QFile::exists(dir + '/' + file) && readJsonFile(dir + '/' + file, out)) return true;
+    if (QFile::exists(dir + '/' + file) && UtilsJson::read(dir + '/' + file, out)) return true;
     if (!fallback) return false;
     *borrowed = true;
-    if (QDir(dir) != QDir(defaultLayoutDir()) && readJsonFile(defaultLayoutDir() + '/' + file, out)) return true;
+    if (QDir(dir) != QDir(defaultLayoutDir()) && UtilsJson::read(defaultLayoutDir() + '/' + file, out)) return true;
     return file != QLatin1String("setup.json") && QFile::exists(":/defaults/" + file)
-           && readJsonFile(":/defaults/" + file, out);
+           && UtilsJson::read(":/defaults/" + file, out);
 }
 
-// setup.json + the toolbar files it lists -> the in-memory config
+/// Builds the in-memory config from folder dir: setup.json, the toolbar files it lists (each gets "file",
+/// "area", "break", "visible"), context_menus.json, hotkeys.json. fallback: missing files are borrowed
+/// (readWithFallback), and *incomplete tells that one was. A toolbar file that can't be read is skipped
+/// with a warning. False without a setup.json. Used by loadConfig, defaultConfig and readConfigFrom.
 static bool assemble(const QString& dir, QJsonObject* out, bool fallback = true, bool* incomplete = nullptr)
 {
     bool borrowed = false;
@@ -151,6 +146,7 @@ static bool assemble(const QString& dir, QJsonObject* out, bool fallback = true,
     return true;
 }
 
+/// The built-in configuration (the shipped resources/*.json), as loadConfig() returns it.
 QJsonObject defaultConfig()
 {
     QJsonObject o;
@@ -158,6 +154,8 @@ QJsonObject defaultConfig()
     return o;
 }
 
+/// The file a toolbar is saved to: its "file", else one from its id (the shipped bars keep their old names).
+/// Example: fileForBar({{"id", "my bar"}}) == "toolbar_my_bar.json". Used by saveConfigTo.
 static QString fileForBar(const QJsonObject& bar)
 {
     const QString f = safeName(bar.value("file").toString());
@@ -171,10 +169,15 @@ static QString fileForBar(const QJsonObject& bar)
     return QStringLiteral("toolbar_%1.json").arg(clean.isEmpty() ? QStringLiteral("bar") : clean);
 }
 
+/// Writes config into the selected layout's folder (saveConfigTo(settingsDir(), config)).
 bool saveUserConfig(const QJsonObject& config) { return saveConfigTo(settingsDir(), config); }
 
+/// setup.json and the files it lists, from dir (missing ones from Default, then built in), not migrated.
+/// Returns false when no setup.json can be read. Example: QJsonObject c; if (readConfigFrom(dir, &c)) ...
 bool readConfigFrom(const QString& dir, QJsonObject* out) { return assemble(dir, out); }
 
+/// A toolbar file name as typed, made safe: no folders or characters Windows refuses, ".json" added;
+/// "" when nothing usable is left or it would be setup.json. Example: toolbarFileName("my/bar") == "my_bar.json"
 QString toolbarFileName(const QString& typed)
 {
     static const QRegularExpression bad(QStringLiteral("[\\\\/:*?\"<>|\\x00-\\x1f]"));
@@ -189,6 +192,7 @@ QString toolbarFileName(const QString& typed)
     return f;
 }
 
+/// The file a toolbar gets when none was given, from its title. Example: proposedFileName("Projects") == "toolbar_Projects.json"
 QString proposedFileName(const QString& title)
 {
     QString clean;
@@ -197,17 +201,16 @@ QString proposedFileName(const QString& title)
     return QStringLiteral("toolbar_%1.json").arg(clean.isEmpty() ? QStringLiteral("bar") : clean);
 }
 
+/// Writes config into dir: setup.json, one file per toolbar, context_menus.json, hotkeys.json; a toolbar
+/// file setup.json no longer lists is removed. Returns false if any file could not be written.
+/// Example: saveConfigTo(layoutsDir() + "/Work", loadConfig())
 bool saveConfigTo(const QString& dir, const QJsonObject& config)
 {
     QDir().mkpath(dir);
     // the toolbar files the folder's setup lists now: one no longer used afterwards (renamed, deleted) goes
     QStringList before;
-    {
-        QFile f(dir + QStringLiteral("/setup.json"));
-        if (f.open(QIODevice::ReadOnly))
-            for (const QJsonValue& e : QJsonDocument::fromJson(f.readAll()).object().value("toolbars").toArray())
-                if (const QString n = safeName(e.toObject().value("file").toString()); !n.isEmpty()) before << n;
-    }
+    for (const QJsonValue& e : UtilsJson::read(dir + QStringLiteral("/setup.json")).value("toolbars").toArray())
+        if (const QString n = safeName(e.toObject().value("file").toString()); !n.isEmpty()) before << n;
     QJsonArray entries;
     QStringList used;
     used << contextMenusFile();   // never a toolbar's file
@@ -224,19 +227,19 @@ bool saveConfigTo(const QString& dir, const QJsonObject& config)
         if (bar.contains("platform")) e["platform"] = bar.value("platform");
         entries << e;
         for (const char* k : {"file", "area", "break", "visible", "platform"}) bar.remove(QLatin1String(k));
-        ok = writeJsonFile(dir + '/' + file, bar) && ok;
+        ok = UtilsJson::write(dir + '/' + file, bar) && ok;
     }
     QJsonObject setup = config;
     setup["toolbars"] = entries;
     if (setup.contains("contextMenus")) {
-        ok = writeJsonFile(dir + '/' + contextMenusFile(), setup.value("contextMenus").toObject()) && ok;
+        ok = UtilsJson::write(dir + '/' + contextMenusFile(), setup.value("contextMenus").toObject()) && ok;
         setup.remove("contextMenus");
     }
     if (setup.contains("hotkeys")) {
-        ok = writeJsonFile(dir + '/' + hotkeysFile(), QJsonObject{{"hotkeys", setup.value("hotkeys").toArray()}}) && ok;
+        ok = UtilsJson::write(dir + '/' + hotkeysFile(), QJsonObject{{"hotkeys", setup.value("hotkeys").toArray()}}) && ok;
         setup.remove("hotkeys");
     }
-    const bool written = writeJsonFile(dir + "/setup.json", setup) && ok;   // written last: it only refers to files that exist
+    const bool written = UtilsJson::write(dir + "/setup.json", setup) && ok;   // written last: it only refers to files that exist
     if (written)
         for (const QString& old : std::as_const(before))
             if (!used.contains(old, Qt::CaseInsensitive) && old.compare(QStringLiteral("setup.json"), Qt::CaseInsensitive) != 0)
@@ -244,15 +247,18 @@ bool saveConfigTo(const QString& dir, const QJsonObject& config)
     return written;
 }
 
+/// Writes the settings files into settingsDir() if setup.json is not there yet (first start).
+/// Returns settingsDir(), or "" when they could not be written.
 QString ensureUserConfig()
 {
     if (!QFile::exists(userConfigPath()) && !saveUserConfig(loadConfig())) return {};
     return settingsDir();
 }
 
-static constexpr int kConfigVersion = 39;      // raised for each change that saved configurations need too
+static constexpr int kConfigVersion = 41;      // raised for each change that saved configurations need too
 static constexpr int kMinConfigVersion = 35;   // older ones get the default toolbars (no step-by-step upgrade)
 
+/// Whether items, or a menu inside them, has an entry running cmd. Used by the migration steps.
 static bool hasCommand(const QJsonArray& items, const QString& cmd)
 {
     for (const QJsonValue& v : items) {
@@ -263,9 +269,10 @@ static bool hasCommand(const QJsonArray& items, const QString& cmd)
     return false;
 }
 
-// Inserts {"command": cmd} into the top-level menu called `menuLabel` of the "menus" bar, after `after`
-// (or at the start), unless the command is in that menu already. The user's own arrangement is kept.
-// The menu is found by its label, or (renamed/translated menus) by a command it is known to contain.
+/// Inserts {"command": cmd} into the top-level menu called `menuLabel` of the "menus" bar, after `after`
+/// (or at the start), unless the command is in that menu already. The user's own arrangement is kept.
+/// The menu is found by its label, or (renamed/translated menus) by a command it is known to contain.
+/// Used by migration steps and setCommandShortcut. Example: addToMenu(cfg, "File", Cmd::FileCopy, cmd, QString())
 static void addToMenu(QJsonObject& cfg, const QString& menuLabel, const QString& anchorCmd,
                       const QString& cmd, const QString& after)
 {
@@ -276,7 +283,7 @@ static void addToMenu(QJsonObject& cfg, const QString& menuLabel, const QString&
         QJsonArray items = bar.value("items").toArray();
         for (int m = 0; m < items.size(); ++m) {
             QJsonObject menu = items[m].toObject();
-            if (menu.value("type").toString() != "menu") continue;
+            if (!isMenu(menu)) continue;
             const bool hit = pass == 0 ? (bar.value("id").toString() == "menus" && menu.value("label").toString() == menuLabel)
                                        : hasCommand(menu.value("items").toArray(), anchorCmd);
             if (!hit) continue;
@@ -296,8 +303,9 @@ static void addToMenu(QJsonObject& cfg, const QString& menuLabel, const QString&
     }
 }
 
-// Drops separators at the start, at the end and next to each other.
-[[maybe_unused]] static void tidySeparators(QJsonArray& items)   // for migration steps
+/// Drops separators at the start, at the end and next to each other, in items itself. For migration steps
+/// (none uses it at the moment).
+[[maybe_unused]] static void tidySeparators(QJsonArray& items)
 {
     QJsonArray out;
     for (const QJsonValue& v : std::as_const(items)) {
@@ -309,7 +317,8 @@ static void addToMenu(QJsonObject& cfg, const QString& menuLabel, const QString&
     items = out;
 }
 
-// Visits every item of every bar (menus included) until fn returns true.
+/// Calls fn for each item of items and, inside menus, their items, depth first; fn may change the item.
+/// Stops when fn returns true, and returns true then. Example: forEachItem(items, [](QJsonObject& o) { o.remove("shortcut"); return false; })
 static bool forEachItem(QJsonArray& items, const std::function<bool(QJsonObject&)>& fn)
 {
     for (int i = 0; i < items.size(); ++i) {
@@ -326,6 +335,7 @@ static bool forEachItem(QJsonArray& items, const std::function<bool(QJsonObject&
     return false;
 }
 
+/// The same for every bar of cfg (cfg is changed in place).
 static bool forEachItem(QJsonObject& cfg, const std::function<bool(QJsonObject&)>& fn)
 {
     QJsonArray bars = cfg.value("toolbars").toArray();
@@ -341,8 +351,9 @@ static bool forEachItem(QJsonObject& cfg, const std::function<bool(QJsonObject&)
     return done;
 }
 
-// Gives the first item running `cmd` the key `key`, unless some item uses that key already (then the
-// user has decided otherwise). Nothing is added when no item runs `cmd`.
+/// Gives the first item running `cmd` the key `key`, unless some item uses that key already (then the
+/// user has decided otherwise). Nothing is added when no item runs `cmd`. Used by migration steps.
+/// Example: setShortcutIfFree(cfg, Cmd::Help, "F1")
 static void setShortcutIfFree(QJsonObject& cfg, const QString& cmd, const QString& key)
 {
     const QKeySequence want(key);
@@ -354,8 +365,9 @@ static void setShortcutIfFree(QJsonObject& cfg, const QString& cmd, const QStrin
     });
 }
 
-// Every entry that can carry a key, in the order the window claims keys: the bars' buttons and menu
-// entries, the keys without a button, the context menus' entries. fn returns true to stop.
+/// Every entry that can carry a key, in the order the window claims keys: the bars' buttons and menu
+/// entries, the keys without a button, the context menus' entries. fn may change an entry; returns true to
+/// stop. Used by commandShortcut and setCommandShortcut.
 static void forEachKeyed(QJsonObject& cfg, const std::function<bool(QJsonObject&)>& fn)
 {
     if (forEachItem(cfg, fn)) return;
@@ -380,7 +392,8 @@ static void forEachKeyed(QJsonObject& cfg, const std::function<bool(QJsonObject&
     cfg["contextMenus"] = menus;
 }
 
-// The key of the first entry running `cmd` that has one (switched-off entries and keys do not count)
+/// The key of the first entry running cmd that has one (button, menu entry, key without a button,
+/// context-menu entry; switched-off entries and keys don't count); "" if none. Example: commandShortcut(cfg, "file.rename") == "F2"
 QString commandShortcut(const QJsonObject& config, const QString& cmd)
 {
     QJsonObject cfg = config;
@@ -394,10 +407,11 @@ QString commandShortcut(const QJsonObject& config, const QString& cmd)
     return key;
 }
 
-// The key goes to the entry whose key commandShortcut reports (a button, a key without a button or a
-// context menu entry); without one, to the first button or menu entry running `cmd` (added to the File
-// menu if there is none). Any other entry that had that key loses it, so the key means only this
-// command. An empty key removes it (a key without a button goes as a whole).
+/// Gives cmd the key: to the entry whose key commandShortcut reports (a button, a key without a button or a
+/// context menu entry); without one, to the first button or menu entry running `cmd` (added to the File
+/// menu if there is none). Any other entry that had that key loses it, so the key means only this
+/// command. An empty key removes it (a key without a button goes as a whole). Changes cfg only (not saved).
+/// Used by Preferences > Tabs. Example: setCommandShortcut(cfg, "tab.new", "Ctrl+T")
 void setCommandShortcut(QJsonObject& cfg, const QString& cmd, const QString& key)
 {
     const QKeySequence want(key);
@@ -436,11 +450,10 @@ void setCommandShortcut(QJsonObject& cfg, const QString& cmd, const QString& key
     }
 }
 
-// Step 36: a Help menu at the end of the menu bar (Help, About), unless About is somewhere already.
-// Version 37: the default path aliases point to "shell:" folders (looked up when used, so they follow a
-// folder moved in Windows). An alias whose fixed path still is where its default leads now becomes the
-// "shell:" one; the new default aliases (photos, music, videos, appdata, ...) are added where their name
-// is free. Aliases the person pointed elsewhere stay. No "aliases" at all: the defaults apply anyway.
+/// Version 37: the default path aliases point to "shell:" folders (looked up when used, so they follow a
+/// folder moved in Windows). An alias whose fixed path still is where its default leads now becomes the
+/// "shell:" one; the new default aliases (photos, music, videos, appdata, ...) are added where their name
+/// is free. Aliases the person pointed elsewhere stay. No "aliases" at all: the defaults apply anyway.
 static void shellAliases(QJsonObject& cfg)
 {
     QJsonObject display = cfg.value("display").toObject();
@@ -470,6 +483,7 @@ static void shellAliases(QJsonObject& cfg)
     cfg["display"] = display;
 }
 
+/// Version 36: a Help menu at the end of the menu bar (Help, About; F1 where free), unless About is somewhere already.
 static void addHelpMenu(QJsonObject& cfg)
 {
     QJsonArray bars = cfg.value("toolbars").toArray();
@@ -492,9 +506,9 @@ static void addHelpMenu(QJsonObject& cfg)
     }
 }
 
-// Version 39: a right-click on the empty space of the list opens the folder's menu (it did nothing). A
-// saved configuration has "nothing" written out (the old default), so it gets the new one; a command the
-// person chose stays.
+/// Version 39: a right-click on the empty space of the list opens the folder's menu (it did nothing). A
+/// saved configuration has "nothing" written out (the old default), so it gets the new one; a command the
+/// person chose stays.
 static void emptyRightMenu(QJsonObject& cfg)
 {
     QJsonObject display = cfg.value("display").toObject();
@@ -508,8 +522,8 @@ static void emptyRightMenu(QJsonObject& cfg)
     cfg["display"] = display;
 }
 
-// 38: Ctrl+N makes a new folder (F7 still does, as a key of its own), Ctrl+Shift+N opens a new window.
-// Only when New Window still has Ctrl+N and Ctrl+Shift+N is free: other keys were chosen on purpose.
+/// 38: Ctrl+N makes a new folder (F7 still does, as a key of its own), Ctrl+Shift+N opens a new window.
+/// Only when New Window still has Ctrl+N and Ctrl+Shift+N is free: other keys were chosen on purpose.
 static void newFolderKeys(QJsonObject& cfg)
 {
     const QKeySequence ctrlN(QStringLiteral("Ctrl+N")), ctrlShiftN(QStringLiteral("Ctrl+Shift+N")), f7(QStringLiteral("F7"));
@@ -541,12 +555,53 @@ static void newFolderKeys(QJsonObject& cfg)
     cfg["hotkeys"] = hotkeys;
 }
 
-// The configuration files carry "configVersion". A change to the shipped toolbars or menus that a saved
-// configuration should get too raises kConfigVersion and adds a step here, e.g.
-//     if (version < 39) addToMenu(cfg, "Window", "layout.dual", "view.something", "view.preview");
-// (helpers above: addToMenu, setShortcutIfFree, setCommandShortcut, forEachItem, tidySeparators).
-// The steps up to version 34 were removed (December 2026; 35 renamed the old "lister" names): a configuration older than
-// kMinConfigVersion gets the default toolbars instead; loadConfig() keeps its files as .bak.
+/// Version 41: "Open Location" for find results (nav.goto {targetDir} SELECT={target}) in the files'
+/// menus, the own one after the Open entries, the Explorer additions at the top, locked. A saved menu
+/// that has no entry with that id gets it, one that has it gets it locked (version 40 added it without
+/// the lock); menus not saved come from the defaults anyway.
+static void openLocation(QJsonObject& cfg)
+{
+    if (!cfg.contains("contextMenus")) return;
+    const QJsonObject def = defaultConfig().value("contextMenus").toObject();
+    QJsonObject menus = cfg.value("contextMenus").toObject();
+    for (const QString& id : {QStringLiteral("files"), QStringLiteral("windowsFiles")}) {
+        if (!menus.contains(id)) continue;
+        QJsonObject entry;
+        for (const QJsonValue& v : def.value(id).toObject().value("items").toArray())
+            if (v.toObject().value("id").toString() == QLatin1String("openLocation")) entry = v.toObject();
+        if (entry.isEmpty()) continue;
+        QJsonObject m = menus.value(id).toObject();
+        QJsonArray items = m.value("items").toArray();
+        int at = 0;
+        bool has = false;
+        for (int i = 0; i < items.size(); ++i) {
+            QJsonObject o = items[i].toObject();
+            if (o.value("id").toString() == QLatin1String("openLocation")) {
+                has = true;
+                o["locked"] = true;
+                items[i] = o;
+            }
+            const QString c = o.value("command").toString();
+            if (id == QLatin1String("files") && (c == QLatin1String(Cmd::ItemOpen) || c == QLatin1String(Cmd::ItemOpenInNewTab)
+                                                 || c == QLatin1String(Cmd::ItemOpenInNewWindow) || c == QLatin1String(Cmd::ItemOpenInDest)))
+                at = i + 1;
+        }
+        if (!has) items.insert(at, entry);
+        m["items"] = items;
+        menus[id] = m;
+    }
+    cfg["contextMenus"] = menus;
+}
+
+/// Brings a config written by an older version up to date (new menu entries, keys; one older than the
+/// oldest supported version gets the default toolbars). Returns true if it changed anything.
+/// Used by loadConfig.
+/// The configuration files carry "configVersion". A change to the shipped toolbars or menus that a saved
+/// configuration should get too raises kConfigVersion and adds a step here, e.g.
+///     if (version < 39) addToMenu(cfg, "Window", "layout.dual", "view.something", "view.preview");
+/// (helpers above: addToMenu, setShortcutIfFree, setCommandShortcut, forEachItem, tidySeparators).
+/// The steps up to version 34 were removed (December 2026; 35 renamed the old "lister" names): a configuration older than
+/// kMinConfigVersion gets the default toolbars instead; loadConfig() keeps its files as .bak.
 bool migrateConfig(QJsonObject& cfg)
 {
     const int version = cfg.value("configVersion").toInt(1);
@@ -560,11 +615,13 @@ bool migrateConfig(QJsonObject& cfg)
     if (version < 37) shellAliases(cfg);  // path aliases to "shell:" folders (follow a moved Downloads); more of them
     if (version < 38) newFolderKeys(cfg);  // Ctrl+N: new folder (F7 too), Ctrl+Shift+N: new window
     if (version < 39) emptyRightMenu(cfg);  // right-click on empty space: the folder's menu
+    if (version < 41) openLocation(cfg);    // find results: Open Location in the files' menus, locked
     cfg["configVersion"] = kConfigVersion;
     return true;
 }
 
-// The files of a configuration that is replaced: kept as "<name>.v<version>.bak" next to them.
+/// Keeps every .json file of dir as "<name>.v<version>.bak" next to it (an older one of that name is replaced),
+/// before a too old configuration is replaced by the defaults. Used by loadConfig.
 static void backupConfigFiles(const QString& dir, int version)
 {
     const QStringList files = QDir(dir).entryList({QStringLiteral("*.json")}, QDir::Files);
@@ -575,6 +632,9 @@ static void backupConfigFiles(const QString& dir, int version)
     }
 }
 
+/// The whole configuration of the selected layout: its files (missing ones from Default, then built in),
+/// brought up to date by migrateConfig and then saved once. Nothing there yet (first start): the built-in
+/// files are written. A broken file is reported. Example: loadConfig().value("toolbars").toArray()
 QJsonObject loadConfig()
 {
     QJsonObject o;
@@ -604,6 +664,8 @@ QJsonObject loadConfig()
     return o;
 }
 
+/// Shows or hides the toolbar with that id in every new window, remembered in setup.json (saved at once).
+/// Example: setToolbarVisible("drives", false)
 void setToolbarVisible(const QString& id, bool visible)
 {
     QJsonObject cfg = loadConfig();
@@ -619,6 +681,8 @@ void setToolbarVisible(const QString& id, bool visible)
     }
 }
 
+/// Shows or hides the window's bars as configured ("visible"; a drive bar without drives stays hidden).
+/// Call after restoreState(), which would show them all.
 void applyVisibility(Window* l)
 {
     for (QToolBar* tb : l->findChildren<QToolBar*>())
@@ -627,8 +691,9 @@ void applyVisibility(Window* l)
                            && !(tb->property("onlyDrives").toBool() && tb->property("driveCount").toInt() == 0));
 }
 
-// Items and toolbars may carry  "platform": "windows" | "linux" | "macos" | "unix"  (comma separated);
-// they are skipped on other systems. Lets one config serve Linux and Windows.
+/// "platform": "windows" | "linux" | "macos" | "unix" (comma separated) of an item or bar; none = everywhere.
+/// Returns whether it is for this system ("unix" = Linux and macOS); lets one config serve all systems.
+/// Example: platformMatches({{"platform", "windows"}}) is true on Windows only
 bool platformMatches(const QJsonObject& o)
 {
     const QString spec = o.value("platform").toString();
@@ -649,26 +714,117 @@ bool platformMatches(const QJsonObject& o)
 static const QString kDisabled = QStringLiteral("disabled");
 static const QString kKeyDisabled = QStringLiteral("keyDisabled");
 
+/// Whether a toolbar or context menu entry is a menu (a drop-down button, a menu bar entry, a submenu):
+/// {"type": "menu", "items": [...]}. Example: if (ToolbarBuilder::isMenu(o)) walk(o.value("items").toArray())
+bool isMenu(const QJsonObject& o) { return o.value("type").toString() == QLatin1String("menu"); }
+
+/// The name of an entry as lists show it (the Shortcuts tab, a button's tooltip): its label, else its
+/// command's name (or the first line of a program), without "&". Example: actionName({{"command", "nav.up"}})
+QString actionName(const QJsonObject& o)
+{
+    const QString id = o.value("command").toString();
+    QString action = o.value("label").toString();
+    if (action.isEmpty()) {
+        const Command* c = CommandRegistry::leadCommand(id);
+        action = c && c->id != QLatin1String(Cmd::ItemExec) ? c->text : id.section(u'\n', 0, 0).trimmed();
+    }
+    action.remove(u'&');
+    return action;
+}
+
+/// Whether o is a click button: one button on the bar with an action per mouse button in its "items".
+bool isClickButton(const QJsonObject& o) { return o.value("type").toString() == QLatin1String("clicks"); }
+
+/// Whether o holds entries of its own in "items": a menu or a click button.
+bool hasEntries(const QJsonObject& o) { return isMenu(o) || isClickButton(o); }
+
+/// o without its keys ("shortcut"), also those of the entries inside it: a copy must not take a key along, a
+/// key belongs to one entry. Used when a button is copied on a bar (Ctrl+drop) and in Customize Toolbars.
+QJsonObject withoutKeys(QJsonObject o)
+{
+    o.remove("shortcut");
+    if (o.contains("items")) {
+        QJsonArray items = o.value("items").toArray();
+        for (int i = 0; i < items.size(); ++i) items[i] = withoutKeys(items.at(i).toObject());
+        o["items"] = items;
+    }
+    return o;
+}
+
+/// The mouse button an entry of a click button is for: "right", "middle", else (also absent) the left one.
+Qt::MouseButton clickOf(const QJsonObject& o)
+{
+    const QString c = o.value("click").toString();
+    return c == QLatin1String("right") ? Qt::RightButton : c == QLatin1String("middle") ? Qt::MiddleButton : Qt::LeftButton;
+}
+
+/// What a click with button does, for tooltips and the bar's hover info: "Right-click: Go To" (translated).
+/// Example: clickText(Qt::MiddleButton, "Home") == "Middle-click: Home"
+QString clickText(Qt::MouseButton button, const QString& what)
+{
+    const char* text = button == Qt::RightButton ? QT_TRANSLATE_NOOP("ToolbarBuilder", "Right-click: %1")
+                       : button == Qt::MiddleButton ? QT_TRANSLATE_NOOP("ToolbarBuilder", "Middle-click: %1")
+                                                    : QT_TRANSLATE_NOOP("ToolbarBuilder", "Left-click: %1");
+    return QCoreApplication::translate("ToolbarBuilder", text).arg(what);
+}
+
+/// Whether the entry is on (not "disabled").
 bool isEnabled(const QJsonObject& o) { return !o.value(kDisabled).toBool(); }
+/// Whether the entry's key works (not "keyDisabled"; the entry itself may still be off).
 bool isKeyEnabled(const QJsonObject& o) { return !o.value(kKeyDisabled).toBool(); }
+/// The entry's key as shown in the editors' lists: "Ctrl+T", "Ctrl+T (off)" when its key is switched off,
+/// "" without a key.
+QString keyText(const QJsonObject& o)
+{
+    const QString key = QKeySequence(o.value("shortcut").toString()).toString(QKeySequence::NativeText);
+    if (key.isEmpty() || isKeyEnabled(o)) return key;
+    return QCoreApplication::translate("ToolbarBuilder", "%1 (off)").arg(key);
+}
+
+/// Whether the entry is built at all: on, and for this system.
 bool isActive(const QJsonObject& o) { return isEnabled(o) && platformMatches(o); }
 
+/// Switches the entry on (removes "disabled") or off ("disabled": true). Example: setEnabled(item, false)
 void setEnabled(QJsonObject& o, bool on)
 {
     if (on) o.remove(kDisabled); else o[kDisabled] = true;
 }
 
+/// Switches the entry's key on or off ("keyDisabled"), keeping the entry.
 void setKeyEnabled(QJsonObject& o, bool on)
 {
     if (on) o.remove(kKeyDisabled); else o[kKeyDisabled] = true;
 }
 
-// Labels of the built-in bars are translated (see ToolbarTexts.cpp); your own stay as typed.
+/// Whether o is locked, or (a menu) holds a locked action.
+bool isLocked(const QJsonObject& o) { return o.value("locked").toBool() || anyLocked(o.value("items").toArray()); }
+
+/// Whether any of items is locked (a toolbar's items: may the bar be deleted?).
+bool anyLocked(const QJsonArray& items)
+{
+    for (const QJsonValue& v : items)
+        if (isLocked(v.toObject())) return true;
+    return false;
+}
+
+/// Whether o may be deleted now: not locked, or Expert mode is on.
+bool mayDelete(const QJsonObject& o) { return DisplayConfig::expert() || !isLocked(o); }
+
+/// The text shown where a locked action can't be deleted or changed (tooltips, greyed buttons).
+QString lockedMessage()
+{
+    return QCoreApplication::translate("ToolbarBuilder", "This action can't be deleted and its command can't be changed (only in Expert mode: Preferences > Appearance)");
+}
+
+/// A label or title as shown: the built-in ones translated (see ToolbarTexts.cpp), the person's own as typed.
+/// Example: uiText("File") == "Datei" in German
 static QString uiText(const QString& s)
 {
     return s.isEmpty() ? s : QCoreApplication::translate("Toolbars", s.toUtf8().constData());
 }
 
+/// The QAction of one button, menu entry or key without a button: command, label, icon, tooltip, and its key
+/// claimed for window l (unless "keyDisabled"). Used by fillMenu, fillToolbar and build.
 static QAction* makeAction(const QJsonObject& item, Window* l)
 {
     const QVariantMap args = item.value("args").toObject().toVariantMap();
@@ -680,8 +836,8 @@ static QAction* makeAction(const QJsonObject& item, Window* l)
     return a;
 }
 
-// Every entry remembers where it came from (bar id + index path), for the Alt+right-click edit menu.
-// entryStyle of a menu: "" = icon and text, "text" = text only, "icon" = icon only (text as tooltip)
+/// Shows a menu entry as its menu's "entryStyle" says: "" = icon and text, "text" = text only, "icon" = icon
+/// only (the text as tooltip). Used by fillMenu.
 static void styleEntry(QAction* a, const QString& style)
 {
     if (style == QLatin1String("text")) a->setIconVisibleInMenu(false);
@@ -691,6 +847,9 @@ static void styleEntry(QAction* a, const QString& style)
     }
 }
 
+/// Fills menu m with items (sub-menus, separators, SFTP bookmarks, actions); switched-off entries are left out.
+/// Every entry remembers where it came from (bar id + index path, prefix "2/" in a sub-menu), for the
+/// Alt+right-click edit menu. Used by fillToolbar (menu buttons).
 static void fillMenu(QMenu* m, const QJsonArray& items, Window* l, const QString& barId, const QString& prefix,
                      const QString& style = QString())
 {
@@ -711,6 +870,16 @@ static void fillMenu(QMenu* m, const QJsonArray& items, Window* l, const QString
             fillMenu(sub, o.value("items").toArray(), l, barId, path + '/', o.value("entryStyle").toString());
             a = sub->menuAction();
             styleEntry(a, style);
+        } else if (type == "clicks") {   // in a menu only a click is there: its left-click action
+            const QJsonArray entries = o.value("items").toArray();
+            int j = 0;
+            while (j < entries.size() && (clickOf(entries.at(j).toObject()) != Qt::LeftButton || !isActive(entries.at(j).toObject()))) ++j;
+            if (j == entries.size()) continue;
+            a = makeAction(entries.at(j).toObject(), l);
+            m->addAction(a);
+            styleEntry(a, style);
+            BarMenu::tag(a, barId, path + '/' + QString::number(j));
+            continue;
         } else if (type == "serverBookmarks") {
             // the SFTP bookmarks, read again each time the menu opens
             a = new QAction(m);
@@ -736,12 +905,113 @@ static void fillMenu(QMenu* m, const QJsonArray& items, Window* l, const QString
     }
 }
 
+/// A bar's "style" as Qt's button style: "text", "textBesideIcon", "textUnderIcon", anything else icon only.
 static Qt::ToolButtonStyle styleFromString(const QString& s)
 {
     if (s == "text") return Qt::ToolButtonTextOnly;
     if (s == "textBesideIcon") return Qt::ToolButtonTextBesideIcon;
     if (s == "textUnderIcon") return Qt::ToolButtonTextUnderIcon;
     return Qt::ToolButtonIconOnly;
+}
+
+/// Fills toolbar tb with items: buttons, separators, spacers, menu buttons, drive buttons, the bookmark button.
+/// Each remembers its bar id and position (BarMenu::tag). Used by build.
+namespace {
+/// Runs the right- and middle-click actions of a click button. The button looks pressed while the mouse
+/// button is down; the action runs when it is let go over the button. Alt+right-click still opens the bar's
+/// edit menu, and a button without a right-click action keeps the toolbar menu.
+class ClickActions : public QObject
+{
+public:
+    ClickActions(QToolButton* b, const QHash<int, QAction*>& actions) : QObject(b)
+    {
+        for (auto it = actions.cbegin(); it != actions.cend(); ++it) m_actions.insert(it.key(), it.value());
+        b->installEventFilter(this);
+    }
+
+    bool eventFilter(QObject* obj, QEvent* e) override
+    {
+        auto* b = static_cast<QToolButton*>(obj);
+        switch (e->type()) {
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseButtonDblClick: {
+            auto* me = static_cast<QMouseEvent*>(e);
+            if (!m_actions.contains(me->button()) || (me->modifiers() & Qt::AltModifier)) return false;
+            m_pressed = me->button();
+            b->setDown(true);
+            return true;
+        }
+        case QEvent::MouseButtonRelease: {
+            auto* me = static_cast<QMouseEvent*>(e);
+            if (m_pressed == Qt::NoButton || me->button() != m_pressed) return false;
+            m_pressed = Qt::NoButton;
+            b->setDown(false);
+            if (b->rect().contains(me->position().toPoint())) {
+                // after the event: the action may rebuild the bars and so delete this button
+                const QPointer<QAction> a = m_actions.value(me->button());
+                QTimer::singleShot(0, a, [a] { if (a) a->trigger(); });
+            }
+            return true;
+        }
+        case QEvent::ContextMenu: {   // a right-click action: no toolbar menu (Alt: the edit menu)
+            auto* ce = static_cast<QContextMenuEvent*>(e);
+            return ce->reason() == QContextMenuEvent::Mouse && m_actions.contains(Qt::RightButton)
+                   && !(ce->modifiers() & Qt::AltModifier);
+        }
+        default:
+            return false;
+        }
+    }
+
+private:
+    QHash<int, QPointer<QAction>> m_actions;   ///< mouse button -> its action
+    Qt::MouseButton m_pressed = Qt::NoButton;
+};
+} // namespace
+
+/// A button's own label setting ("showLabel" of item) against the bar's button style. Used by fillToolbar.
+static void applyShowLabel(QToolBar* tb, QAction* a, const QJsonObject& item)
+{
+    if (!item.contains("showLabel")) return;
+    auto* b = qobject_cast<QToolButton*>(tb->widgetForAction(a));
+    if (!b) return;
+    const Qt::ToolButtonStyle bar = tb->toolButtonStyle();
+    if (item.value("showLabel").toBool()) b->setToolButtonStyle(bar == Qt::ToolButtonIconOnly ? Qt::ToolButtonTextBesideIcon : bar);
+    else b->setToolButtonStyle(a->icon().isNull() ? Qt::ToolButtonTextOnly : Qt::ToolButtonIconOnly);
+}
+
+/// Puts a click button (isClickButton) on bar tb: it looks like its left-click action, and its right- and
+/// middle-click actions run on those buttons (their keys work too); the tooltip names them. Every action is
+/// tagged with its own entry, so Alt+click edits that one. Nothing when no entry is on. Used by fillToolbar.
+static void addClickButton(QToolBar* tb, const QJsonObject& o, Window* l, const QString& barId, const QString& path)
+{
+    QHash<int, QAction*> actions;
+    QJsonObject left;
+    const QJsonArray entries = o.value("items").toArray();
+    for (int j = 0; j < entries.size(); ++j) {
+        const QJsonObject e = entries.at(j).toObject();
+        const Qt::MouseButton button = clickOf(e);
+        if (!isActive(e) || hasEntries(e) || !e.value("type").toString().isEmpty() || actions.contains(button)) continue;
+        QAction* a = makeAction(e, l);
+        BarMenu::tag(a, barId, path + '/' + QString::number(j));
+        actions.insert(button, a);
+        if (button == Qt::LeftButton) left = e;
+    }
+    if (actions.isEmpty()) return;
+    QAction* shown = actions.value(Qt::LeftButton);
+    if (!shown) {   // no left-click action: the button shows the first one, a left click does nothing
+        QAction* first = actions.contains(Qt::RightButton) ? actions.value(Qt::RightButton) : actions.value(Qt::MiddleButton);
+        shown = new QAction(first->icon(), first->text(), tb);
+        BarMenu::tag(shown, barId, first->property("cfgPath").toString());
+    }
+    QStringList tip{shown->toolTip()};
+    for (Qt::MouseButton b : {Qt::RightButton, Qt::MiddleButton})
+        if (QAction* a = actions.value(b)) tip << clickText(b, a->text());
+    shown->setToolTip(tip.join(u'\n'));
+    tb->addAction(shown);
+    applyShowLabel(tb, shown, left);
+    actions.remove(Qt::LeftButton);
+    if (auto* b = qobject_cast<QToolButton*>(tb->widgetForAction(shown)); b && !actions.isEmpty()) new ClickActions(b, actions);
 }
 
 static void fillToolbar(QToolBar* tb, const QJsonArray& items, Window* l, const QString& barId)
@@ -778,6 +1048,9 @@ static void fillToolbar(QToolBar* tb, const QJsonArray& items, Window* l, const 
             btn->setMenu(menu);
             MenuHover::attach(btn, menu);   // menu-bar behaviour: hover / arrow keys open the next menu
             a = tb->addWidget(btn);
+        } else if (type == "clicks") {   // one button, an action per mouse button; each entry tags its own
+            addClickButton(tb, o, l, barId, path);
+            continue;
         } else if (type == "serverBookmarks") {   // alone on a bar: a button that opens the bookmark menu
             a = makeAction(QJsonObject{{"command", Cmd::NavServerBookmarks}}, l);
             tb->addAction(a);
@@ -796,21 +1069,13 @@ static void fillToolbar(QToolBar* tb, const QJsonArray& items, Window* l, const 
         } else {
             a = makeAction(o, l);
             tb->addAction(a);
-            // per-button label on/off, overriding the bar's button style
-            if (o.contains("showLabel")) {
-                if (auto* b = qobject_cast<QToolButton*>(tb->widgetForAction(a))) {
-                    const Qt::ToolButtonStyle bar = tb->toolButtonStyle();
-                    if (o.value("showLabel").toBool())
-                        b->setToolButtonStyle(bar == Qt::ToolButtonIconOnly ? Qt::ToolButtonTextBesideIcon : bar);
-                    else
-                        b->setToolButtonStyle(a->icon().isNull() ? Qt::ToolButtonTextOnly : Qt::ToolButtonIconOnly);
-                }
-            }
+            applyShowLabel(tb, a, o);   // per-button label on/off, overriding the bar's button style
         }
         BarMenu::tag(a, barId, path);
     }
 }
 
+/// Creates the window's toolbars from loadConfig(): buttons, menus, drive buttons; keys are claimed in order.
 void build(Window* l)
 {
     const QJsonObject cfg = loadConfig();
@@ -868,6 +1133,7 @@ void build(Window* l)
     ContextMenu::registerKeys(l);   // the keys of the context menu entries (after the toolbars: theirs win)
 }
 
+/// The icon of a drive button: on Windows the shell's own, elsewhere by kind (network, removable, disk).
 static QIcon driveIcon(const VolumeInfo& v)
 {
 #ifdef Q_OS_WIN
@@ -887,6 +1153,7 @@ static QIcon driveIcon(const VolumeInfo& v)
     }
 }
 
+/// (Re)fills a drive bar with one button per drive from MountWatcher; does nothing when the drives are unchanged.
 void fillDrives(QToolBar* tb, Window* l)
 {
     // The list comes from MountWatcher (scanned off the GUI thread); this only builds actions.

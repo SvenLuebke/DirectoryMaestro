@@ -46,6 +46,10 @@ struct Job::Node {
 Job::Job(Type type, const QStringList& sources, const QString& destDir, bool toTrash, QObject* parent)
     : QObject(parent), m_type(type), m_sources(sources), m_dest(destDir), m_toTrash(toTrash)
 {
+    // "D:/a/sub/" would have no name: the folder's contents would land in the target and the folder
+    // itself be removed by a move. Local paths are taken cleaned (sftp:// and archive paths as they are).
+    for (QString& s : m_sources)
+        if (!Vfs::isVirtual(s)) s = QDir::cleanPath(s);
 }
 
 QString Job::title() const

@@ -1,4 +1,5 @@
 #include "FileModel.h"
+#include "Utils.h"
 #include "DisplayConfig.h"
 #include "Platform.h"
 #include "RemoteModel.h"
@@ -212,32 +213,6 @@ QVariant FileModel::headerData(int section, Qt::Orientation o, int role) const
     return QFileSystemModel::headerData(section, o, role);
 }
 
-static QString relativeTime(const QDateTime& t)
-{
-    if (!t.isValid()) return {};
-    const qint64 s = t.secsTo(QDateTime::currentDateTime());
-    if (s < 0) return QCoreApplication::translate("FileModel", "in the future");
-    if (s < 60) return QCoreApplication::translate("FileModel", "just now");
-    if (s < 3600) {
-        const int qlN = int(s / 60);
-        return QCoreApplication::translate("FileModel", "%n min ago", nullptr, qlN);
-    }
-    if (s < 86400) {
-        const int qlN = int(s / 3600);
-        return QCoreApplication::translate("FileModel", "%n hour(s) ago", nullptr, qlN);
-    }
-    if (s < 86400 * 31) {
-        const int qlN = int(s / 86400);
-        return QCoreApplication::translate("FileModel", "%n day(s) ago", nullptr, qlN);
-    }
-    if (s < 86400 * 365) {
-        const int qlN = int(s / (86400 * 30));
-        return QCoreApplication::translate("FileModel", "%n month(s) ago", nullptr, qlN);
-    }
-    const int qlN = int(s / (86400 * 365));
-    return QCoreApplication::translate("FileModel", "%n year(s) ago", nullptr, qlN);
-}
-
 static QString octalPerms(QFile::Permissions p)
 {
     static const QFile::Permission bits[] = {QFile::ReadOwner, QFile::WriteOwner, QFile::ExeOwner,
@@ -288,7 +263,7 @@ QVariant FileModel::data(const QModelIndex& idx, int role) const
         case C::PathLength:  return fi.absoluteFilePath().size();
         case C::ModDate:     return fi.lastModified().isValid() ? loc.toString(fi.lastModified().date(), QLocale::ShortFormat) : QString();
         case C::ModTime:     return fi.lastModified().isValid() ? loc.toString(fi.lastModified().time(), QLocale::ShortFormat) : QString();
-        case C::ModRelative: return relativeTime(fi.lastModified());
+        case C::ModRelative: return Utils::relativeTime(fi.lastModified());
         case C::SizeBytes: case C::SizeKB:
             return fi.isDir() ? folderSizeText(fi.absoluteFilePath(), col) : sizeColumnText(fi.size(), col);
         case C::Owner:       return fi.owner();

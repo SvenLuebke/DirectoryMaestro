@@ -12,17 +12,14 @@
 #include <QDropEvent>
 #include <QFile>
 #include <QFileInfo>
-#include <QFileSystemModel>
 #include <QMimeData>
 #include <QMouseEvent>
-#include <QSortFilterProxyModel>
 #include <QPainter>
 #include <QRubberBand>
 #include <QScrollBar>
 #include <QStyle>
 #include <QUrl>
 #include <QWheelEvent>
-#include "RemoteModel.h"
 
 
 FileView::FileView(QWidget* parent)
@@ -85,7 +82,7 @@ QStringList FileView::localPaths(const QMimeData* mime)
     if (!mime || !mime->hasUrls()) return out;
     for (const QUrl& u : mime->urls()) {
         if (u.isLocalFile()) {
-            out << u.toLocalFile();
+            out << QDir::cleanPath(u.toLocalFile());   // "sub/" from some programs: "sub"
         } else if (u.scheme() == QLatin1String("sftp") && !u.host().isEmpty()) {   // from a remote folder
             Remote::Location l;
             l.host = u.host();
@@ -98,37 +95,29 @@ QStringList FileView::localPaths(const QMimeData* mime)
     return out;
 }
 
-// A folder row under the cursor is the target. A file row in the recursive view means the folder
-// that file is in. Anywhere else it is the pane's own folder.
-QString FileView::dropTarget(const QPoint& pos, const QStringList& sources, QModelIndex* hit) const
+QString FileView::dropTargetAt(const QModelIndex& idx, const QModelIndex& root, const QStringList& sources,
+                               const QString& currentDir, const PathOf& pathOf, const IsDir& isDir, QModelIndex* hit)
 {
     *hit = QModelIndex();
-    const QModelIndex idx = indexAt(pos);
-    auto* proxy = qobject_cast<QSortFilterProxyModel*>(model());
-    auto* m = qobject_cast<QFileSystemModel*>(proxy ? proxy->sourceModel() : model());
-    auto* rm = qobject_cast<RemoteModel*>(proxy ? proxy->sourceModel() : model());
-    if (idx.isValid() && rm) {
-        const QModelIndex src = proxy ? proxy->mapToSource(idx.siblingAtColumn(0)) : idx.siblingAtColumn(0);
-        if (src.isValid() && rm->entry(src.row()).isDir) {
-            const QString p = rm->pathAt(src.row());
-            if (!sources.contains(p)) { *hit = idx.siblingAtColumn(0); return p; }
-        }
-        return m_currentDir;
+    if (!idx.isValid() || !pathOf || !isDir) return currentDir;
+    // local paths compared cleaned ("C:/a/" is "C:/a"); sftp:// and archive paths as they are
+    auto norm = [](const QString& p) { return Vfs::isVirtual(p) ? p : QDir::cleanPath(p); };
+    const QModelIndex first = idx.siblingAtColumn(0);
+    if (isDir(first)) {
+        const QString p = norm(pathOf(first));
+        bool isSource = false;
+        for (const QString& src : sources) isSource |= norm(src) == p;   // a folder can't be dropped onto itself
+        if (!p.isEmpty() && !isSource) { *hit = first; return p; }
+    } else if (first.parent().isValid() && first.parent() != root) {
+        *hit = first.parent();   // a file in an opened subfolder: highlight and use its folder
+        return norm(pathOf(first.parent()));
     }
-    if (idx.isValid() && m) {
-        const QModelIndex first = idx.siblingAtColumn(0);
-        const QModelIndex src = proxy ? proxy->mapToSource(first) : first;
-        if (m->isDir(src)) {
-            const QString p = QDir::cleanPath(m->filePath(src));
-            bool isSource = false;
-            for (const QString& s : sources) isSource |= QDir::cleanPath(s) == p;   // cannot drop a folder onto itself
-            if (!isSource) { *hit = first; return p; }
-        } else if (first.parent().isValid() && first.parent() != rootIndex()) {
-            *hit = first.parent();   // nested file: highlight and use its folder
-            return QDir::cleanPath(m->filePath(proxy ? proxy->mapToSource(first.parent()) : first.parent()));
-        }
-    }
-    return m_currentDir;
+    return currentDir;
+}
+
+QString FileView::dropTarget(const QPoint& pos, const QStringList& sources, QModelIndex* hit) const
+{
+    return dropTargetAt(indexAt(pos), rootIndex(), sources, m_currentDir, m_pathOf, m_isDir, hit);
 }
 
 // Default like Windows Explorer: move within one filesystem, copy across filesystems.
@@ -161,13 +150,98 @@ void FileView::startDrag(Qt::DropActions supported)
     DragImage::startDrag(this, supported, defaultDropAction());
 }
 
+/// A drag comes into a file view (both views): accepted with copy or move into the pane's folder when it
+/// carries files, else ignored. The view calls its base class first (its drag state).
+void FileView::dragEntered(QDragEnterEvent* e, const QString& currentDir)
+{
+    const QStringList src = localPaths(e->mimeData());
+    if (src.isEmpty()) { e->ignore(); return; }
+    e->setDropAction(chooseAction(e, src, currentDir));
+    e->accept();
+}
+
+/// A drag moves over a file view (both views) with the files src, which would go to target: copy, move or
+/// nothing; the label at the pointer says it, the cursor shows it. Returns the action.
+Qt::DropAction FileView::dragMoved(QDragMoveEvent* e, const QStringList& src, const QString& target, QWidget* viewport)
+{
+    const Qt::DropAction a = chooseAction(e, src, target);
+    if (a == Qt::IgnoreAction) { e->ignore(); DragImage::hideDropLabel(); return a; }
+    DragImage::showDropLabel(viewport->mapToGlobal(e->position().toPoint()), a, target);
+    e->setDropAction(a);   // shows the copy/move cursor
+    e->accept();
+    return a;
+}
+
+/// The drop of src on target (both views): the action to run (the view emits filesDropped), or IgnoreAction.
+/// The drag source is told "copied": the job does the real work, and a "move" answer would make the source
+/// (even our own list) try to delete the originals itself. Never the base class's dropEvent: the model would
+/// copy or move on the GUI thread.
+Qt::DropAction FileView::dropped(QDropEvent* e, const QStringList& src, const QString& target)
+{
+    const Qt::DropAction a = src.isEmpty() ? Qt::IgnoreAction : chooseAction(e, src, target);
+    if (a == Qt::IgnoreAction) { e->ignore(); return a; }
+    e->setDropAction((e->possibleActions() & Qt::CopyAction) ? Qt::CopyAction : a);
+    e->accept();
+    return a;
+}
+
+/// The folder under the pointer while dragging becomes now (none: invalid), framed by paintHit.
+void FileView::showHit(QPersistentModelIndex& hit, const QModelIndex& now, QWidget* viewport)
+{
+    if (QModelIndex(hit) == now) return;
+    hit = now;
+    viewport->update();
+}
+
+/// The drag left the view or was dropped: no label, no frame.
+void FileView::dragEnded(QPersistentModelIndex& hit, QWidget* viewport)
+{
+    DragImage::hideDropLabel();
+    hit = QModelIndex();
+    viewport->update();
+}
+
+/// The background picture of the file display (if one is set), under the view's own painting.
+void FileView::paintBackdrop(QWidget* viewport)
+{
+    if (const Backdrop::Spec bd = Backdrop::get(Backdrop::FileDisplay); bd.isOn()) {
+        QPainter p(viewport);
+        Backdrop::paint(p, viewport->rect(), bd, viewport->palette().color(viewport->backgroundRole()));
+    }
+}
+
+/// The frame around the folder a drop would go into (r: its rectangle; empty: none).
+void FileView::paintHit(QWidget* viewport, const QRect& r)
+{
+    if (r.isEmpty()) return;
+    QPainter p(viewport);
+    p.setPen(QPen(viewport->palette().color(QPalette::Highlight), 2));
+    p.drawRect(r.adjusted(1, 1, -1, -1));
+}
+
+/// After scrolling: a background picture stays in place, so the whole view is drawn again.
+void FileView::backdropScrolled(QWidget* viewport)
+{
+    if (Backdrop::get(Backdrop::FileDisplay).isOn()) viewport->update();
+}
+
+/// Ctrl+wheel for the font size (both views): whole notches, larger (+) or smaller (-); rest keeps the parts
+/// of a notch from high-resolution wheels. Returns 0 without Ctrl (the event is then left to the view);
+/// with Ctrl the event is accepted.
+int FileView::fontWheelSteps(QWheelEvent* e, int* rest)
+{
+    if (!(e->modifiers() & Qt::ControlModifier)) return 0;
+    *rest += e->angleDelta().y();
+    const int steps = *rest / 120;
+    *rest -= steps * 120;
+    e->accept();
+    return steps;
+}
+
 void FileView::dragEnterEvent(QDragEnterEvent* e)
 {
     QTreeView::dragEnterEvent(e);   // sets the view's drag state
-    const QStringList src = localPaths(e->mimeData());
-    if (src.isEmpty()) { e->ignore(); return; }
-    e->setDropAction(chooseAction(e, src, m_currentDir));
-    e->accept();
+    dragEntered(e, m_currentDir);
 }
 
 void FileView::dragMoveEvent(QDragMoveEvent* e)
@@ -175,47 +249,24 @@ void FileView::dragMoveEvent(QDragMoveEvent* e)
     QTreeView::dragMoveEvent(e);    // keeps edge auto-scrolling working
     const QStringList src = localPaths(e->mimeData());
     if (src.isEmpty()) { e->ignore(); return; }
-
     QModelIndex hit;
     const QString target = dropTarget(e->position().toPoint(), src, &hit);
-    const Qt::DropAction a = chooseAction(e, src, target);
-    if (a == Qt::IgnoreAction) { e->ignore(); DragImage::hideDropLabel(); return; }
-    DragImage::showDropLabel(viewport()->mapToGlobal(e->position().toPoint()), a, target);
-    e->setDropAction(a);            // shows the copy/move cursor
-    e->accept();
-    if (QModelIndex(m_hit) != hit) { m_hit = hit; viewport()->update(); }
+    if (dragMoved(e, src, target, viewport()) != Qt::IgnoreAction) showHit(m_hit, hit, viewport());
 }
 
 void FileView::dragLeaveEvent(QDragLeaveEvent* e)
 {
     QTreeView::dragLeaveEvent(e);
-    DragImage::hideDropLabel();
-    m_hit = QModelIndex();
-    viewport()->update();
+    dragEnded(m_hit, viewport());
 }
 
 void FileView::dropEvent(QDropEvent* e)
 {
-    // Never call QTreeView::dropEvent here: QFileSystemModel would copy/move synchronously on the GUI thread.
     const QStringList src = localPaths(e->mimeData());
-    bool handled = false;
-    if (!src.isEmpty()) {
-        QModelIndex hit;
-        const QString target = dropTarget(e->position().toPoint(), src, &hit);
-        const Qt::DropAction a = chooseAction(e, src, target);
-        if (a != Qt::IgnoreAction) {
-            emit filesDropped(src, target, a);
-            // Tell the drag source "copied": the job does the real work, and a "move" answer would make
-            // the source (even our own list) try to delete the originals itself.
-            e->setDropAction((e->possibleActions() & Qt::CopyAction) ? Qt::CopyAction : a);
-            e->accept();
-            handled = true;
-        }
-    }
-    if (!handled) e->ignore();
-    DragImage::hideDropLabel();
-    m_hit = QModelIndex();
-    viewport()->update();
+    QModelIndex hit;
+    const QString target = src.isEmpty() ? QString() : dropTarget(e->position().toPoint(), src, &hit);
+    if (const Qt::DropAction a = dropped(e, src, target); a != Qt::IgnoreAction) emit filesDropped(src, target, a);
+    dragEnded(m_hit, viewport());
     stopAutoScroll();
     setState(NoState);
 }
@@ -223,34 +274,25 @@ void FileView::dropEvent(QDropEvent* e)
 void FileView::scrollContentsBy(int dx, int dy)
 {
     QTreeView::scrollContentsBy(dx, dy);
-    if (Backdrop::get(Backdrop::FileDisplay).isOn()) viewport()->update();   // the moved picture is drawn again in place
+    backdropScrolled(viewport());
 }
 
 void FileView::paintEvent(QPaintEvent* e)
 {
-    if (const Backdrop::Spec bd = Backdrop::get(Backdrop::FileDisplay); bd.isOn()) {
-        QPainter p(viewport());
-        Backdrop::paint(p, viewport()->rect(), bd, viewport()->palette().color(viewport()->backgroundRole()));
-    }
+    paintBackdrop(viewport());
     QTreeView::paintEvent(e);
-    if (m_hit.isValid()) {
-        QPainter p(viewport());
+    if (m_hit.isValid()) {   // the whole row
         QRect r = visualRect(m_hit);
         r.setLeft(0);
         r.setRight(viewport()->width() - 1);
-        p.setPen(QPen(palette().color(QPalette::Highlight), 2));
-        p.drawRect(r.adjusted(1, 1, -1, -1));
+        paintHit(viewport(), r);
     }
 }
 
 void FileView::wheelEvent(QWheelEvent* e)
 {
     if (e->modifiers() & Qt::ControlModifier) {
-        m_fontWheelRest += e->angleDelta().y();
-        const int steps = m_fontWheelRest / 120;
-        m_fontWheelRest -= steps * 120;
-        if (steps != 0) emit fontSizeStep(steps);
-        e->accept();
+        if (const int steps = fontWheelSteps(e, &m_fontWheelRest)) emit fontSizeStep(steps);
         return;
     }
     QTreeView::wheelEvent(e);

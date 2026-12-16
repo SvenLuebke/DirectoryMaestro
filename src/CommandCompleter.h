@@ -6,27 +6,24 @@ class QCompleter;
 class QPlainTextEdit;
 class QStandardItemModel;
 
-// Proposals while a command is typed into a command field (Customize Toolbars, the Command Editor).
-// The first word of a line offers the commands, with their name and picture: those whose id starts with
-// the typed text first, then those whose part after the dot does ("goto" -> nav.goto), then any whose id
-// or name contains it. A later word offers the switches and NAME= arguments of the line's command (not
-// those already written), and a word starting with { the selection codes. Nothing inside comments or
-// quotes, and nothing for values (after =). The list opens while typing, Ctrl+Space opens it at any time;
-// Enter, Tab or a click puts the proposal in place of the word, Esc closes it.
+/// Proposals while a command is typed into a command field (Customize Toolbars, the Command Editor).
+/// The first word of a line offers the commands, with their name and picture: those whose id starts with
+/// the typed text first, then those whose part after the dot does ("goto" -> nav.goto), then any whose id
+/// or name contains it. A later word offers the switches and NAME= arguments of the line's command (not
+/// those already written), and a word starting with { the selection codes. Nothing inside comments or
+/// quotes, and nothing for values (after =). The list opens while typing, Ctrl+Space opens it at any time;
+/// Enter, Tab or a click puts the proposal in place of the word, Esc closes it.
+// Each function is described at its definition in CommandCompleter.cpp.
 class CommandCompleter : public QObject
 {
     Q_OBJECT
 public:
-    // Proposals for `edit` from now on (the completer belongs to the edit)
     static CommandCompleter* attach(QPlainTextEdit* edit);
 
-    // One line for the command fields' tooltips: that proposals come, and how
     static QString hint();
 
     QCompleter* completer() const { return m_completer; }
-    // What would be offered at the cursor now (the text each proposal puts in place); for tests
     QStringList proposals() const;
-    // Puts `text` in place of the word at the cursor, as taking a proposal does
     void insert(const QString& text);
 
 private:

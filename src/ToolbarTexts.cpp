@@ -32,4 +32,5 @@ QT_TRANSLATE_NOOP("Toolbars", "Paste into Folder")
 QT_TRANSLATE_NOOP("Toolbars", "Open")
 QT_TRANSLATE_NOOP("Toolbars", "Open in New Tab")
 QT_TRANSLATE_NOOP("Toolbars", "Open in New Window")
+QT_TRANSLATE_NOOP("Toolbars", "Open Location")
 #endif

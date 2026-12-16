@@ -14,8 +14,11 @@ namespace Remote {
 
 static const QLatin1String kScheme("sftp://");
 
+/// Whether path is a server path. Example: isRemote("sftp://me@host/home") is true
 bool isRemote(const QString& path) { return path.startsWith(kScheme, Qt::CaseInsensitive); }
 
+/// The parts of url (\ taken as /, the path cleaned); an invalid Location if it is not an sftp URL.
+/// Example: parse("sftp://me@host:2222/srv/x").port == 2222
 Location Location::parse(const QString& urlIn)
 {
     Location l;
@@ -49,11 +52,13 @@ Location Location::parse(const QString& urlIn)
     return l;
 }
 
+/// `user@host:port`, identifies the server (connection pool)
 QString Location::key() const
 {
     return (user.isEmpty() ? QString() : user + '@') + host + ':' + QString::number(port);
 }
 
+/// `user@host` (port only when not 22), for titles
 QString Location::display() const
 {
     QString h = host.contains(':') ? '[' + host + ']' : host;
@@ -61,8 +66,10 @@ QString Location::display() const
     return (user.isEmpty() ? QString() : user + '@') + h;
 }
 
+/// This location as a URL: sftp://user@host:port/path (no port when it is 22). Example: Location::parse(u).url() == u
 QString Location::url() const { return url(path); }
 
+/// A URL of the same server with another path p. Example: loc.url("/srv/x") == "sftp://me@host/srv/x"
 QString Location::url(const QString& p) const
 {
     QString out = kScheme + display();
@@ -70,6 +77,7 @@ QString Location::url(const QString& p) const
     return out;
 }
 
+/// The folder above, as a URL; "" at the server's root folder. Example: parentOf("sftp://h/a/b") == "sftp://h/a"
 QString parentOf(const QString& url)
 {
     const Location l = Location::parse(url);
@@ -78,11 +86,13 @@ QString parentOf(const QString& url)
     return l.url(s <= 0 ? QStringLiteral("/") : l.path.left(s));
 }
 
+/// dirUrl + "/" + name, without a double slash. Example: join("sftp://h/a", "b") == "sftp://h/a/b"
 QString join(const QString& dirUrl, const QString& name)
 {
     return dirUrl.endsWith('/') ? dirUrl + name : dirUrl + '/' + name;
 }
 
+/// The last part of the path; the host at the root. Example: fileName("sftp://h/a/b.txt") == "b.txt"
 QString fileName(const QString& url)
 {
     const Location l = Location::parse(url);
@@ -90,12 +100,14 @@ QString fileName(const QString& url)
     return l.path.mid(l.path.lastIndexOf('/') + 1);
 }
 
+/// Whether both are URLs of the same server (user, host and port): a move there is a rename.
 bool sameServer(const QString& a, const QString& b)
 {
     if (!isRemote(a) || !isRemote(b)) return false;
     return Location::parse(a).key() == Location::parse(b).key();
 }
 
+/// the permissions as ls shows them: "drwxr-xr-x" (the Attr column)
 QString permString(const Entry& e)
 {
     QString s;
@@ -114,8 +126,11 @@ static QHash<QString, QString> g_passwords;                            // key ->
 static QString g_knownHosts, g_sshConfig;
 static CredentialProvider g_credentials;
 
+/// Remembers a password that worked for loc's server (memory only): tried first on the next login.
 void rememberPassword(const Location& loc, const QString& pw) { QMutexLocker l(&g_mutex); g_passwords.insert(loc.key(), pw); }
+/// Sets where login details come from (set at start by SftpUi: the bookmarks and the credential store).
 void setCredentialProvider(CredentialProvider p) { QMutexLocker l(&g_mutex); g_credentials = std::move(p); }
+/// The login details for loc from the credential provider; nullopt when there is none (or no bookmark fits).
 static std::optional<Credentials> credentialsFor(const Location& loc)
 {
     CredentialProvider p;
@@ -123,16 +138,22 @@ static std::optional<Credentials> credentialsFor(const Location& loc)
     return p ? p(loc) : std::nullopt;
 }
 
+/// Sets who asks for passwords and host keys: tests install their own; nullptr: back to the dialogs.
 void setPrompter(std::shared_ptr<Prompter> p) { QMutexLocker l(&g_mutex); g_prompter = std::move(p); }
+/// Sets how the default prompter (the GUI's dialogs) is made; set at start by SftpUi.
 void setDefaultPrompterFactory(std::function<std::shared_ptr<Prompter>()> f) { QMutexLocker l(&g_mutex); g_defaultPrompter = std::move(f); }
+/// The prompter in use: the dialogs unless a test set its own.
 std::shared_ptr<Prompter> prompter()
 {
     QMutexLocker l(&g_mutex);
     if (!g_prompter && g_defaultPrompter) g_prompter = g_defaultPrompter();
     return g_prompter;
 }
+/// Forgets every password and passphrase typed in (they are kept in memory only, until Directory Maestro quits).
 void forgetPasswords() { QMutexLocker l(&g_mutex); g_passwords.clear(); }
+/// Tests: the known_hosts file to check host keys against ("" = ~/.ssh/known_hosts).
 void setKnownHostsFile(const QString& f) { QMutexLocker l(&g_mutex); g_knownHosts = f; }
+/// Tests: the ssh config file to read ("" = ~/.ssh/config; "-" = none).
 void setSshConfigFile(const QString& f) { QMutexLocker l(&g_mutex); g_sshConfig = f; }
 
 } // namespace Remote
@@ -150,6 +171,7 @@ void setSshConfigFile(const QString& f) { QMutexLocker l(&g_mutex); g_sshConfig 
 
 namespace Remote {
 
+/// Whether this build has SFTP: here, built with libssh, yes.
 bool available() { return true; }
 
 struct Connection::Impl {
@@ -163,9 +185,12 @@ struct Connection::Impl {
     std::shared_ptr<Prompter> prompter;
 };
 
+/// A path as sent to the server (UTF-8).
 static QByteArray enc(const QString& path) { return path.toUtf8(); }
+/// A text from libssh (UTF-8; null: "").
 static QString dec(const char* s) { return s ? QString::fromUtf8(s) : QString(); }
 
+/// The message for an SFTP status code (translated; "" for OK). Example: sftpErrorText(SSH_FX_PERMISSION_DENIED) == "permission denied"
 static QString sftpErrorText(int code)
 {
     switch (code) {
@@ -183,6 +208,7 @@ static QString sftpErrorText(int code)
     }
 }
 
+/// The last error of this connection as a message, "what: reason" (what = the path, usually); also kept as lastError().
 QString Connection::sftpError(const QString& what)
 {
     const int code = d->sftp ? sftp_get_error(d->sftp) : -1;
@@ -192,6 +218,8 @@ QString Connection::sftpError(const QString& what)
     return d->lastError;
 }
 
+/// An item of a listing from libssh's attributes: type, size, times, permissions, owner and group (from the
+/// "ls -l" line or the numbers when the server sends no names).
 static Entry toEntry(sftp_attributes a, const QString& name)
 {
     Entry e;
@@ -220,6 +248,8 @@ static Entry toEntry(sftp_attributes a, const QString& name)
 
 // ---------------------------------------------------------------- connecting
 
+/// libssh's callback for a key's passphrase: the one typed before, else asked through the prompter and kept
+/// in memory (forgotten again when it turns out wrong). 0 = answered, -1 = cancelled or too long.
 static int authCallback(const char* prompt, char* buf, size_t len, int echo, int /*verify*/, void* userdata)
 {
     auto* d = static_cast<Connection::Impl*>(userdata);
@@ -244,6 +274,7 @@ static int authCallback(const char* prompt, char* buf, size_t len, int echo, int
     return 0;
 }
 
+/// The server's host key as a SHA256 fingerprint ("SHA256:..."), shown when the key is unknown or changed.
 static QString fingerprintOf(ssh_session s)
 {
     ssh_key key = nullptr;
@@ -263,6 +294,9 @@ static QString fingerprintOf(ssh_session s)
 
 static std::once_flag g_initOnce;
 
+/// Connects to loc's server and logs in: ssh config, host key check (an unknown one is confirmed by the
+/// person, a changed one refused), then the bookmark's key file, agent and keys, password, keyboard-interactive;
+/// then opens the SFTP channel. False and *err when any step fails or is cancelled. Used by shared() and open().
 bool Connection::connectTo(const Location& loc, QString* err)
 {
     std::call_once(g_initOnce, [] { ssh_init(); });
@@ -434,6 +468,7 @@ bool Connection::connectTo(const Location& loc, QString* err)
     return true;
 }
 
+/// Closes the SFTP channel and the SSH session.
 Connection::~Connection()
 {
     if (!d) return;
@@ -445,8 +480,8 @@ Connection::~Connection()
 }
 
 static QMutex g_poolMutex;   // also serializes connecting, so a password is asked only once
-// Never destroyed by static destructors: libssh/OpenSSL may be gone by then. Emptied when the
-// application object goes away (connections close politely).
+/// Never destroyed by static destructors: libssh/OpenSSL may be gone by then. Emptied when the
+/// application object goes away (connections close politely).
 static QHash<QString, std::shared_ptr<Connection>>& pool()
 {
     static auto* p = [] {
@@ -457,6 +492,7 @@ static QHash<QString, std::shared_ptr<Connection>>& pool()
     return *p;
 }
 
+/// A new private connection (for a job); nullptr and *err when it can't connect.
 std::shared_ptr<Connection> Connection::open(const Location& loc, QString* err)
 {
     std::shared_ptr<Connection> c(new Connection);
@@ -464,6 +500,8 @@ std::shared_ptr<Connection> Connection::open(const Location& loc, QString* err)
     return c;
 }
 
+/// The shared connection to loc's server; connects (and asks for passwords) the first time.
+/// nullptr and *err when it can't connect. Example: auto c = Connection::shared(Location::parse(url), &err)
 std::shared_ptr<Connection> Connection::shared(const Location& loc, QString* err)
 {
     QMutexLocker l(&g_poolMutex);
@@ -477,6 +515,7 @@ std::shared_ptr<Connection> Connection::shared(const Location& loc, QString* err
     return c;
 }
 
+/// The shared connection if one is open already (never connects or asks), else nullptr: path completion.
 std::shared_ptr<Connection> Connection::existing(const Location& loc)
 {
     QMutexLocker l(&g_poolMutex);
@@ -484,25 +523,31 @@ std::shared_ptr<Connection> Connection::existing(const Location& loc)
     return (it != pool().end() && (*it)->isAlive()) ? *it : nullptr;
 }
 
+/// Forgets the shared connection to loc's server (after a broken connection): the next shared() reconnects.
 void Connection::dropShared(const Location& loc)
 {
     QMutexLocker l(&g_poolMutex);
     pool().remove(loc.key());
 }
 
+/// whether the session and its SFTP channel are still connected
 bool Connection::isAlive()
 {
     QMutexLocker l(&d->mutex);
     return d->ssh && ssh_is_connected(d->ssh) && d->sftp;
 }
 
+/// the last error text of this connection
 QString Connection::lastError() const { return d->lastError; }
+/// The login folder on the server (absolute), as found when connecting.
 QString Connection::home() { return d->homeDir; }
 
 // ---------------------------------------------------------------- operations
 
 #define LOCK QMutexLocker locker(&d->mutex)
 
+/// The items of folder path (without . and ..); cancelled() returning true stops early (false).
+/// Example: QList<Entry> e; c->list("/srv", &e, &err)
 bool Connection::list(const QString& path, QList<Entry>* out, QString* err, const std::function<bool()>& cancelled)
 {
     LOCK;
@@ -538,6 +583,7 @@ bool Connection::list(const QString& path, QList<Entry>* out, QString* err, cons
     return true;
 }
 
+/// One item, following links; nullopt (and *err) when it is not there or can't be read. Example: if (c->stat("/srv/x")) ...
 std::optional<Entry> Connection::stat(const QString& path, QString* err)
 {
     LOCK;
@@ -548,6 +594,7 @@ std::optional<Entry> Connection::stat(const QString& path, QString* err)
     return e;
 }
 
+/// One item, the link itself when it is a link; nullopt (and *err) when it is not there.
 std::optional<Entry> Connection::lstat(const QString& path, QString* err)
 {
     LOCK;
@@ -565,13 +612,20 @@ std::optional<Entry> Connection::lstat(const QString& path, QString* err)
     if (err) *err = e; \
     return false
 
+/// Creates one folder with mode (not its parents). Example: c->mkdir("/srv/new", &err)
 bool Connection::mkdir(const QString& path, QString* err, uint mode) { SIMPLE(sftp_mkdir(d->sftp, enc(path).constData(), mode_t(mode)), path); }
+/// Renames or moves from to on this server (to must not exist). Example: c->rename("/srv/a", "/srv/b", &err)
 bool Connection::rename(const QString& from, const QString& to, QString* err) { SIMPLE(sftp_rename(d->sftp, enc(from).constData(), enc(to).constData()), from); }
+/// Deletes one file (or link).
 bool Connection::removeFile(const QString& path, QString* err) { SIMPLE(sftp_unlink(d->sftp, enc(path).constData()), path); }
+/// Deletes one empty folder.
 bool Connection::removeDir(const QString& path, QString* err) { SIMPLE(sftp_rmdir(d->sftp, enc(path).constData()), path); }
+/// Sets the POSIX mode bits of path. Example: c->setPerms("/srv/run.sh", 0755, &err)
 bool Connection::setPerms(const QString& path, uint mode, QString* err) { SIMPLE(sftp_chmod(d->sftp, enc(path).constData(), mode_t(mode)), path); }
+/// Creates the link linkPath pointing to target.
 bool Connection::symlink(const QString& target, const QString& linkPath, QString* err) { SIMPLE(sftp_symlink(d->sftp, enc(target).constData(), enc(linkPath).constData()), linkPath); }
 
+/// Sets the modification (and access) time of path, e.g. after a copy so it keeps the original's date.
 bool Connection::setTimes(const QString& path, const QDateTime& modified, QString* err)
 {
     struct timeval tv[2];
@@ -580,6 +634,7 @@ bool Connection::setTimes(const QString& path, const QDateTime& modified, QStrin
     SIMPLE(sftp_utimes(d->sftp, enc(path).constData(), tv), path);
 }
 
+/// Where the link path points ("" and *err on failure).
 QString Connection::readLink(const QString& path, QString* err)
 {
     LOCK;
@@ -590,6 +645,7 @@ QString Connection::readLink(const QString& path, QString* err)
     return out;
 }
 
+/// Free and total bytes of the disk holding path; false when the server can't tell (no statvfs extension).
 bool Connection::freeSpace(const QString& path, qint64* freeBytes, qint64* totalBytes)
 {
     LOCK;
@@ -640,6 +696,7 @@ private:
     QString m_path;
 };
 
+/// Opens a file to read, or to write (created or emptied, with mode); nullptr and *err when it can't.
 std::unique_ptr<File> Connection::openFile(const QString& path, bool write, QString* err, uint mode)
 {
     LOCK;
@@ -657,6 +714,7 @@ namespace Remote {
 
 struct Connection::Impl {};
 
+/// Built without libssh: no SFTP. Every Connection function below fails with that message (noSupport).
 bool available() { return false; }
 static QString noSupport() { return QCoreApplication::translate("Sftp", "Directory Maestro was built without SFTP support (libssh)."); }
 

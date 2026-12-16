@@ -1,5 +1,5 @@
 {
-  "configVersion": 39,
+  "configVersion": 41,
   "toolbars": [
     {
       "file": "toolbar_menus.json",
@@ -38,7 +38,7 @@
       ]
     },
     "appearance": {
-      "buttonRadius": 4,
+      "buttonRadius": 6,
       "tooltipDelay": 700,
       "expertMode": false
     },
@@ -230,6 +230,10 @@
       "{h!}<b>{ls}</b>{h!}",
       "{df} {bg}"
     ],
+    "preview": {
+      "lineNumbers": false,
+      "wrap": false
+    },
     "tabs": {
       "closeButtons": true,
       "hideSingle": false,

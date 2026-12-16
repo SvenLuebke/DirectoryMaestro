@@ -10,6 +10,7 @@
 #include <QtEndian>
 #include "../src/FilePane.h"
 #include "../src/FileView.h"
+#include "../src/FileIconView.h"
 #include "../src/FolderTab.h"
 #include "../src/JobQueue.h"
 #include "../src/Window.h"
@@ -27,6 +28,7 @@
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
+#include <QStandardItemModel>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
@@ -213,6 +215,56 @@ int main(int argc, char** argv)
         QMimeData web;
         web.setUrls({QUrl("https://example.org/x")});
         CHECK(!drop(vp, empty, web, Qt::NoModifier));
+
+        // the icon view drops by the same rule: onto a folder = into it; a folder onto itself (even written
+        // "sub/") = into the pane's folder, where it already is: nothing happens
+        pane.setViewMode("icons");
+        auto* icons = pane.findChild<FileIconView*>();
+        CHECK(icons && icons->isVisible());
+        if (icons) {
+            QModelIndex sub;
+            for (int i = 0; i < icons->model()->rowCount(icons->rootIndex()); ++i)
+                if (icons->model()->index(i, 0, icons->rootIndex()).data().toString() == "sub") sub = icons->model()->index(i, 0, icons->rootIndex());
+            CHECK(sub.isValid());
+            const QPoint onSubIcon = icons->visualRect(sub).center();
+            std::unique_ptr<QMimeData> m6(urlMime({R + "/a/f4.txt"}));
+            CHECK(drop(icons->viewport(), onSubIcon, *m6, Qt::ShiftModifier));
+            waitJobs();
+            CHECK(QFile::exists(R + "/b/sub/f4.txt") && !QFile::exists(R + "/a/f4.txt"));
+            const int jobsNow = JobQueue::instance().jobs().size();
+            QMimeData self;
+            self.setUrls({QUrl::fromLocalFile(R + "/b/sub/")});
+            drop(icons->viewport(), onSubIcon, self, Qt::NoModifier);
+            waitJobs();
+            CHECK(JobQueue::instance().jobs().size() == jobsNow);
+            CHECK(!QFileInfo::exists(R + "/b/sub/sub"));
+            CHECK(QFileInfo(R + "/b/sub").isDir());
+        }
+        pane.setViewMode("details");
+    }
+
+    // the rule itself: a file in an opened subfolder (recursive view) = that folder; sftp:// paths kept as they are
+    {
+        QStandardItemModel m;
+        auto* folder = new QStandardItem("dir");
+        folder->setData("C:/x/dir", Qt::UserRole);
+        folder->setData(true, Qt::UserRole + 1);
+        auto* inner = new QStandardItem("inner.txt");
+        inner->setData("C:/x/dir/inner.txt", Qt::UserRole);
+        folder->appendRow(inner);
+        auto* remote = new QStandardItem("srv");
+        remote->setData("sftp://host//srv", Qt::UserRole);
+        remote->setData(true, Qt::UserRole + 1);
+        m.appendRow(folder);
+        m.appendRow(remote);
+        const FileView::PathOf pathOf = [](const QModelIndex& i) { return i.data(Qt::UserRole).toString(); };
+        const FileView::IsDir isDir = [](const QModelIndex& i) { return i.data(Qt::UserRole + 1).toBool(); };
+        QModelIndex hit;
+        const QModelIndex dirIdx = m.indexFromItem(folder), innerIdx = m.indexFromItem(inner);
+        CHECK(FileView::dropTargetAt(innerIdx, {}, {}, "C:/x", pathOf, isDir, &hit) == "C:/x/dir" && hit == dirIdx);
+        CHECK(FileView::dropTargetAt(dirIdx, {}, {"C:/x/dir/"}, "C:/x", pathOf, isDir, &hit) == "C:/x" && !hit.isValid());
+        CHECK(FileView::dropTargetAt(m.indexFromItem(remote), {}, {}, "C:/x", pathOf, isDir, &hit) == "sftp://host//srv");
+        CHECK(FileView::dropTargetAt({}, {}, {}, "C:/x", pathOf, isDir, &hit) == "C:/x" && !hit.isValid());
     }
 
     // ------------------------------------------------------------ 3. SOURCE / DEST across windows

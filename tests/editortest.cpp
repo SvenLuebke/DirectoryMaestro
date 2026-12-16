@@ -10,6 +10,8 @@
 #include "../src/ToolbarEditor.h"
 #include "../src/ContextMenu.h"
 #include "../src/ContextMenuEditor.h"
+#include "../src/BarMenu.h"
+#include "../src/CommandForm.h"
 #include "../src/ButtonEditDialog.h"
 #include "../src/CommandCompleter.h"
 #include <QDialogButtonBox>
@@ -36,6 +38,9 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QToolBar>
+#include <QTest>
+#include <QDragMoveEvent>
+#include <QMimeData>
 #include <QTreeWidget>
 #include <cstdio>
 
@@ -70,6 +75,33 @@ int main(int argc, char** argv)
         CHECK(QJsonDocument(ed.currentConfig()) == QJsonDocument(defaults));
     }
 
+    // 1b. The form of "Action properties" loads and stores its own fields; the key text of the lists
+    {
+        CommandForm form(QStringLiteral("t"));
+        const QJsonObject item{{"command", "nav.goto"}, {"args", QJsonObject{{"path", "C:/x"}}}, {"label", "To X"},
+                               {"tip", "Tip"}, {"icon", "home"}, {"shortcut", "Ctrl+Alt+F8"}, {"locked", true}, {"id", "toX"}};
+        form.load(item);
+        QJsonObject back = item;
+        form.store(back);
+        CHECK(back == item);   // loading and storing changes nothing
+        form.setLabel(QStringLiteral("  "));
+        form.setRowVisible(CommandForm::TipRow, false);
+        form.setTip(QString());
+        form.store(back);
+        CHECK(!back.contains("label") && back.value("tip").toString() == "Tip");   // a hidden row is not taken
+        form.setCommand(QStringLiteral("nav.home"));
+        form.setLocked(false);
+        form.store(back);
+        CHECK(back.value("command").toString() == "nav.home" && !back.contains("args") && !back.contains("id")
+              && !back.contains("locked"));   // another command: its old arguments and name go
+        form.setCommand(QString());
+        form.store(back);
+        CHECK(back.value("command").toString() == "nav.home");   // empty: the old command stays
+        CHECK(ToolbarBuilder::keyText(QJsonObject{{"shortcut", "Ctrl+T"}}) == QKeySequence("Ctrl+T").toString(QKeySequence::NativeText));
+        CHECK(ToolbarBuilder::keyText(QJsonObject{{"shortcut", "Ctrl+T"}, {"keyDisabled", true}}).endsWith(" (off)"));
+        CHECK(ToolbarBuilder::keyText(QJsonObject{}).isEmpty());
+    }
+
     // 2. Add a command with label + shortcut to the "buttons" bar, break the args field, save.
     {
         ToolbarEditor ed(window);
@@ -91,8 +123,8 @@ int main(int argc, char** argv)
         QTreeWidgetItem* added = tree->currentItem();
         CHECK(added && tree->indexOfTopLevelItem(added) == 1);
 
-        auto* label = ed.findChild<QLineEdit*>("labelEdit");
-        auto* shortcut = ed.findChild<QKeySequenceEdit*>("shortcutEdit");
+        auto* label = ed.findChild<QLineEdit*>("itemLabel");
+        auto* shortcut = ed.findChild<QKeySequenceEdit*>("itemShortcut");
         CHECK(!ed.findChild<QLineEdit*>("argsEdit"));   // no JSON field any more: arguments follow the command
         label->setText("Ren");
         emit label->editingFinished();
@@ -255,8 +287,8 @@ int main(int argc, char** argv)
         ToolbarEditor ed(window);
         auto* bars = ed.findChild<QListWidget*>("barList");
         auto* tree = ed.findChild<QTreeWidget*>("itemTree");
-        auto* cmd = ed.findChild<QPlainTextEdit*>("commandEdit");
-        auto* hint = ed.findChild<QLabel*>("commandHint");
+        auto* cmd = ed.findChild<QPlainTextEdit*>("itemCommand");
+        auto* hint = ed.findChild<QLabel*>("itemCommandStatus");
         CHECK(bars && tree && cmd && hint);
         bars->setCurrentRow(0);   // the menus
         QTreeWidgetItem* size = nullptr;
@@ -352,7 +384,7 @@ int main(int argc, char** argv)
         ed.findChild<QListWidget*>("barList")->setCurrentRow(1);
         auto* tree = ed.findChild<QTreeWidget*>("itemTree");
         tree->setCurrentItem(tree->topLevelItem(0));
-        ed.findChild<QKeySequenceEdit*>("shortcutEdit")->setKeySequence(QKeySequence(Qt::Key_F5));
+        ed.findChild<QKeySequenceEdit*>("itemShortcut")->setKeySequence(QKeySequence(Qt::Key_F5));
         tabs->setCurrentIndex(0);
         tabs->setCurrentIndex(1);   // filled again from the editor, not yet saved
         int red = 0;
@@ -492,9 +524,66 @@ int main(int argc, char** argv)
         auto* when = ed.findChild<QComboBox*>("contextWhen");
         auto* clip = ed.findChild<QCheckBox*>("contextClipboard");
         CHECK(page && list && tree && cmds && label && when && clip);
+        // the same Commands column as the Toolbars tab: a category filter too
+        {
+            auto* cat = ed.findChild<QComboBox*>("contextCommandCategory");
+            auto* search = ed.findChild<QLineEdit*>("contextCommandSearch");
+            CHECK(cat && search && cat->count() > 2 && ed.findChild<QPushButton*>("contextAddCommand"));
+            if (cat && cmds) {
+                cat->setCurrentIndex(1);
+                const QString chosen = cat->currentData().toString();
+                int shown = 0;
+                bool others = false;
+                for (int i = 0; i < cmds->topLevelItemCount(); ++i) {
+                    QTreeWidgetItem* it = cmds->topLevelItem(i);
+                    if (it->isHidden()) continue;
+                    ++shown;
+                    others |= it->data(0, Qt::UserRole + 1).toString() != chosen;
+                }
+                CHECK(shown > 0 && shown < cmds->topLevelItemCount() && !others);
+                cat->setCurrentIndex(0);
+            }
+        }
         CHECK(page && page->menus() == builtIn);   // loading and reading back changes nothing
         CHECK(page && page->selectMenu("files") && !page->selectMenu("nope"));
         CHECK(tree && tree->topLevelItem(0)->data(0, Qt::UserRole).toMap().value("command") == "item.open");
+        // the shipped Open Location is locked: outside Expert mode it can't be removed, its lock is grey
+        {
+            QTreeWidgetItem* loc = nullptr;
+            for (int i = 0; i < tree->topLevelItemCount(); ++i)
+                if (tree->topLevelItem(i)->data(0, Qt::UserRole).toMap().value("id") == "openLocation") loc = tree->topLevelItem(i);
+            auto* lock = ed.findChild<QToolButton*>("contextLock");
+            auto* remove = ed.findChild<QPushButton*>("contextRemove");
+            CHECK(loc && lock && remove && !DisplayConfig::expert());
+            if (loc && lock && remove) {
+                CHECK(!loc->icon(1).isNull() && loc->toolTip(1).contains("can't be deleted"));
+                tree->setCurrentItem(loc);
+                CHECK(!lock->isHidden() && !lock->isEnabled() && lock->isChecked() && lock->toolTip().contains("can't be deleted"));
+                CHECK(!remove->isEnabled() && remove->toolTip().contains("can't be deleted"));
+                // its command can't be changed either: read-only, the codes and folder buttons greyed
+                auto* cmd = ed.findChild<QPlainTextEdit*>("contextCommand");
+                CHECK(cmd && cmd->isReadOnly() && cmd->toPlainText().startsWith("nav.goto")
+                      && !ed.findChild<QToolButton*>("contextChooseFolder")->isEnabled());
+                const int n = tree->topLevelItemCount();
+                remove->click();   // greyed: nothing happens
+                CHECK(tree->topLevelItemCount() == n);
+                // an action that isn't locked: no lock shown, Remove can be used
+                tree->setCurrentItem(tree->topLevelItem(0));
+                CHECK(lock->isHidden() && remove->isEnabled() && tree->topLevelItem(0)->icon(1).isNull());
+                // Expert mode: the lock is a switch, and a locked action can be removed
+                DisplayConfig::setExpert(true);
+                tree->setCurrentItem(loc);
+                CHECK(!lock->isHidden() && lock->isEnabled() && remove->isEnabled());
+                CHECK(!ed.findChild<QPlainTextEdit*>("contextCommand")->isReadOnly());   // the command can be edited
+                lock->click();   // unlocked
+                CHECK(!loc->data(0, Qt::UserRole).toMap().contains("locked") && loc->icon(1).isNull());
+                lock->click();   // locked again
+                CHECK(loc->data(0, Qt::UserRole).toMap().value("locked").toBool() && !loc->icon(1).isNull());
+                DisplayConfig::setExpert(false);
+                tree->setCurrentItem(tree->topLevelItem(0));
+                CHECK(page->menus() == builtIn);   // as shipped again
+            }
+        }
         // a command after the first entry, for one folder with files on the clipboard, with a label of its own
         tree->setCurrentItem(tree->topLevelItem(0));
         QTreeWidgetItem* refresh = nullptr;
@@ -534,10 +623,45 @@ int main(int argc, char** argv)
         CHECK(tm && !tm->actions().isEmpty() && !tm->actions().last()->isSeparator());
         delete tm;
 
-        // Restore Defaults on this tab: the built-in menus again (saved with Apply)
+        // Right-click on a menu in the list: Restore Default of that menu alone (the tab menu keeps its change)
+        {
+            QString picked;
+            ContextMenu::setTestHook([&](QMenu* m) {
+                for (QAction* a : m->actions())
+                    if (a->objectName() == "contextRestoreDefault" || a->objectName() == "barRestoreDefault") {
+                        picked = a->isEnabled() ? a->objectName() : QStringLiteral("greyed");
+                        a->trigger();
+                    }
+            });
+            const QJsonObject before = page->menus();
+            CHECK(before.value("files") != builtIn.value("files") && before.value("tab") != builtIn.value("tab"));
+            const int filesRow = int(ContextMenu::menuIds().indexOf("files"));
+            emit list->customContextMenuRequested(list->visualItemRect(list->item(filesRow)).center());
+            CHECK(picked == "contextRestoreDefault");
+            const QJsonObject after = page->menus();
+            CHECK(after.value("files") == builtIn.value("files") && after.value("tab") == before.value("tab"));
+            CHECK(tree->topLevelItemCount() == builtIn.value("files").toObject().value("items").toArray().size());
+
+            // the same on the Toolbars tab: one toolbar back as shipped, the others keep their changes
+            tabs->setCurrentIndex(0);
+            auto* bars = ed.findChild<QListWidget*>("barList");
+            auto* title = ed.findChild<QLineEdit*>("barTitle");
+            bars->setCurrentRow(1);
+            const QString shippedTitle = title->text();
+            title->setText("Renamed");
+            emit title->textEdited("Renamed");
+            CHECK(bars->item(1)->text().startsWith("Renamed"));
+            picked.clear();
+            emit bars->customContextMenuRequested(bars->visualItemRect(bars->item(1)).center());
+            CHECK(picked == "barRestoreDefault" && title->text() == shippedTitle && bars->item(1)->text().startsWith(shippedTitle));
+            ContextMenu::setTestHook({});
+            tabs->setCurrentIndex(2);
+        }
+        // Restore All Defaults on this tab: the built-in menus again (saved with Apply)
         page->restoreDefaults();
         CHECK(page->menus() == builtIn);
         CHECK(ed.save() && ToolbarBuilder::loadConfig().value("contextMenus").toObject() == builtIn);
+        CHECK(ToolbarBuilder::loadConfig().value("toolbars") == defaults.value("toolbars"));   // the restored bar too
     }
 
     // 8. Switching entries off without deleting them: "disabled" (the entry), "keyDisabled" (a button's key)
@@ -668,6 +792,154 @@ int main(int argc, char** argv)
         CHECK(ToolbarBuilder::saveUserConfig(ToolbarBuilder::defaultConfig()));
         Window::reloadAllToolbars();
         settle();
+
+        // a click button: one button on the bar, an action for each mouse button (LMB, RMB, MMB)
+        {
+            QDir(work.path()).mkpath("rightDir");
+            QDir(work.path()).mkpath("middleDir");
+            const QString rightDir = QDir::cleanPath(work.path() + "/rightDir");
+            const QString middleDir = QDir::cleanPath(work.path() + "/middleDir");
+            QJsonObject rightEntry{{"click", "right"}, {"shortcut", "Ctrl+Alt+F9"}}, middleEntry{{"click", "middle"}, {"label", "To Middle"}};
+            ToolbarEditor::storeCommand(rightEntry, "nav.goto " + QDir::toNativeSeparators(rightDir));
+            ToolbarEditor::storeCommand(middleEntry, "nav.goto " + QDir::toNativeSeparators(middleDir));
+            QJsonObject cfg = ToolbarBuilder::defaultConfig();
+            QJsonArray bars = cfg.value("toolbars").toArray();
+            for (int b = 0; b < bars.size(); ++b) {
+                QJsonObject bar = bars[b].toObject();
+                if (bar.value("id") != "buttons") continue;
+                QJsonArray items = bar.value("items").toArray();
+                items[3] = QJsonObject{{"type", "clicks"},
+                                       {"items", QJsonArray{QJsonObject{{"command", "nav.home"}}, rightEntry, middleEntry}}};
+                bar["items"] = items;
+                bars[b] = bar;
+            }
+            cfg["toolbars"] = bars;
+            CHECK(ToolbarBuilder::saveUserConfig(cfg));
+            Window::reloadAllToolbars();
+            settle();
+            QToolButton* btn = nullptr;
+            QToolBar* buttonsBar = nullptr;
+            for (QToolBar* tb : window->findChildren<QToolBar*>())
+                if (tb->objectName() == "buttons") {
+                    buttonsBar = tb;
+                    for (QAction* a : tb->actions())
+                        if (a->property("cfgPath").toString() == "3/0") btn = qobject_cast<QToolButton*>(tb->widgetForAction(a));
+                }
+            CHECK(btn && btn->toolTip().contains("Right-click:") && btn->toolTip().contains("Middle-click: To Middle"));
+            // the hover info (Alt held) over it: what each mouse button does, with the command
+            {
+                const QString info = BarMenu::describe("buttons", "3/0");
+                CHECK(info.contains("Left-click: ") && info.contains("Right-click: ") && info.contains("Middle-click: To Middle")
+                      && info.contains("nav.goto") && BarMenu::describe("buttons", "3").contains("Right-click: "));
+            }
+            if (btn) {
+                QTest::mouseClick(btn, Qt::RightButton);
+                settle();
+                CHECK(window->source() && QDir::cleanPath(window->source()->path()) == rightDir);
+                QTest::mouseClick(btn, Qt::MiddleButton);
+                settle();
+                CHECK(window->source() && QDir::cleanPath(window->source()->path()) == middleDir);
+                QTest::mousePress(btn, Qt::RightButton);   // let go outside the button: nothing runs
+                QTest::mouseRelease(btn, Qt::RightButton, {}, QPoint(-20, -20));
+                settle();
+                CHECK(QDir::cleanPath(window->source()->path()) == middleDir);
+                // a drop on the bar counts it as one entry (its actions are tagged "3/0", ...)
+                QRect line;
+                CHECK(buttonsBar && BarMenu::dropIndex(buttonsBar, btn->geometry().topLeft() + QPoint(1, btn->height() / 2), &line) == 3);
+            }
+            // copied on the bar (Ctrl+drop): with its actions, without their keys
+            CHECK(BarMenu::moveItem("buttons", "3", "buttons", 4, true));
+            settle();
+            {
+                QJsonArray items;
+                for (const QJsonValue& v : ToolbarBuilder::loadConfig().value("toolbars").toArray())
+                    if (v.toObject().value("id") == "buttons") items = v.toObject().value("items").toArray();
+                const QJsonObject copy = items.at(4).toObject();
+                CHECK(copy.value("type") == "clicks" && copy.value("items").toArray().size() == 3
+                      && !copy.value("items").toArray().at(1).toObject().contains("shortcut"));
+                CHECK(items.at(3).toObject().value("items").toArray().at(1).toObject().value("shortcut") == "Ctrl+Alt+F9");
+            }
+            {   // the editor: a container like a menu, its actions marked LMB / RMB / MMB, the mouse button to choose
+                ToolbarEditor ed(window);
+                auto* tree = ed.findChild<QTreeWidget*>("itemTree");
+                auto* click = ed.findChild<QComboBox*>("clickButton");
+                CHECK(tree && click && ed.selectItem("buttons", "3"));
+                QTreeWidgetItem* box = tree ? tree->currentItem() : nullptr;
+                CHECK(box && box->text(1).contains("(3-click button)") && box->childCount() == 3);
+                CHECK(box && box->child(0)->text(1).startsWith("LMB ") && box->child(1)->text(1).startsWith("RMB ")
+                      && box->child(2)->text(1) == "MMB To Middle");
+                CHECK(ed.selectItem("buttons", "3/1") && click && !click->isHidden() && click->currentData() == "right");
+                if (click) click->setCurrentIndex(click->findData("middle"));
+                CHECK(box && box->child(1)->text(1).startsWith("MMB "));
+                QJsonObject stored;
+                for (const QJsonValue& v : ed.currentConfig().value("toolbars").toArray())
+                    if (v.toObject().value("id") == "buttons") stored = v.toObject().value("items").toArray().at(3).toObject();
+                CHECK(stored.value("type") == "clicks" && stored.value("items").toArray().at(1).toObject().value("click") == "middle");
+                CHECK(ed.selectItem("buttons", "2") && click && click->isHidden());   // a plain button: no such field
+                // Ctrl+drop in the tree clones: with its actions, their keys left behind
+                auto* itemTree = qobject_cast<ItemTree*>(tree);
+                CHECK(itemTree && box && !box->child(1)->text(2).isEmpty());
+                if (itemTree && box) {
+                    QTreeWidgetItem* copy = itemTree->cloneTo(box, nullptr, 0);
+                    CHECK(copy && copy != box && copy->childCount() == 3 && tree->currentItem() == copy);
+                    CHECK(copy && copy->child(1)->text(2).isEmpty() && !copy->child(1)->data(0, Qt::UserRole).toMap().contains("shortcut"));
+                    CHECK(copy && copy->child(1)->text(1).startsWith("MMB ") && copy->text(1).contains("(3-click button)"));
+                    CHECK(!box->child(1)->text(2).isEmpty());   // the original keeps its key
+                }
+                // + Click Button, then commands into it: the first is the left click, the next the right
+                QPushButton* add = nullptr;
+                for (QPushButton* b : ed.findChildren<QPushButton*>()) if (b->text() == "+ 3-Click Button") add = b;
+                auto* list = ed.findChild<QTreeWidget*>("commandList");
+                QTreeWidgetItem* up = nullptr;
+                for (int i = 0; list && i < list->topLevelItemCount(); ++i)
+                    if (list->topLevelItem(i)->data(0, Qt::UserRole) == "nav.up") up = list->topLevelItem(i);
+                CHECK(add && up);
+                if (add && up) {
+                    add->click();
+                    QTreeWidgetItem* made = tree->currentItem();
+                    CHECK(made && made->text(1) == "3-click button");
+                    emit list->itemDoubleClicked(up, 0);
+                    emit list->itemDoubleClicked(up, 0);
+                    CHECK(made && made->childCount() == 2 && made->child(0)->text(1).startsWith("LMB ")
+                          && made->child(1)->text(1).startsWith("RMB ") && made->text(1).contains("(3-click button)"));
+                }
+                // dragging over the list: a clear mark where it would go (a line between items, a frame around
+                // a 3-click button it would go into), gone when the drag leaves
+                ed.show();
+                settle();
+                QTreeWidgetItem* made = tree->currentItem();
+                while (made && made->parent()) made = made->parent();
+                QTreeWidgetItem* plainItem = nullptr;
+                for (int i = 0; i < tree->topLevelItemCount(); ++i)
+                    if (!(tree->topLevelItem(i)->flags() & Qt::ItemIsDropEnabled)) { plainItem = tree->topLevelItem(i); break; }
+                CHECK(itemTree && made && plainItem && ToolbarBuilder::isClickButton(QJsonObject::fromVariantMap(made->data(0, Qt::UserRole).toMap())));
+                if (itemTree && made && plainItem) {
+                    QMimeData mime;
+                    mime.setData(CommandList::mimeFormat(), "nav.up");
+                    auto dragTo = [&](const QPoint& at) {
+                        QDragEnterEvent enter(at, Qt::CopyAction, &mime, Qt::LeftButton, {});
+                        QApplication::sendEvent(tree->viewport(), &enter);
+                        QDragMoveEvent move(at, Qt::CopyAction, &mime, Qt::LeftButton, {});
+                        QApplication::sendEvent(tree->viewport(), &move);
+                    };
+                    const QRect plainRect = tree->visualItemRect(plainItem);
+                    dragTo(QPoint(40, plainRect.top() + 1));   // the upper edge of a plain button: above it
+                    CHECK(!itemTree->dropMark().isEmpty() && !itemTree->dropMarkOnto()
+                          && qAbs(itemTree->dropMark().center().y() - plainRect.top()) <= 2
+                          && itemTree->dropMark().width() == tree->viewport()->width());
+                    const QRect madeRect = tree->visualItemRect(made);
+                    dragTo(QPoint(40, madeRect.center().y()));   // the middle of a 3-click button: into it
+                    CHECK(itemTree->dropMarkOnto() && itemTree->dropMark().contains(madeRect.center()));
+                    QDragLeaveEvent leave;
+                    QApplication::sendEvent(tree->viewport(), &leave);
+                    CHECK(itemTree->dropMark().isEmpty());
+                }
+            }
+            window->source()->goTo(work.path());
+            CHECK(ToolbarBuilder::saveUserConfig(ToolbarBuilder::defaultConfig()));
+            Window::reloadAllToolbars();
+            settle();
+        }
 
         // a key for a context menu entry (Tabs > Duplicate): set in the editor, works in the window
         {

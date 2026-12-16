@@ -94,6 +94,16 @@ int main(int argc, char** argv)
     // ---- copy folder into itself must fail, not recurse forever
     CHECK(runJob(Job::Copy, {R + "/src/tree"}, R + "/src/tree/sub") == Job::Failed);
 
+    // ---- a folder written with a trailing slash ("keep/") is the folder itself: moved into the folder it is
+    //      already in, nothing happens (it once lost the folder: its contents went up, the folder was removed)
+    QDir().mkpath(R + "/slash/keep");
+    { QFile f(R + "/slash/keep/k.txt"); CHECK(f.open(QIODevice::WriteOnly) && f.write("K") == 1); }
+    runJob(Job::Move, {R + "/slash/keep/"}, R + "/slash");
+    CHECK(read(R + "/slash/keep/k.txt") == "K" && !QFileInfo::exists(R + "/slash/k.txt"));
+    QDir().mkpath(R + "/slash2");
+    CHECK(runJob(Job::Move, {R + "/slash/keep/"}, R + "/slash2") == Job::Done);
+    CHECK(read(R + "/slash2/keep/k.txt") == "K" && !QFileInfo::exists(R + "/slash/keep"));
+
     // ---- move (same filesystem = rename)
     QDir().mkpath(R + "/dst2");
     CHECK(runJob(Job::Move, {R + "/dst1/tree"}, R + "/dst2") == Job::Done);

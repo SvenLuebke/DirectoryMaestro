@@ -106,7 +106,7 @@ struct DisplayConfig
     int dragOpacity = 100;
     bool dragLabel = true;              // "Move to <folder>" / "Copy to <folder>" next to the pointer
     // Push buttons' corner radius in pixels (ButtonStyle; 0 = as the style draws them)
-    int buttonRadius = 4;
+    int buttonRadius = 6;
     int tooltipDelay = 700;   // ms until a tooltip shows (Preferences > General > Appearance)
     // Expert mode: the check boxes that switch entries off without deleting them (toolbar, menu and context
     // menu entries, keys, file types, path aliases). Off: no check boxes; entries switched off stay grey.
@@ -150,6 +150,9 @@ struct DisplayConfig
     bool tabsHideSingle = false;
     bool tabsCloseButtons = true;       // the x on each tab
     QString tabIcons = QStringLiteral("custom");
+    // Preferences > Windows > Preview: text files in the preview
+    bool previewWrap = false;           // long lines wrap at the pane's width
+    bool previewLineNumbers = false;    // the line numbers at the left
     // Preferences > File Displays > Dual Pane: the path field of the active (SOURCE) side and of the
     // others; "" = from the system colours (highlight / a tint of it, a gray border)
     QString pathActiveBorder, pathActiveBack, pathInactiveBorder, pathInactiveBack;

@@ -1,4 +1,5 @@
 #include "ContextMenu.h"
+#include "Archive.h"
 #include "CommandRegistry.h"
 #include "DisplayConfig.h"
 #include "FileClipboard.h"
@@ -90,6 +91,7 @@ bool holds(const QJsonObject& o, const Target& t)
         else if (w == QLatin1String("clipboard")) ok = !FileClipboard::current().paths.isEmpty();
         else if (w == QLatin1String("remote")) ok = n > 0 && Remote::isRemote(t.paths.first());
         else if (w == QLatin1String("local")) ok = n > 0 && !Remote::isRemote(t.paths.first());
+        else if (w == QLatin1String("results")) ok = t.window && t.window->source() && t.window->source()->isResults();
         if (!ok) return false;
     }
     const QString patterns = o.value("patterns").toString().trimmed();
@@ -103,7 +105,7 @@ bool holds(const QJsonObject& o, const Target& t)
     return true;
 }
 
-// "{target}" / "{targets}" in the arguments
+// "{target}" / "{targets}" / "{targetDir}" in the arguments
 QVariant expand(const QVariant& v, const Target& t)
 {
     if (v.typeId() == QMetaType::QString) {
@@ -112,6 +114,7 @@ QVariant expand(const QVariant& v, const Target& t)
         if (!s.contains(QLatin1String("{target"))) return v;
         QString out = s;
         out.replace(QLatin1String("{targets}"), t.paths.join(u' '));
+        out.replace(QLatin1String("{targetDir}"), t.paths.isEmpty() ? QString() : Vfs::parentOf(t.paths.first()));
         out.replace(QLatin1String("{target}"), t.paths.value(0));
         return out;
     }
@@ -270,7 +273,7 @@ void registerKeys(Window* l)
         for (const QJsonValue& v : items) {
             const QJsonObject o = v.toObject();
             if (!ToolbarBuilder::isActive(o)) continue;   // switched off (a menu: with all of its entries)
-            if (o.value("type").toString() == QLatin1String("menu")) { walk(id, o.value("items").toArray()); continue; }
+            if (ToolbarBuilder::isMenu(o)) { walk(id, o.value("items").toArray()); continue; }
             const QString key = o.value("shortcut").toString();
             const QString cmd = o.value("command").toString();
             if (key.isEmpty() || cmd.trimmed().isEmpty() || !ToolbarBuilder::isKeyEnabled(o)) continue;

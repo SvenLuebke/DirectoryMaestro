@@ -27,20 +27,26 @@
 
 namespace Vfs {
 
-// find results ("find:<n>", FindResults): their name and folder come from there (not linked into this library)
+/// find results ("find:<n>", FindResults): their name and folder come from there (not linked into this library)
 static QString (*g_resultsName)(const QString&) = nullptr;
 static QString (*g_resultsRoot)(const QString&) = nullptr;
+/// Whether path is a find result place ("find:<n>", see FindResults.h).
 static bool isResults(const QString& path) { return path.startsWith(QLatin1String("find:")); }
 
+/// find results (FindResults) tell how they are named and where Up goes (set once by FindResults)
 void setResultsHooks(QString (*name)(const QString&), QString (*root)(const QString&))
 {
     g_resultsName = name;
     g_resultsRoot = root;
 }
 
+/// Whether path is shown through RemoteModel, not the local file system: sftp://, find results, inside an archive.
+/// Example: isVirtual("C:/a/b.zip/docs") is true, isVirtual("C:/a") false
 bool isVirtual(const QString& path) { return Remote::isRemote(path) || isResults(path) || Archive::isInside(path); }
 
-// "/a/b" -> "/a", "/a" -> "/", "C:/a" -> "C:/", "/" -> ""
+/// The folder above path, of any kind ("" at a root). Find results: the folder searched.
+/// Example: parentOf("C:/a/b") == "C:/a", parentOf("C:/a") == "C:/", parentOf("C:/") == ""
+/// "/a/b" -> "/a", "/a" -> "/", "C:/a" -> "C:/", "/" -> ""
 QString parentOf(const QString& path)
 {
     if (Remote::isRemote(path)) return Remote::parentOf(path);
@@ -54,6 +60,8 @@ QString parentOf(const QString& path)
     return p.left(s);
 }
 
+/// The last part of path (the host at a server's root; find results: their name).
+/// Example: fileName("C:/a/b.txt") == "b.txt"
 QString fileName(const QString& path)
 {
     if (Remote::isRemote(path)) return Remote::fileName(path);
@@ -63,6 +71,7 @@ QString fileName(const QString& path)
     return p.mid(p.lastIndexOf('/') + 1);
 }
 
+/// dir + "/" + name, without a double slash. Example: join("sftp://h/x", "y") == "sftp://h/x/y"
 QString join(const QString& dir, const QString& name)
 {
     return dir.endsWith('/') ? dir + name : dir + '/' + name;
@@ -76,7 +85,7 @@ namespace Archive {
 namespace {
 
 
-// One entry of an archive's tree.
+/// One entry of an archive's tree.
 struct Node {
     QString name;
     bool isDir = false;
@@ -95,7 +104,7 @@ struct Index {
     QHash<QString, Node> all;           // by full inner path
 };
 
-// Adds one item; the folders on its path exist even when the archive has no entry for them.
+/// Adds one item; the folders on its path exist even when the archive has no entry for them.
 void addNode(Index& idx, QString path, Node node)
 {
     path.replace('\\', '/');
@@ -134,15 +143,18 @@ void addNode(Index& idx, QString path, Node node)
     if (it == idx.all.constEnd() || it->isDir == node.isDir || !it->isDir) idx.all.insert(path, node);
 }
 
+/// A Windows FILETIME (100 ns steps since 1601) as a date and time; 0 gives an invalid one. Used for both libraries.
 QDateTime fromFileTime(quint64 ft)   // 100 ns since 1601
 {
     return ft ? QDateTime::fromMSecsSinceEpoch(qint64(ft / 10000) - 11644473600000LL) : QDateTime();
 }
 
-// Passwords: asked once per archive, kept in memory until Directory Maestro quits.
+/// Passwords: asked once per archive, kept in memory until Directory Maestro quits.
 QMutex g_pwMutex;
 QHash<QString, QString> g_passwords;
 
+/// The password of an archive: the one typed before, else asked through Remote::prompter() (the dialog) and
+/// kept in memory. nullopt when the person cancels. Called on worker threads by both libraries.
 std::optional<QString> askPassword(const QString& archive)
 {
     {
@@ -159,23 +171,26 @@ std::optional<QString> askPassword(const QString& archive)
     return a;
 }
 
+/// Forgets the password of one archive (it was wrong): the next try asks again.
 void forgetPassword(const QString& archive)
 {
     QMutexLocker l(&g_pwMutex);
     g_passwords.remove(archive);
 }
 
-// Index cache: the last few archives, checked against size and date.
+/// Index cache: the last few archives, checked against size and date.
 QMutex g_cacheMutex;
 QHash<QString, std::shared_ptr<Index>> g_cache;
 QList<QString> g_cacheOrder;
 
-// An index may own an unpacked inner file (the .tar of a .tar.gz): it goes with the index.
+/// An index may own an unpacked inner file (the .tar of a .tar.gz): it goes with the index.
 void dropIndex(const std::shared_ptr<Index>& idx, const QString& archive)
 {
     if (idx && idx->openPath != archive) QFile::remove(idx->openPath);
 }
 
+/// Drops every cached archive index (and the unpacked inner files): after the libraries or the extension
+/// mapping changed (setLibraryPath, setHandlers).
 void clearCache()
 {
     QMutexLocker l(&g_cacheMutex);
@@ -184,25 +199,29 @@ void clearCache()
     g_cacheOrder.clear();
 }
 
-// Set in Preferences
+/// Set in Preferences
 QMutex g_cfgMutex;
 QHash<QString, QString> g_libOverride;
 QMap<QString, QString> g_handlers;
 bool g_handlersSet = false;
 
+/// The library file set for id in Preferences > Archives ("" = search the usual places).
 QString overrideFor(const QString& id)
 {
     QMutexLocker l(&g_cfgMutex);
     return g_libOverride.value(id);
 }
 
-// A library loader: the first candidate that loads and passes `check` wins. Never unloaded: objects
-// it made may live until the very end.
+/// A library loader: the first candidate that loads and passes `check` wins. Never unloaded: objects
+/// it made may live until the very end.
 struct Loaded {
     QLibrary* lib = nullptr;
     Library info;
 };
 
+/// Loads library id from the first of candidates that loads and passes check (which fills version or error).
+/// A plain name lets the system search for it. Returns the library and its state; when none works, the
+/// state's error tells why ("7-Zip was not found (looked for ...)"). Used by both libraries' lib().
 Loaded loadFirst(const QString& id, const QStringList& candidates, const std::function<bool(QLibrary&, Library&)>& check)
 {
     Loaded out;
@@ -279,6 +298,7 @@ struct Lib {
 QMutex g_libMutex;
 Lib* g_lib = nullptr;
 
+/// Frees what a PROPVARIANT holds (PropVariantClear on Windows, VariantClear elsewhere).
 void clearProp(PROPVARIANT* v)
 {
 #ifdef _WIN32
@@ -288,14 +308,19 @@ void clearProp(PROPVARIANT* v)
 #endif
 }
 
+/// A BSTR as QString (null: "").
 QString fromBstr(BSTR s) { return s ? QString::fromWCharArray(s) : QString(); }
 
+/// s as a new BSTR (the caller frees it, here 7-Zip does).
 BSTR toBstr(const QString& s)
 {
     const std::wstring w = s.toStdWString();
     return ::SysAllocString(w.c_str());
 }
 
+/// Where 7-Zip's library is looked for, in order: the file set in Preferences (then only that), the
+/// DIRMAESTRO_7Z_LIBRARY environment variable, next to the program, the installed 7-Zip (registry, Program
+/// Files) on Windows, the usual lib folders on Linux and macOS.
 QStringList candidates()
 {
     const QString custom = overrideFor(QStringLiteral("7zip"));
@@ -325,6 +350,8 @@ QStringList candidates()
     return out;
 }
 
+/// The 7-Zip library, loaded on first use (thread-safe); 7-Zip 23 or newer, or p7zip with its older object
+/// layout outside Windows. info.available tells whether it could be loaded.
 Lib* lib()
 {
     QMutexLocker l(&g_libMutex);
@@ -412,6 +439,7 @@ Z7_COM7F_IMF(InFile::Seek(Int64 offset, UInt32 origin, UInt64* newPos))
     return S_OK;
 }
 
+/// Answers 7-Zip's password question with askPassword: E_ABORT when cancelled; *asked tells a password was given.
 HRESULT passwordFor(const QString& archive, BSTR* password, bool* asked)
 {
     const auto pw = askPassword(archive);
@@ -452,6 +480,7 @@ Z7_COM7F_IMF(OutFile::Write(const void* data, UInt32 size, UInt32* processed))
     return S_OK;
 }
 
+/// Property id of item i of an open 7-Zip archive as text ("" when it has none). Example: propString(arc, i, kpidPath)
 QString propString(IInArchive* a, UInt32 i, PROPID id)
 {
     PROPVARIANT v;
@@ -462,6 +491,7 @@ QString propString(IInArchive* a, UInt32 i, PROPID id)
     return s;
 }
 
+/// Property id of item i as a flag (false when it has none). Example: propBool(arc, i, kpidIsDir)
 bool propBool(IInArchive* a, UInt32 i, PROPID id)
 {
     PROPVARIANT v;
@@ -472,6 +502,7 @@ bool propBool(IInArchive* a, UInt32 i, PROPID id)
     return b;
 }
 
+/// Property id of item i as a number; *has tells whether it has one. Example: propNumber(arc, i, kpidSize)
 quint64 propNumber(IInArchive* a, UInt32 i, PROPID id, bool* has = nullptr)
 {
     PROPVARIANT v;
@@ -494,6 +525,7 @@ quint64 propNumber(IInArchive* a, UInt32 i, PROPID id, bool* has = nullptr)
     return n;
 }
 
+/// Property id of item i as a date and time (invalid when it has none). Example: propTime(arc, i, kpidMTime)
 QDateTime propTime(IInArchive* a, UInt32 i, PROPID id)
 {
     PROPVARIANT v;
@@ -505,7 +537,7 @@ QDateTime propTime(IInArchive* a, UInt32 i, PROPID id)
     return t;
 }
 
-// Opens `file` with the handler that accepts it; formats whose extension fits are tried first.
+/// Opens `file` with the handler that accepts it; formats whose extension fits are tried first.
 CMyComPtr<IInArchive> openArchive(const QString& file, const QString& passwordKey, QString* formatName, QString* err)
 {
     Lib* l = lib();
@@ -644,12 +676,15 @@ Z7_COM7F_IMF(ExtractCallback::SetOperationResult(Int32 result))
     return S_OK;
 }
 
+/// The 7-Zip formats that only wrap one other file (gzip, xz, zstd, ...): a .tar.gz shows the tar inside.
 const QSet<QString>& wrappers()
 {
     static const QSet<QString> w{"gzip", "bzip2", "xz", "zstd", "lzma", "lzma86", "z", "lz", "lz4", "lizard", "brotli"};
     return w;
 }
 
+/// The cache file the inner .tar of a wrapped archive is unpacked to, named by the archive's path, size and
+/// date (so a changed archive gets a new one). Cache files older than a day are removed on the way.
 QString cacheFileFor(const QString& archive, const QFileInfo& fi)
 {
     const QByteArray key = (archive + '|' + QString::number(fi.size()) + '|' + QString::number(fi.lastModified().toMSecsSinceEpoch())).toUtf8();
@@ -664,14 +699,18 @@ QString cacheFileFor(const QString& archive, const QFileInfo& fi)
 
 } // namespace
 
+/// 7-Zip's state: loaded or not, version, path, why not.
 Library info() { return lib()->loaded.info; }
 
+/// Forgets the loaded 7-Zip (its path changed): the next use loads it again; the old one stays in memory.
 void reset()
 {
     QMutexLocker l(&g_libMutex);
     g_lib = nullptr;   // the old one stays loaded: objects it made may still be in use
 }
 
+/// Reads the item list of archive with 7-Zip into idx; a .tar.gz (and the like) is unpacked once into the
+/// cache and its tar is listed instead. False and *err when it can't be opened (password cancelled, damaged).
 bool build(const QString& archive, Index& idx, QString* err)
 {
     const QFileInfo fi(archive);
@@ -735,6 +774,8 @@ bool build(const QString& archive, Index& idx, QString* err)
     return true;
 }
 
+/// Writes the items of targets (item number -> target file) with 7-Zip; progress gets the bytes written and
+/// returning false cancels. Returns the errors (empty = all fine); a half-written file is removed.
 QStringList extract(const Index& idx, const QString& archive, const QHash<int, QString>& targets,
                     const std::function<bool(qint64)>& progress)
 {
@@ -767,6 +808,7 @@ QStringList extract(const Index& idx, const QString& archive, const QHash<int, Q
 
 namespace Archive {
 namespace SevenZip {
+/// Built without the 7-Zip headers: 7-Zip is reported as not available (build, extract fail with that reason).
 Library info()
 {
     Library l;
@@ -887,6 +929,9 @@ struct Lib {
 QMutex g_libMutex;
 Lib* g_lib = nullptr;
 
+/// Where the UnRAR library is looked for, in order: the file set in Preferences (then only that), the
+/// DIRMAESTRO_UNRAR_LIBRARY environment variable, next to the program, Program Files/UnrarDLL on Windows,
+/// libunrar in the usual lib folders elsewhere, last the plain name (the system's search path).
 QStringList candidates()
 {
     const QString custom = overrideFor(QStringLiteral("unrar"));
@@ -922,6 +967,8 @@ QStringList candidates()
     return out;
 }
 
+/// The UnRAR library, loaded on first use (thread-safe), with its functions resolved; info.available tells
+/// whether it could be loaded.
 Lib* lib()
 {
     QMutexLocker l(&g_libMutex);
@@ -949,7 +996,7 @@ Lib* lib()
     return g_lib;
 }
 
-// State the library's callback works with
+/// State the library's callback works with
 struct Context {
     QString archive;
     std::function<bool(qint64)> progress;
@@ -957,6 +1004,8 @@ struct Context {
     bool cancelled = false;
 };
 
+/// UnRAR's callback while listing or extracting: reports progress (returning -1 cancels), answers the password
+/// question with askPassword, refuses missing volumes, allows large dictionaries. userData is the Context.
 int QL_RARAPI callback(unsigned msg, intptr_t userData, intptr_t p1, intptr_t p2)
 {
     auto* c = reinterpret_cast<Context*>(userData);
@@ -989,6 +1038,7 @@ int QL_RARAPI callback(unsigned msg, intptr_t userData, intptr_t p1, intptr_t p2
     }
 }
 
+/// The message for an UnRAR error code (translated); "wrong password" for a data error after a password was given.
 QString errorText(int code, const Context& c)
 {
     switch (code) {
@@ -1010,15 +1060,16 @@ QString errorText(int code, const Context& c)
     }
 }
 
+/// Whether code means the password was wrong (then it is forgotten, so the next try asks again).
 bool isPasswordError(int code, const Context& c)
 {
     return code == ERAR_BAD_PASSWORD || (c.passwordAsked && code == ERAR_BAD_DATA);
 }
 
 #ifndef _WIN32
-// UnRAR turns wide names into file names with the C library's multibyte functions. When the
-// locale is not UTF-8 (LANG unset, "C"), names like "für.txt" cannot be written, so the
-// calls run with a UTF-8 character set on this thread only.
+/// UnRAR turns wide names into file names with the C library's multibyte functions. When the
+/// locale is not UTF-8 (LANG unset, "C"), names like "für.txt" cannot be written, so the
+/// calls run with a UTF-8 character set on this thread only.
 struct Utf8Locale {
     locale_t loc = nullptr;
     locale_t old = nullptr;
@@ -1048,6 +1099,8 @@ struct Handle {
     ~Handle() { if (h) lib->close(h); }
 };
 
+/// Opens archive with UnRAR for listing (RAR_OM_LIST) or extracting (RAR_OM_EXTRACT) into handle, which closes
+/// it when it goes. False and *err ("<file>: <reason>") when it can't.
 bool open(Handle& handle, const QString& archive, unsigned mode, Context& ctx, QString* err)
 {
     Lib* l = lib();
@@ -1069,6 +1122,7 @@ bool open(Handle& handle, const QString& archive, unsigned mode, Context& ctx, Q
     return true;
 }
 
+/// The item's path from an UnRAR header: the wide name, else the 8-bit one.
 QString headerName(const HeaderDataEx& h)
 {
     QString s = QString::fromWCharArray(h.FileNameW, int(wcsnlen(h.FileNameW, 1024)));
@@ -1078,14 +1132,17 @@ QString headerName(const HeaderDataEx& h)
 
 } // namespace
 
+/// UnRAR's state: loaded or not, version, path, why not.
 Library info() { return lib()->loaded.info; }
 
+/// Forgets the loaded UnRAR (its path changed): the next use loads it again; the old one stays in memory.
 void reset()
 {
     QMutexLocker l(&g_libMutex);
     g_lib = nullptr;
 }
 
+/// Reads the item list of a RAR archive with UnRAR into idx. False and *err when it can't be read.
 bool build(const QString& archive, Index& idx, QString* err)
 {
     Context ctx;
@@ -1125,6 +1182,8 @@ bool build(const QString& archive, Index& idx, QString* err)
     return true;
 }
 
+/// Writes the items of targets (item number -> target file) with UnRAR, reading the archive once from start
+/// to the last item wanted (the others are skipped); progress gets the bytes written and returning false cancels. Returns the errors (empty = all fine).
 QStringList extract(const QString& archive, const QHash<int, QString>& targets, const std::function<bool(qint64)>& progress)
 {
     Context ctx;
@@ -1187,8 +1246,10 @@ QStringList extract(const QString& archive, const QHash<int, QString>& targets, 
 
 namespace Archive {
 
+/// The ids of all libraries known here: {"7zip", "unrar"}.
 QStringList libraryIds() { return {QStringLiteral("7zip"), QStringLiteral("unrar")}; }
 
+/// The library's name as shown (an unknown id as it is). Example: libraryName("7zip") == "7-Zip"
 QString libraryName(const QString& id)
 {
     if (id == QLatin1String("7zip")) return QStringLiteral("7-Zip");
@@ -1196,6 +1257,7 @@ QString libraryName(const QString& id)
     return id;
 }
 
+/// The library's state; loads it on first use. Example: if (library("7zip").available) ...
 Library library(const QString& id)
 {
     if (id == QLatin1String("7zip")) return SevenZip::info();
@@ -1207,12 +1269,15 @@ Library library(const QString& id)
     return l;
 }
 
+/// Whether any library can be used (else archives open in their default application).
 bool available()
 {
     for (const QString& id : libraryIds()) if (library(id).available) return true;
     return false;
 }
 
+/// The file to load a library from (Preferences > Archives); "" = search the usual places.
+/// Changing it reloads the library on the next use. Example: setLibraryPath("7zip", "C:/Program Files/7-Zip/7z.dll")
 void setLibraryPath(const QString& id, const QString& path)
 {
     {
@@ -1225,8 +1290,10 @@ void setLibraryPath(const QString& id, const QString& path)
     clearCache();
 }
 
+/// The file set by setLibraryPath ("" = none set).
 QString libraryPathOverride(const QString& id) { return overrideFor(id); }
 
+/// The shipped mapping: rar and cbr -> "unrar", the other archive types (7z, zip, tar, iso, ...) -> "7zip".
 QMap<QString, QString> defaultHandlers()
 {
     QMap<QString, QString> m;
@@ -1238,6 +1305,8 @@ QMap<QString, QString> defaultHandlers()
     return m;
 }
 
+/// Sets the mapping (Preferences > Archives). Extensions are tidied ("*.ZIP", ".zip" -> "zip"); entries
+/// naming no known library are dropped. Example: setHandlers({{"zip", "7zip"}, {"rar", "unrar"}})
 void setHandlers(const QMap<QString, QString>& handlers)
 {
     QMap<QString, QString> clean;
@@ -1256,12 +1325,15 @@ void setHandlers(const QMap<QString, QString>& handlers)
     clearCache();   // another library may read them now
 }
 
+/// The mapping in use (the default one until setHandlers is called).
 QMap<QString, QString> handlers()
 {
     QMutexLocker l(&g_cfgMutex);
     return g_handlersSet ? g_handlers : defaultHandlers();
 }
 
+/// The library that reads this file, by its extension; "unrar" falls back to "7zip" when missing.
+/// "" = not an archive here (or no library). Example: handlerFor("C:/a/b.zip") == "7zip"
 QString handlerFor(const QString& archivePath)
 {
     const QString name = Vfs::fileName(archivePath).toLower();
@@ -1279,8 +1351,12 @@ QString handlerFor(const QString& archivePath)
     return {};
 }
 
+/// Whether the file can be entered like a folder (a library reads it). Example: isBrowsable("C:/a/b.zip")
 bool isBrowsable(const QString& filePath) { return !handlerFor(filePath).isEmpty(); }
 
+/// Splits path = archive file [+ "/" + folder inside] into its two parts (either pointer may be null).
+/// False for ordinary paths, sftp:// URLs, and when no library reads the file. Checks the disk.
+/// Example: split("C:/a/b.zip/docs", &a, &i) -> a == "C:/a/b.zip", i == "docs"
 bool split(const QString& path, QString* archive, QString* inner)
 {
     if (path.isEmpty() || Remote::isRemote(path)) return false;
@@ -1303,10 +1379,14 @@ bool split(const QString& path, QString* archive, QString* inner)
     return false;
 }
 
+/// Whether path is an archive file or inside one. Example: isInside("C:/a/b.zip/docs") is true
 bool isInside(const QString& path) { return split(path, nullptr, nullptr); }
 
 namespace {
 
+/// The item list of archive: from the cache while its size, date and library are unchanged, else read by its
+/// library (12 archives are kept). nullptr and *err when it is no archive here or can't be read.
+/// Used by list and items.
 std::shared_ptr<Index> buildIndex(const QString& archive, QString* err)
 {
     const QFileInfo fi(archive);
@@ -1341,6 +1421,7 @@ std::shared_ptr<Index> buildIndex(const QString& archive, QString* err)
     return idx;
 }
 
+/// An archive item as a row of a folder listing (name, folder or not, size, date, permissions).
 Remote::Entry toEntry(const Node& n)
 {
     Remote::Entry e;
@@ -1354,6 +1435,9 @@ Remote::Entry toEntry(const Node& n)
 
 } // namespace
 
+/// The items of one folder inside the archive (innerDir "" = its top). False and *err when the archive
+/// can't be read or innerDir is no folder in it. Used to show the folder (RemoteModel), path bar and completion.
+/// Example: QList<Remote::Entry> e; QString err; list("C:/a/b.zip", "docs", &e, &err)
 bool list(const QString& archive, const QString& innerDir, QList<Remote::Entry>* out, QString* err)
 {
     auto idx = buildIndex(archive, err);
@@ -1373,6 +1457,8 @@ bool list(const QString& archive, const QString& innerDir, QList<Remote::Entry>*
     return true;
 }
 
+/// The item inner and everything below it (inner "" = the whole archive). False and *err when the
+/// archive can't be read or inner is not in it. Used for copying out (jobs, dragging), sizes and conflicts.
 bool items(const QString& archive, const QString& inner, QList<Item>* out, QString* err)
 {
     auto idx = buildIndex(archive, err);
@@ -1398,6 +1484,8 @@ bool items(const QString& archive, const QString& inner, QList<Item>* out, QStri
     return true;
 }
 
+/// Writes the items (index -> target file) and reports the bytes written; progress returning
+/// false cancels. Returns the errors (empty = all fine).
 QStringList extract(const QString& archive, const QHash<int, QString>& targets, const std::function<bool(qint64)>& progress)
 {
     QString err;
@@ -1411,6 +1499,7 @@ QStringList extract(const QString& archive, const QHash<int, QString>& targets, 
                                                    : SevenZip::extract(*idx, archive, real, progress);
 }
 
+/// The archive changed on disk: its cached contents are dropped, it is read again next time.
 void forget(const QString& archive)
 {
     QMutexLocker l(&g_cacheMutex);
@@ -1418,12 +1507,14 @@ void forget(const QString& archive)
     g_cacheOrder.removeAll(archive);
 }
 
+/// Forgets the archive passwords typed in (kept in memory only, until Directory Maestro quits).
 void forgetPasswords()
 {
     QMutexLocker l(&g_pwMutex);
     g_passwords.clear();
 }
 
+/// The message shown when something tries to change an archive: "Archives are read-only ...".
 QString readOnlyMessage()
 {
     return QCoreApplication::translate("Archive", "Archives are read-only in Directory Maestro. Copy the items out of the archive to change them.");

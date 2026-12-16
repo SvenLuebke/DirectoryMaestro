@@ -333,14 +333,17 @@ void CmdRun::CLI(Window* l, Args a)
     l->runCommand(id, args);
 }
 
-// Clipboard COPY / CUT / PASTE / COPYNAMES[=path|name] / SET=text
+// Clipboard COPY / CUT / PASTE / COPYNAMES[=nopaths] / SET=text
+// COPYNAMES: the selected items' names with their paths, one per line (in find results too: each with its
+// own folder); COPYNAMES=nopaths (or =name, =names, =nopath): the names alone.
 void CmdRun::Clipboard(Window* l, Args a)
 {
     if (flag(a, "copy")) { l->runCommand(Cmd::EditCopyFiles, {}); return; }
     if (flag(a, "cut")) { l->runCommand(Cmd::EditCutFiles, {}); return; }
     if (a.contains("set")) { QApplication::clipboard()->setText(str(a, "set")); return; }
     if (a.contains("copynames")) {
-        const bool names = str(a, "copynames").toLower() == "name" || str(a, "copynames").toLower() == "nopaths";
+        static const QStringList bare{"nopaths", "nopath", "name", "names"};
+        const bool names = bare.contains(str(a, "copynames"), Qt::CaseInsensitive);
         QStringList out;
         for (const QString& s : selection(l)) out << (names ? Vfs::fileName(s) : FilePane::displayPath(s));
         QApplication::clipboard()->setText(out.join('\n'));
