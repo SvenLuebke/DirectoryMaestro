@@ -38,11 +38,14 @@ QList<QPair<QString, QList<QPair<QString, QString>>>> catalogue();
 // {bg} bar graph (options {bg:w=80,c1=#3080d0,c2=#d03030,warn=90}), {pad:N} (section N % of the
 // total width), {rpad} (section takes the remaining width; {rpad:N} N % of it), {width:N} (N pixels),
 // {h!} hide the section when a value in it is zero/empty, {h?} hide it when it is not.
+class QStatusBar;
+
 class StatusBarWidget : public QWidget
 {
     Q_OBJECT
 public:
     explicit StatusBarWidget(QWidget* parent = nullptr);
+    static QStatusBar* makeBar(QWidget* parent, StatusBarWidget** sections);
     void setDefinition(const QString& definition);
     QString definition() const { return m_definition; }
     void setInfo(const StatusInfo& info);

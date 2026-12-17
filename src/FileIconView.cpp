@@ -1,5 +1,6 @@
 #include "FileIconView.h"
 #include <QScrollBar>
+#include "FadingScrollBar.h"
 #include "DragImage.h"
 #include "FileView.h"
 #include "Thumbnails.h"
@@ -15,6 +16,7 @@ FileIconView::FileIconView(QWidget* parent)
     : QListView(parent), m_thumbs(new Thumbnailer(this))
 {
     setObjectName("fileIconView");
+    FadingScrollBar::install(this);
     setSelectionMode(QAbstractItemView::ExtendedSelection);
     setSelectionBehavior(QAbstractItemView::SelectRows);   // whole rows, like the detail list (selectedRows())
     setSelectionRectVisible(true);     // drag from free space: rectangle selection

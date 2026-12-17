@@ -5,6 +5,10 @@
 #include "CommandRegistry.h"
 #include "DisplayConfig.h"
 #include "FilePane.h"
+#include "FindPanel.h"
+#include "FindResults.h"
+
+#include <algorithm>
 #include "FolderTreeWindow.h"
 #include "FolderTab.h"
 #include "Window.h"
@@ -19,6 +23,7 @@
 #include <QFont>
 #include <QFile>
 #include <QFormLayout>
+#include <QHash>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QJsonArray>
@@ -165,6 +170,21 @@ bool rename(const QString& from, const QString& to)
     return !wasCurrent || ToolbarBuilder::setCurrentLayout(t);
 }
 
+// A pane's view as layouts keep it, for the window and for each tab: the "view" of its display settings
+// (the mode, the thumbnail size, the font size, ...). applyView takes it back.
+static QJsonValue viewOf(const FilePane* p) { return p->display().toJson().value("view"); }
+
+// Gives a pane the view viewOf took: its mode, thumbnail size and font size (what the entry has; layouts
+// of earlier versions have no "fontSize", and tabs saved shortly before only a mode, as a string).
+static void applyView(FilePane* p, const QJsonValue& view)
+{
+    const QJsonObject v = view.isString() ? QJsonObject{{"mode", view}} : view.toObject();
+    const DisplayConfig c = DisplayConfig::fromJson(QJsonObject{{"view", v}});
+    if (v.contains("thumbnailSize")) p->setThumbnailSize(c.thumbnailSize);
+    if (v.contains("fontSize")) p->setFontSize(c.fontSize);
+    if (v.contains("mode")) p->setViewMode(c.viewMode);
+}
+
 QJsonObject capture(Window* l, bool withTabs)
 {
     QJsonObject o;
@@ -187,9 +207,10 @@ QJsonObject capture(Window* l, bool withTabs)
         o["columns"] = d.value("columns");
         o["sort"] = d.value("sort");
         o["foldersFirst"] = d.value("foldersFirst");
-        o["view"] = d.value("view");   // details / list / small icons / thumbnails + preview size
+        o["view"] = viewOf(p);   // details / list / small icons / thumbnails, thumbnail and font size
     }
     o["dual"] = l->isDual();
+    o["find"] = l->findPanel()->fields();   // what the find panel holds (open or not: in "state")
     if (withTabs) {
         // "tabs" = the left side, "rightTabs" = the right side (also when dual is off: they come back)
         for (int side = 0; side < 2; ++side) {
@@ -200,6 +221,13 @@ QJsonObject capture(Window* l, bool withTabs)
                 QJsonObject tab{{"path", QDir::toNativeSeparators(t->pane()->path())}};
                 if (!t->label().isEmpty()) tab["label"] = t->label();
                 if (t->isLocked()) tab["locked"] = true;
+                tab["view"] = viewOf(t->pane());   // its own view and zoom
+                if (const int row = t->pane()->currentRow(); row >= 0) tab["current"] = row;   // the focused item
+                int offset = 0;   // where the list is scrolled to: the item at its start, the pixels into it
+                if (const int top = t->pane()->topRow(&offset); top > 0 || offset > 0) {
+                    tab["top"] = top;
+                    if (offset > 0) tab["topOffset"] = offset;
+                }
                 tabs << tab;
             }
             o[side == 0 ? "tabs" : "rightTabs"] = tabs;
@@ -250,17 +278,30 @@ void apply(Window* l, const QJsonObject& o)
     applyConfig(o);   // first: the toolbars must exist before the window state places them
 
     // folders first, so the columns below reach the new tabs too
+    QHash<FolderTab*, QJsonObject> tabEntries;
     const QJsonArray tabs = o.value("tabs").toArray();
     if (!tabs.isEmpty()) {
         QJsonArray right = o.value("rightTabs").toArray();
         bool dual = o.value("dual").toBool();
         const QList<FolderTab*> old = l->allTabs();
-        auto add = [l](const QJsonObject& t, const QString& key, int side) {
+        QList<FolderTab*> made[2];   // per side, in the layout's order; nullptr: left out
+        auto add = [l, &tabEntries, &made](const QJsonObject& t, const QString& key, int side) {
             const QString path = QDir::fromNativeSeparators(t.value(key).toString());
-            l->newTab(QFileInfo(path).isDir() ? path : QDir::homePath(), side);
-            if (FolderTab* ft = l->currentTab(side)) {
+            FolderTab* ft = nullptr;
+            if (FindResults::isResults(path)) {   // find results: while they are kept (else left out)
+                if (FindResults::exists(path)) {
+                    l->newTab(path, side);
+                    ft = l->currentTab(side);
+                }
+            } else {
+                l->newTab(QFileInfo(path).isDir() ? path : QDir::homePath(), side);
+                ft = l->currentTab(side);
+            }
+            made[side] << ft;
+            if (ft) {
                 ft->setLabel(t.value("label").toString());
                 ft->setLocked(t.value("locked").toBool());
+                tabEntries.insert(ft, t);   // its view and focused item: below, after the window's view
             }
         };
         for (const QJsonValue& v : tabs) {
@@ -272,15 +313,23 @@ void apply(Window* l, const QJsonObject& o)
             }
         }
         for (const QJsonValue& v : right) add(v.toObject(), "path", 1);
+        if (std::none_of(made[0].cbegin(), made[0].cend(), [](const FolderTab* t) { return t != nullptr; }))
+            l->newTab(QDir::homePath(), 0);   // every tab of the left side was left out: one tab is always there
         for (FolderTab* t : old) {   // the tabs that were open before
             const int side = l->sideOf(t);
             if (side < 0) continue;
             l->tabs(side)->removeTab(l->tabs(side)->indexOf(t));
             t->deleteLater();
         }
-        l->tabs(0)->setCurrentIndex(qBound(0, o.value("currentTab").toInt(), l->tabs(0)->count() - 1));
+        // the saved current tab; when it was left out, the nearest one before it
+        auto current = [l, &made](int side, int want) {
+            for (int i = qMin(want, int(made[side].size()) - 1); i >= 0; --i)
+                if (FolderTab* t = made[side].at(i)) return l->tabs(side)->indexOf(t);
+            return 0;
+        };
+        l->tabs(0)->setCurrentIndex(current(0, o.value("currentTab").toInt()));
         if (l->tabs(1)->count() > 0)
-            l->tabs(1)->setCurrentIndex(qBound(0, o.value("currentRightTab").toInt(), l->tabs(1)->count() - 1));
+            l->tabs(1)->setCurrentIndex(current(1, o.value("currentRightTab").toInt()));
         l->setDual(dual);
         l->setActiveSide(o.value("activeSide").toInt());
     } else if (o.contains("dual")) {
@@ -291,7 +340,7 @@ void apply(Window* l, const QJsonObject& o)
     const bool tree = o.value("folderTree").toBool();
     if (tree) FolderTreeWindow::attachTo(l);
     // toolbars
-    if (o.contains("state")) l->restoreState(QByteArray::fromBase64(o.value("state").toString().toLatin1()));
+    if (o.contains("state")) l->restoreWindowState(QByteArray::fromBase64(o.value("state").toString().toLatin1()));
     if (tree) FolderTreeWindow::instance()->show();
     else if (o.contains("folderTree") && FolderTreeWindow::instance() && FolderTreeWindow::instance()->parentWidget() == l)
         FolderTreeWindow::instance()->close();   // older layouts (no entry): as it is
@@ -311,13 +360,13 @@ void apply(Window* l, const QJsonObject& o)
             for (auto it = cols.begin(); it != cols.end(); ++it) d[it.key()] = it.value();
             p->applyDisplay(DisplayConfig::fromJson(d));
         }
-        if (o.contains("view")) {
-            const DisplayConfig v = DisplayConfig::fromJson(QJsonObject{{"view", o.value("view")}});
-            p->setThumbnailSize(v.thumbnailSize);
-            if (o.value("view").toObject().contains("fontSize")) p->setFontSize(v.fontSize);   // older layouts: as it is
-            p->setViewMode(v.viewMode);
-        }
+        applyView(p, o.value("view"));   // the window's, for layouts without folders and older ones
+        const QJsonObject entry = tabEntries.value(t);
+        applyView(p, entry.value("view"));   // the tab's own wins
+        if (entry.contains("current") || entry.contains("top"))
+            p->selectRow(entry.value("current").toInt(-1), entry.value("top").toInt(-1), entry.value("topOffset").toInt());
     }
+    if (o.contains("find")) l->findPanel()->setFields(o.value("find").toObject());
 
     // the window last: panes, toolbars and columns set the window's minimum size, and a window
     // sized before they change can end up wider (or taller) than the layout says

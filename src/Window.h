@@ -1,4 +1,6 @@
 #pragma once
+#include <QHash>
+#include <QJsonObject>
 #include <QElapsedTimer>
 #include <QList>
 #include <QMainWindow>
@@ -52,6 +54,11 @@ public:
     int activeSide() const { return m_activeSide; }
     void setActiveSide(int side);
     int sideOf(const FolderTab* t) const;
+    void folderToOther();
+    void swapPanes();
+    bool syncNavigation() const { return m_syncNav; }
+    void setSyncNavigation(bool on);
+    void setPathBars(const QList<QJsonObject>& bars);
     QList<FolderTab*> allTabs() const;
     Role role() const;
     void markActive();
@@ -105,6 +112,7 @@ public:
     void claimShortcut(QAction* a, const QString& sequence);
     void registerConfigToolbar(QToolBar* tb) { m_configBars << tb; }
     void applyToolbarLock();
+    bool restoreWindowState(const QByteArray& state);
     void updateWindowTitle();
     void updateAdminNote();
     void registerDriveBar(QToolBar* tb) { m_driveBars << tb; }
@@ -120,6 +128,7 @@ protected:
     void mousePressEvent(QMouseEvent* e) override;
 
 private:
+    void setDockCorners();
     Window();
     ~Window() override;
     void updateStatus();
@@ -133,6 +142,9 @@ private:
     void requestFreeSpace(int side, const QString& path);
     void updateSideStatus(int side);
     void showSide1(bool on);
+    void placePathActions(FolderTab* t, int side);
+    void updatePathActions(const DisplayConfig* cfg = nullptr);
+    void followOtherSide(FolderTab* t, const QString& path);
     static void updateAllRoles();
 
     static QList<Window*> s_all;   ///< every open window
@@ -171,6 +183,12 @@ private:
     QList<QPointer<QToolBar>> m_driveBars;
     class QLabel* m_adminLabel = nullptr;
     class QToolButton* m_adminEnd = nullptr;
+    bool m_adminShown = false;   // the two above are in the left status bar (only while administrator mode is on)
     QList<QAction*> m_actions;
+    QList<QJsonObject> m_pathBars;                // the bars beside every path field ("area": "path"; setPathBars)
+    bool m_syncNav = false;                       // synchronized navigation (layout.syncNavigation)
+    bool m_pathButtonsInner = false;              // DisplayConfig::pathButtonsInner, as last applied
+    QHash<const FolderTab*, QString> m_seenPath;  // each tab's last folder: what a change is compared with
+    QHash<const FolderTab*, QString> m_syncExpect;   // where the window itself sent a tab: not followed back
     QSet<QString> m_usedShortcuts;
 };

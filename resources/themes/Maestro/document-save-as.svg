@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Save As: a disk with a pencil -->
+  <path d="M1.5 3 Q1.5 1.5 3 1.5 H15.5 L18.5 4.5 V17 Q18.5 18.5 17 18.5 H3 Q1.5 18.5 1.5 17Z" fill="#1683ED" stroke="#24456B" stroke-linejoin="round"/>
+  <rect x="6" y="1.5" width="8.1" height="5.4" fill="#FFFFFF" stroke="#24456B"/>
+  <rect x="10.72" y="3" width="1.8" height="2.4" fill="#24456B"/>
+  <rect x="4.74" y="10.86" width="11.52" height="7.64" fill="#FFFFFF" stroke="#24456B"/>
+  <rect x="6.74" y="13.36" width="7.52" height="1" fill="#AAB8C9"/>
+  <rect x="6.74" y="15.86" width="5.52" height="1" fill="#AAB8C9"/>
+  <g transform="translate(17 17) rotate(-45)">
+    <path d="M-6 0 L-2.5 -2 V2Z" fill="#FFFFFF" stroke="#24456B" stroke-linejoin="round"/>
+    <path d="M-6 0 L-4.6 -0.8 V0.8Z" fill="#24456B"/>
+    <rect x="-2.5" y="-2" width="6" height="4" fill="#1683ED" stroke="#24456B"/>
+    <rect x="3.5" y="-2" width="2.5" height="4" rx="0.8" fill="#AAB8C9" stroke="#24456B"/>
+  </g>
+</svg>

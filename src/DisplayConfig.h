@@ -36,6 +36,8 @@ struct DisplayConfig
     };
 
     QList<ColumnSpec> columns;          // visible columns, in display order (Name is always included)
+    QList<ColumnSpec> resultsColumns;   // the same for find results; empty: columns with Location second
+    static QList<ColumnSpec> resultsColumnsOf(const QList<ColumnSpec>& folder, const QList<ColumnSpec>& results);
     QString sortColumn = "name";
     bool sortDescending = false;
     bool foldersFirst = true;
@@ -127,7 +129,7 @@ struct DisplayConfig
     bool trayKeepRunning = false;
     // Rename (F2): in the file display itself or in a dialog, and what is selected at first:
     // "name" = without the extension, "all" = the whole name (InlineRename.h).
-    QString iconTheme;                  // "" = system icons; else a folder of Icons::themes() (Icons.h)
+    QString iconTheme = QStringLiteral("Maestro");   // "" = system icons; else a theme of Icons::themes() (Icons.h)
     bool renameInPlace = true;
     bool renameOnClick = true;          // a click on the selected item's name (after a pause) renames it
     // Jobs window: how many jobs it lists at most; file action log: how many entries are kept (FileLog.h)
@@ -136,6 +138,7 @@ struct DisplayConfig
     QList<int> adminDurations{5, 15, 30, 60};   // Administrator Mode: minutes offered
     int undoSteps = 30;                 // Edit > Undo: file actions kept (0 = no undo)
     bool undoTrashOverwritten = false;  // overwritten files go to the trash first, so Undo brings them back
+    int findResultsKept = 10;           // find results kept in files for after a restart (0 = none)
     QString renameSelect = QStringLiteral("name");
     // Path aliases (name -> folder) for the path field: Preferences > General > Path Aliases (PathEdit.h)
     // An alias switched off ("disabled": true) stays in the list, but the path field does not know it.
@@ -156,6 +159,7 @@ struct DisplayConfig
     // Preferences > File Displays > Dual Pane: the path field of the active (SOURCE) side and of the
     // others; "" = from the system colours (highlight / a tint of it, a gray border)
     QString pathActiveBorder, pathActiveBack, pathInactiveBorder, pathInactiveBack;
+    bool pathButtonsInner = false;      // the right side's buttons beside the path: left of it (towards the left pane)
     void applyGlobal() const;           // hands archives, the drag picture and rename to their (application-wide) owners
     static bool expert();               // the expert mode in use (set by applyGlobal)
     static void setExpert(bool on);     // applyGlobal; tests

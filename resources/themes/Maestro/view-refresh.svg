@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Refresh: a circular arrow -->
+  <path d="M17.73 7.98 A7 7 0 1 1 12.61 5.03" fill="none" stroke="#24456B" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M16.79 5.39 L11.7 8.56 L12.33 1.39Z" fill="#24456B" stroke="#24456B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M17.73 7.98 A7 7 0 1 1 12.61 5.03" fill="none" stroke="#1683ED" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M16.79 5.39 L11.7 8.56 L12.33 1.39Z" fill="#1683ED"/>
+</svg>

@@ -912,6 +912,26 @@ void CmdRun::LayoutToggleDual(Window* l, Args)
     l->setDual(!l->isDual());
 }
 
+/// layout.folderToOther: dual layout on, and the other side's current tab goes to the SOURCE pane's folder
+/// (from the left pane to the right one, from the right one to the left).
+void CmdRun::LayoutFolderToOther(Window* l, Args)
+{
+    l->folderToOther();
+}
+
+/// layout.swapPanes: the two sides' current tabs exchange their folders (dual layout only).
+void CmdRun::LayoutSwapPanes(Window* l, Args)
+{
+    l->swapPanes();
+}
+
+/// layout.syncNavigation: synchronized navigation on or off ({"checked": true|false}; without it toggles).
+/// While on, a folder opened on one side is opened on the other one too (Window::followOtherSide).
+void CmdRun::LayoutSyncNavigation(Window* l, Args a)
+{
+    l->setSyncNavigation(a.contains("checked") ? a.value("checked").toBool() : !l->syncNavigation());
+}
+
 // --- navigation (always acts on the SOURCE pane) ---
 /// nav.up: the source pane goes to the folder above.
 void CmdRun::NavUp(Window* l, Args)

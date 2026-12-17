@@ -41,7 +41,7 @@ struct FileVals {
 QMutex g_mutex;                   // guards g_cache (the workers write into it)
 QHash<QString, FileVals> g_cache; // key(path) ->
 std::atomic<int> g_reads{0};
-constexpr int kMaxFiles = 50000;  // the cache starts over beyond this
+[[maybe_unused]] constexpr int kMaxFiles = 50000;  // the cache starts over beyond this (Windows only)
 
 QString key(const QString& path)
 {

@@ -255,7 +255,7 @@ QString ensureUserConfig()
     return settingsDir();
 }
 
-static constexpr int kConfigVersion = 41;      // raised for each change that saved configurations need too
+static constexpr int kConfigVersion = 47;      // raised for each change that saved configurations need too
 static constexpr int kMinConfigVersion = 35;   // older ones get the default toolbars (no step-by-step upgrade)
 
 /// Whether items, or a menu inside them, has an entry running cmd. Used by the migration steps.
@@ -593,6 +593,135 @@ static void openLocation(QJsonObject& cfg)
     cfg["contextMenus"] = menus;
 }
 
+/// Version 42: the built-in icon theme "Maestro" is the default. A saved configuration with no theme
+/// chosen ("" = system icons, the default until then) gets it too; one with a theme of its own keeps that.
+static void maestroIcons(QJsonObject& cfg)
+{
+    if (!cfg.contains("display")) return;   // not saved: the defaults have it
+    QJsonObject display = cfg.value("display").toObject();
+    QJsonObject icons = display.value("icons").toObject();
+    if (!icons.value("theme").toString().isEmpty()) return;
+    icons["theme"] = QStringLiteral("Maestro");
+    display["icons"] = icons;
+    cfg["display"] = display;
+}
+
+/// Version 43: Edit > Paste Clipboard as File, after Paste Files, locked (deleted only in Expert mode),
+/// with Ctrl+Shift+V unless that key is in use. Not twice; one already there keeps its key and gets the lock.
+static void pasteAsFile(QJsonObject& cfg)
+{
+    addToMenu(cfg, QStringLiteral("Edit"), QLatin1String(Cmd::EditPaste), QLatin1String(Cmd::EditPasteAsFile),
+              QLatin1String(Cmd::EditPaste));
+    forEachItem(cfg, [](QJsonObject& o) {
+        if (o.value("command").toString() != QLatin1String(Cmd::EditPasteAsFile)) return false;
+        o["locked"] = true;
+        return false;   // every one
+    });
+    setShortcutIfFree(cfg, QLatin1String(Cmd::EditPasteAsFile), QStringLiteral("Ctrl+Shift+V"));
+}
+
+/// Inserts item into the bar `barId` right after its first button running `after`, unless the bar has a
+/// button running item's command already. Nothing happens without such a bar or button (the person has
+/// arranged it differently). Used by migration steps. Example: addToBar(cfg, "buttons", Cmd::LayoutToggleDual, item)
+static void addToBar(QJsonObject& cfg, const QString& barId, const QString& after, const QJsonObject& item)
+{
+    QJsonArray bars = cfg.value("toolbars").toArray();
+    for (int b = 0; b < bars.size(); ++b) {
+        QJsonObject bar = bars[b].toObject();
+        if (bar.value("id").toString() != barId) continue;
+        QJsonArray items = bar.value("items").toArray();
+        int at = -1;
+        for (int i = 0; i < items.size(); ++i) {
+            const QString cmd = items[i].toObject().value("command").toString();
+            if (cmd == item.value("command").toString()) return;
+            if (at < 0 && cmd == after) at = i + 1;
+        }
+        if (at < 0) return;
+        items.insert(at, item);
+        bar["items"] = items;
+        bars[b] = bar;
+        cfg["toolbars"] = bars;
+        return;
+    }
+}
+
+/// Version 44: Window > Same Folder in the Other Pane, Swap Panes and Synchronized Navigation, after Dual Pane
+/// (each only once; the user's own arrangement is kept).
+static void paneActions(QJsonObject& cfg)
+{
+    QString after = QLatin1String(Cmd::LayoutDual);
+    for (const char* id : {Cmd::LayoutFolderToOther, Cmd::LayoutSwapPanes, Cmd::LayoutSyncNavigation}) {
+        addToMenu(cfg, QStringLiteral("Window"), QLatin1String(Cmd::LayoutDual), QLatin1String(id), after);
+        after = QLatin1String(id);
+    }
+}
+
+/// Version 45: Synchronized Navigation on the button bar, after Toggle Dual Pane (a bar without that button
+/// is left alone).
+static void syncButton(QJsonObject& cfg)
+{
+    addToBar(cfg, QStringLiteral("buttons"), QLatin1String(Cmd::LayoutToggleDual),
+             QJsonObject{{"command", QLatin1String(Cmd::LayoutSyncNavigation)}, {"showLabel", false}});
+}
+
+/// Version 46: the bar beside the path fields ("area": "path"), as shipped (toolbar_path.json), unless the
+/// configuration has a path bar already.
+static void pathToolbar(QJsonObject& cfg)
+{
+    QJsonArray bars = cfg.value("toolbars").toArray();
+    for (const QJsonValue& v : std::as_const(bars))
+        if (v.toObject().value("area").toString() == QLatin1String("path") || v.toObject().value("id").toString() == QLatin1String("path"))
+            return;
+    QJsonObject bar = UtilsJson::read(QStringLiteral(":/defaults/toolbar_path.json"));
+    if (bar.isEmpty()) return;
+    bar["area"] = QStringLiteral("path");
+    bar["visible"] = true;
+    bars << bar;
+    cfg["toolbars"] = bars;
+}
+
+/// Version 47: Home, Back, Forward, Up and Refresh move from the button bar to a bar of their own, "Navigation"
+/// (toolbar_navigation.json: a new top row, above the drive bar). Only when the button bar still starts with them
+/// as shipped (back, forward, up, home, refresh, separator) and no other bar has Back: a bar the user arranged
+/// stays as it is. The buttons keep their keys and settings; the new bar is shown when the button bar is.
+static void navigationBar(QJsonObject& cfg)
+{
+    static const char* const kNav[] = {Cmd::NavBack, Cmd::NavForward, Cmd::NavUp, Cmd::NavHome, Cmd::NavRefresh};
+    QJsonArray bars = cfg.value("toolbars").toArray();
+    int at = -1;
+    for (int i = 0; i < bars.size(); ++i) {
+        const QJsonObject b = bars.at(i).toObject();
+        if (b.value("id").toString() == QLatin1String("navigation")) return;
+        if (b.value("id").toString() == QLatin1String("buttons")) { at = i; continue; }
+        for (const QJsonValue& it : b.value("items").toArray())
+            if (it.toObject().value("command").toString() == QLatin1String(Cmd::NavBack)) return;
+    }
+    if (at < 0) return;
+    QJsonObject buttons = bars.at(at).toObject();
+    QJsonArray items = buttons.value("items").toArray();
+    if (items.size() < 5) return;
+    QHash<QString, QJsonObject> moved;
+    for (int i = 0; i < 5; ++i) {
+        const QJsonObject it = items.at(i).toObject();
+        if (it.value("command").toString() != QLatin1String(kNav[i]) || it.contains("type")) return;
+        moved.insert(it.value("command").toString(), it);
+    }
+    QJsonObject bar = UtilsJson::read(QStringLiteral(":/defaults/toolbar_navigation.json"));
+    if (bar.isEmpty()) return;
+    for (int i = 0; i < 5; ++i) items.removeFirst();
+    if (!items.isEmpty() && items.first().toObject().value("type").toString() == QLatin1String("separator")) items.removeFirst();
+    buttons["items"] = items;
+    bars[at] = buttons;
+    QJsonArray navItems;   // the shipped order, each button as the user had it
+    for (const QJsonValue& it : bar.value("items").toArray()) navItems << moved.value(it.toObject().value("command").toString(), it.toObject());
+    bar["items"] = navItems;
+    bar["area"] = QStringLiteral("top");
+    bar["break"] = true;
+    bar["visible"] = buttons.value("visible").toBool(true);
+    bars << bar;
+    cfg["toolbars"] = bars;
+}
+
 /// Brings a config written by an older version up to date (new menu entries, keys; one older than the
 /// oldest supported version gets the default toolbars). Returns true if it changed anything.
 /// Used by loadConfig.
@@ -616,6 +745,12 @@ bool migrateConfig(QJsonObject& cfg)
     if (version < 38) newFolderKeys(cfg);  // Ctrl+N: new folder (F7 too), Ctrl+Shift+N: new window
     if (version < 39) emptyRightMenu(cfg);  // right-click on empty space: the folder's menu
     if (version < 41) openLocation(cfg);    // find results: Open Location in the files' menus, locked
+    if (version < 42) maestroIcons(cfg);    // the built-in icon theme "Maestro" instead of the system icons
+    if (version < 43) pasteAsFile(cfg);     // Edit > Paste Clipboard as File (Ctrl+Shift+V), locked
+    if (version < 44) paneActions(cfg);     // Window > Same Folder in the Other Pane, Swap Panes, Synchronized Navigation
+    if (version < 45) syncButton(cfg);      // Synchronized Navigation on the button bar
+    if (version < 46) pathToolbar(cfg);     // the bar beside the path fields
+    if (version < 47) navigationBar(cfg);   // Back, Forward, Up, Home, Refresh: a bar of their own
     cfg["configVersion"] = kConfigVersion;
     return true;
 }
@@ -1075,28 +1210,55 @@ static void fillToolbar(QToolBar* tb, const QJsonArray& items, Window* l, const 
     }
 }
 
+/// One bar as its configuration o says: title, name (the bar's id), button style, icon size, background
+/// colour; movable (and floatable) or not. Its items come afterwards (fillToolbar). Used by build (the
+/// window's bars) and pathBar (the bar beside each path field). Example: makeBar(o, window, true)
+static QToolBar* makeBar(const QJsonObject& o, QWidget* parent, bool movable)
+{
+    const QString id = o.value("id").toString();
+    auto* tb = new QToolBar(uiText(o.value("title").toString(id)), parent);
+    tb->setObjectName(id);            // needed so saveState()/restoreState() can place it
+    tb->setMovable(movable);          // locked: no grip, no dragging, no undocking
+    tb->setFloatable(movable);
+    tb->setToolButtonStyle(styleFromString(o.value("style").toString("icon")));
+    const int sz = o.value("iconSize").toInt(22);
+    tb->setIconSize(QSize(sz, sz));
+    // an own background colour ("background"); button texts in black or white, whichever reads better on it
+    if (const QColor bg(o.value("background").toString()); bg.isValid()) {
+        const QColor text = bg.lightnessF() < 0.55 ? QColor(Qt::white) : QColor(Qt::black);
+        tb->setStyleSheet(QStringLiteral("QToolBar { background: %1; } QToolBar > QToolButton { color: %2; }")
+                              .arg(bg.name(), text.name()));
+    }
+    return tb;
+}
+
+/// The bar o ("area": "path") for one file display of window l, a child of parent (its pane): made like the
+/// window's own bars (makeBar, fillToolbar), never movable; "cfgVisible" says whether it is to be shown, which
+/// FilePane::setPathBars does (never shown before it has a parent: it would open as a window of its own for a
+/// moment). Every pane gets one of its own (Window::placePathActions); the window keeps no list of them.
+QToolBar* pathBar(const QJsonObject& o, Window* l, QWidget* parent)
+{
+    QToolBar* tb = makeBar(o, parent, false);
+    tb->hide();
+    fillToolbar(tb, o.value("items").toArray(), l, o.value("id").toString());
+    tb->setProperty("cfgVisible", o.value("visible").toBool(true));
+    return tb;
+}
+
 /// Creates the window's toolbars from loadConfig(): buttons, menus, drive buttons; keys are claimed in order.
+/// Bars with "area": "path" are not the window's: it gets their configuration and puts one beside every path
+/// field (Window::setPathBars).
 void build(Window* l)
 {
     const QJsonObject cfg = loadConfig();
     const bool locked = cfg.value("display").toObject().value("lockToolbars").toBool(true);
+    QList<QJsonObject> pathBars;
     for (const QJsonValue& v : cfg.value("toolbars").toArray()) {
         const QJsonObject o = v.toObject();
         if (!platformMatches(o)) continue;
+        if (o.value("area").toString() == QLatin1String("path")) { pathBars << o; continue; }
         const QString id = o.value("id").toString();
-        auto* tb = new QToolBar(uiText(o.value("title").toString(id)), l);
-        tb->setObjectName(id);            // needed so saveState()/restoreState() can place it
-        tb->setMovable(!locked);          // locked: no grip, no dragging, no undocking
-        tb->setFloatable(!locked);
-        tb->setToolButtonStyle(styleFromString(o.value("style").toString("icon")));
-        const int sz = o.value("iconSize").toInt(22);
-        tb->setIconSize(QSize(sz, sz));
-        // an own background colour ("background"); button texts in black or white, whichever reads better on it
-        if (const QColor bg(o.value("background").toString()); bg.isValid()) {
-            const QColor text = bg.lightnessF() < 0.55 ? QColor(Qt::white) : QColor(Qt::black);
-            tb->setStyleSheet(QStringLiteral("QToolBar { background: %1; } QToolBar > QToolButton { color: %2; }")
-                                  .arg(bg.name(), text.name()));
-        }
+        QToolBar* tb = makeBar(o, l, !locked);
 
         const QString area = o.value("area").toString("top");
         const Qt::ToolBarArea a = area == "left" ? Qt::LeftToolBarArea
@@ -1123,6 +1285,7 @@ void build(Window* l)
             setToolbarVisible(id, on);
         });
     }
+    l->setPathBars(pathBars);
     // keys without a button (Customize Toolbars > Shortcuts): actions of the window's own; when a button
     // has the same key, the button wins (it was claimed first)
     for (const QJsonValue& v : cfg.value("hotkeys").toArray()) {

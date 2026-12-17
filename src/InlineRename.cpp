@@ -66,9 +66,17 @@ void RenameDelegate::setModelData(QWidget* editor, QAbstractItemModel*, const QM
     if (onRename) onRename(index, name);
 }
 
+/// The room right of a right-aligned value (Size and the other number columns): about one character, so that
+/// it does not run into a left-aligned column beside it (Modified). 0 for the other cells.
+int RenameDelegate::rightPad(const QStyleOptionViewItem& option, const QModelIndex& index)
+{
+    return (index.data(Qt::TextAlignmentRole).toInt() & Qt::AlignRight) ? option.fontMetrics.averageCharWidth() : 0;
+}
+
 QSize RenameDelegate::sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const
 {
     QSize s = QStyledItemDelegate::sizeHint(option, index);
+    s.rwidth() += rightPad(option, index);   // a column fitted to its contents keeps the room
     if (rowSpacing >= 0) {
         QStyleOptionViewItem opt = option;
         initStyleOption(&opt, index);
@@ -91,8 +99,11 @@ void RenameDelegate::updateEditorGeometry(QWidget* editor, const QStyleOptionVie
 
 void RenameDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const
 {
-    if (margin > 0 && index.column() == 0) {
-        // the selection still fills the whole cell; icon and name start `margin` further right
+    const int left = margin > 0 && index.column() == 0 ? margin : 0;
+    const int right = rightPad(option, index);
+    if (left > 0 || right > 0) {
+        // the selection still fills the whole cell; icon and name start `margin` further right, a right-aligned
+        // value ends rightPad before the cell's end
         QStyleOptionViewItem bg = option;
         initStyleOption(&bg, index);
         bg.text.clear();
@@ -101,7 +112,7 @@ void RenameDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option
         const QWidget* w = option.widget;
         (w ? w->style() : QApplication::style())->drawControl(QStyle::CE_ItemViewItem, &bg, painter, w);
         QStyleOptionViewItem shifted = option;
-        shifted.rect.adjust(margin, 0, 0, 0);
+        shifted.rect.adjust(left, 0, -right, 0);
         shifted.state &= ~QStyle::State_HasFocus;
         paintItem(painter, shifted, index, true);
         return;

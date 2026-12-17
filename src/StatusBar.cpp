@@ -1,5 +1,6 @@
 #include "StatusBar.h"
 #include "Icons.h"
+#include "FadingScrollBar.h"
 
 #include <QApplication>
 #include <QColor>
@@ -10,6 +11,7 @@
 #include <QLocale>
 #include <QPainter>
 #include <QRegularExpression>
+#include <QStatusBar>
 #include <QStyle>
 
 
@@ -272,9 +274,28 @@ StatusBarWidget::StatusBarWidget(QWidget* parent)
 {
     setObjectName("statusSections");
     auto* lay = new QHBoxLayout(this);
-    lay->setContentsMargins(2, 0, 2, 0);
+    // on the right as far in as the file list's scrollbar: the last section ends where the list's text ends
+    lay->setContentsMargins(2, 0, FadingScrollBar::kExtent + 2, 0);
     lay->setSpacing(6);
     setDefinition(StatusCodes::defaultDefinition());
+}
+
+/// A window side's status bar: a flat QStatusBar (no size grip, no frames around its items) that holds a
+/// StatusBarWidget taking all its width, returned in `*sections`. The window's sides and the preview in
+/// Preferences > Status Bar are made here, so they look the same.
+/// Example: `StatusBarWidget* sec; QStatusBar* bar = StatusBarWidget::makeBar(column, &sec);`
+QStatusBar* StatusBarWidget::makeBar(QWidget* parent, StatusBarWidget** sections)
+{
+    auto* bar = new QStatusBar(parent);
+    bar->setSizeGripEnabled(false);
+    bar->setStyleSheet("QStatusBar::item{border:none;}");
+    auto* sec = new StatusBarWidget(bar);
+    // a side may get narrow: the status bar must not set its minimum width (what does not fit is cut off)
+    sec->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    sec->setMinimumWidth(0);
+    bar->addWidget(sec, 1);
+    *sections = sec;
+    return bar;
 }
 
 void StatusBarWidget::setDefinition(const QString& definition)
@@ -299,16 +320,24 @@ void StatusBarWidget::rebuild()
 
     bool anyRpad = false;
     for (const QString& rawLine : m_definition.split('\n')) {
-        const QString line = rawLine.trimmed();
-        if (line.isEmpty()) continue;
+        const QString line = rawLine;   // blanks at its ends are kept: they move the section's contents
+        if (line.trimmed().isEmpty()) continue;
         Section sec;
         sec.box = new QWidget(this);
         auto* row = new QHBoxLayout(sec.box);
         row->setContentsMargins(0, 0, 0, 0);
         row->setSpacing(3);
         QString text;
-        auto flushText = [&] {
-            if (text.trimmed().isEmpty()) { text.clear(); return; }
+        // only blanks: at the start or end of the line they keep their width ("{df} {bg}   " moves the bar to
+        // the left); between two pieces one blank is the usual gap and each further one adds its width
+        auto flushText = [&](bool atEnd = false) {
+            if (text.isEmpty()) return;
+            if (text.trimmed().isEmpty()) {
+                const int n = int(text.size()) - (sec.pieces.isEmpty() || atEnd ? 0 : 1);
+                if (n > 0) row->addSpacing(fontMetrics().horizontalAdvance(QString(n, QLatin1Char(' '))));
+                text.clear();
+                return;
+            }
             auto* l = new QLabel(sec.box);
             l->setTextFormat(Qt::RichText);
             row->addWidget(l);
@@ -344,7 +373,7 @@ void StatusBarWidget::rebuild()
             }
             text += '{' + t.text + '}';   // a value code: stays in the text piece
         }
-        flushText();
+        flushText(true);
         if (sec.rpadPercent < 0) row->addStretch(0);
         if (!m_sections.isEmpty()) {
             auto* sep = new QFrame(this);

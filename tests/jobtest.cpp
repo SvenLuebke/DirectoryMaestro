@@ -1,4 +1,5 @@
 // Headless tests for the Job engine (copy / move / delete / conflicts).
+#include "TestResult.h"
 #include "../src/Job.h"
 
 #include <QCoreApplication>
@@ -185,6 +186,5 @@ int main(int argc, char** argv)
         CHECK(j.state() == Job::Cancelled);
     }
 
-    std::printf(failures ? "%d FAILURE(S)\n" : "all job tests passed\n", failures);
-    return failures ? 1 : 0;
+    return testResult(failures, "all job tests passed");
 }

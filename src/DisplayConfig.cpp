@@ -13,6 +13,7 @@
 #include "InlineRename.h"
 #include "Icons.h"
 #include "FileLog.h"
+#include "FindResults.h"
 #include "PathEdit.h"
 #include "JobQueue.h"
 #include "Archive.h"
@@ -25,6 +26,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonArray>
+#include <algorithm>
 #include <QRegularExpression>
 
 QString DisplayConfig::defaultStatusBar() { return StatusCodes::defaultDefinition(); }
@@ -185,6 +187,48 @@ DisplayConfig DisplayConfig::defaults()
     return d;
 }
 
+/// A column list from its JSON form (`[{"id": "name", "width": 220}, "size", ...]`): unknown and repeated
+/// ids are left out, Name is put first when it is missing. For "columns" and "resultsColumns".
+static QList<DisplayConfig::ColumnSpec> columnsFromJson(const QJsonArray& a)
+{
+    QList<DisplayConfig::ColumnSpec> cols;
+    QStringList seen;
+    for (const QJsonValue& v : a) {
+        DisplayConfig::ColumnSpec s;
+        if (v.isString()) s.id = v.toString();
+        else { s.id = v.toObject().value("id").toString(); s.width = v.toObject().value("width").toInt(0); }
+        if (DisplayConfig::columnIndex(s.id) < 0 || seen.contains(s.id)) continue;   // unknown or duplicate: ignored
+        seen << s.id;
+        cols << s;
+    }
+    if (!seen.contains("name")) cols.prepend({"name", 0});   // a list without names is useless
+    return cols;
+}
+
+/// The JSON form of a column list (columnsFromJson reads it): id, and the width when one is set.
+static QJsonArray columnsToJson(const QList<DisplayConfig::ColumnSpec>& cols)
+{
+    QJsonArray a;
+    for (const DisplayConfig::ColumnSpec& s : cols) {
+        QJsonObject o{{"id", s.id}};
+        if (s.width > 0) o["width"] = s.width;
+        a << o;
+    }
+    return a;
+}
+
+/// The columns of find results: results as kept, or when it is empty (never arranged on their own) the
+/// folder columns with Location second, as find results come from many folders. Used by FilePane.
+/// Example: DisplayConfig::resultsColumnsOf(cfg.columns, cfg.resultsColumns)
+QList<DisplayConfig::ColumnSpec> DisplayConfig::resultsColumnsOf(const QList<ColumnSpec>& folder, const QList<ColumnSpec>& results)
+{
+    if (!results.isEmpty()) return results;
+    QList<ColumnSpec> cols = folder;
+    if (std::none_of(cols.cbegin(), cols.cend(), [](const ColumnSpec& s) { return s.id == QLatin1String("location"); }))
+        cols.insert(qMin(1, int(cols.size())), {QStringLiteral("location"), 320});
+    return cols;
+}
+
 static DisplayConfig::Action actionFromJson(const QJsonValue& v, const DisplayConfig::Action& def)
 {
     if (v.isUndefined()) return def;
@@ -236,20 +280,8 @@ DisplayConfig DisplayConfig::fromJsonOver(DisplayConfig c, const QJsonObject& o)
         ft.enabled = ToolbarBuilder::isEnabled(t);
         c.fileTypes << ft;
     }
-    if (o.contains("columns")) {
-        QList<ColumnSpec> cols;
-        QStringList seen;
-        for (const QJsonValue& v : o.value("columns").toArray()) {
-            ColumnSpec s;
-            if (v.isString()) s.id = v.toString();
-            else { s.id = v.toObject().value("id").toString(); s.width = v.toObject().value("width").toInt(0); }
-            if (columnIndex(s.id) < 0 || seen.contains(s.id)) continue;   // unknown or duplicate: ignored
-            seen << s.id;
-            cols << s;
-        }
-        if (!seen.contains("name")) cols.prepend({"name", 0});   // a list without names is useless
-        c.columns = cols;
-    }
+    if (o.contains("columns")) c.columns = columnsFromJson(o.value("columns").toArray());
+    if (const QJsonArray r = o.value("resultsColumns").toArray(); !r.isEmpty()) c.resultsColumns = columnsFromJson(r);
     const QJsonObject sort = o.value("sort").toObject();
     if (columnIndex(sort.value("column").toString()) >= 0) c.sortColumn = sort.value("column").toString();
     if (sort.contains("order")) c.sortDescending = sort.value("order").toString() == "descending";
@@ -330,7 +362,7 @@ DisplayConfig DisplayConfig::fromJsonOver(DisplayConfig c, const QJsonObject& o)
         c.trayIcon = tray.value("icon").toBool(c.trayIcon);
         c.trayKeepRunning = tray.value("keepRunning").toBool(c.trayKeepRunning);
     }
-    c.iconTheme = o.value("icons").toObject().value("theme").toString();
+    c.iconTheme = o.value("icons").toObject().value("theme").toString(c.iconTheme);   // "" stays: system icons
     const QJsonObject jobs = o.value("jobs").toObject();
     c.jobsShown = qBound(1, jobs.value("shown").toInt(c.jobsShown), 1000);
     c.logEntries = qBound(10, jobs.value("logEntries").toInt(c.logEntries), 100000);
@@ -344,6 +376,7 @@ DisplayConfig DisplayConfig::fromJsonOver(DisplayConfig c, const QJsonObject& o)
         const QJsonObject undo = o.value("undo").toObject();
         c.undoSteps = qBound(0, undo.value("steps").toInt(c.undoSteps), 1000);
         c.undoTrashOverwritten = undo.value("trashOverwritten").toBool(c.undoTrashOverwritten);
+        c.findResultsKept = qBound(0, o.value("findResults").toObject().value("kept").toInt(c.findResultsKept), 100);
     }
     if (o.contains("aliases")) {   // missing: the default aliases; an empty list is kept empty
         c.pathAliases.clear();
@@ -361,6 +394,7 @@ DisplayConfig DisplayConfig::fromJsonOver(DisplayConfig c, const QJsonObject& o)
     c.tabsCloseButtons = tabsObj.value("closeButtons").toBool(c.tabsCloseButtons);
     if (QStringList{"off", "custom", "all"}.contains(tabsObj.value("icons").toString())) c.tabIcons = tabsObj.value("icons").toString();
     {
+        c.pathButtonsInner = o.value("pathButtonsInner").toBool(c.pathButtonsInner);
         const QJsonObject pc = o.value("pathColors").toObject();
         auto color = [&pc](const char* key) {
             const QString v = pc.value(QLatin1String(key)).toString();
@@ -399,14 +433,9 @@ QJsonObject DisplayConfig::mouseJson() const
 
 QJsonObject DisplayConfig::toJson() const
 {
-    QJsonArray cols;
-    for (const ColumnSpec& s : columns) {
-        QJsonObject o{{"id", s.id}};
-        if (s.width > 0) o["width"] = s.width;
-        cols << o;
-    }
     return QJsonObject{
-        {"columns", cols},
+        {"columns", columnsToJson(columns)},
+        {"resultsColumns", columnsToJson(resultsColumns)},   // [] = the folder columns with Location
         {"sort", QJsonObject{{"column", sortColumn}, {"order", sortDescending ? "descending" : "ascending"}}},
         {"foldersFirst", foldersFirst},
         {"selectBy", selectByName ? "name" : "row"},
@@ -442,11 +471,13 @@ QJsonObject DisplayConfig::toJson() const
         {"rename", QJsonObject{{"inPlace", renameInPlace}, {"onClick", renameOnClick}, {"select", renameSelect}}},
         {"jobs", QJsonObject{{"shown", jobsShown}, {"logEntries", logEntries}}},
         {"undo", QJsonObject{{"steps", undoSteps}, {"trashOverwritten", undoTrashOverwritten}}},
+        {"findResults", QJsonObject{{"kept", findResultsKept}}},
         {"admin", QJsonObject{{"durations", [this] { QJsonArray a; for (int m : adminDurations) a << m; return a; }()}}},
         {"icons", QJsonObject{{"theme", iconTheme}}},
         {"tabs", QJsonObject{{"hideSingle", tabsHideSingle}, {"closeButtons", tabsCloseButtons}, {"icons", tabIcons}}},
         {"pathColors", QJsonObject{{"activeBorder", pathActiveBorder}, {"activeBackground", pathActiveBack},
                                    {"inactiveBorder", pathInactiveBorder}, {"inactiveBackground", pathInactiveBack}}},
+        {"pathButtonsInner", pathButtonsInner},
         {"aliases", [this] {
             QJsonArray a;
             for (const PathAlias& p : pathAliases) {
@@ -478,7 +509,7 @@ bool DisplayConfig::save(const DisplayConfig& cfg)
 
 bool DisplayConfig::operator==(const DisplayConfig& o) const
 {
-    return columns == o.columns && sortColumn == o.sortColumn && sortDescending == o.sortDescending
+    return columns == o.columns && resultsColumns == o.resultsColumns && sortColumn == o.sortColumn && sortDescending == o.sortDescending
         && foldersFirst == o.foldersFirst && selectByName == o.selectByName && windowTitle == o.windowTitle && statusBar == o.statusBar && showHidden == o.showHidden && sizeFormat == o.sizeFormat && openMenusOnHover == o.openMenusOnHover && lockToolbars == o.lockToolbars && filterKey == o.filterKey && filterFolders == o.filterFolders && mouseJson() == o.mouseJson() && fileTypes == o.fileTypes && recursive == o.recursive && recursiveDepth == o.recursiveDepth && viewMode == o.viewMode && thumbnailSize == o.thumbnailSize && thumbnailShape == o.thumbnailShape && thumbnailGap == o.thumbnailGap && thumbnailLayout == o.thumbnailLayout && thumbnailWheelRows == o.thumbnailWheelRows && nameMargin == o.nameMargin && fontSize == o.fontSize
         && rowSpacing == o.rowSpacing && alternateRows == o.alternateRows && alternateColor == o.alternateColor
         && language == o.language && dragImage == o.dragImage && dragOpacity == o.dragOpacity && dragLabel == o.dragLabel && buttonRadius == o.buttonRadius && tooltipDelay == o.tooltipDelay && expertMode == o.expertMode && propsEnabled == o.propsEnabled && propsNetwork == o.propsNetwork && propsCloud == o.propsCloud && fileBackdrop == o.fileBackdrop && windowBackdrop == o.windowBackdrop
@@ -486,9 +517,10 @@ bool DisplayConfig::operator==(const DisplayConfig& o) const
         && renameInPlace == o.renameInPlace && renameOnClick == o.renameOnClick && renameSelect == o.renameSelect
         && jobsShown == o.jobsShown && logEntries == o.logEntries
         && undoSteps == o.undoSteps && adminDurations == o.adminDurations && undoTrashOverwritten == o.undoTrashOverwritten && iconTheme == o.iconTheme
+        && findResultsKept == o.findResultsKept
         && previewWrap == o.previewWrap && previewLineNumbers == o.previewLineNumbers
         && pathAliases == o.pathAliases && tabsHideSingle == o.tabsHideSingle && tabsCloseButtons == o.tabsCloseButtons && tabIcons == o.tabIcons
-        && pathActiveBorder == o.pathActiveBorder && pathActiveBack == o.pathActiveBack
+        && pathActiveBorder == o.pathActiveBorder && pathActiveBack == o.pathActiveBack && pathButtonsInner == o.pathButtonsInner
         && pathInactiveBorder == o.pathInactiveBorder && pathInactiveBack == o.pathInactiveBack
         && archiveHandlers == o.archiveHandlers && sevenZipLibrary == o.sevenZipLibrary && unrarLibrary == o.unrarLibrary;
 }
@@ -520,6 +552,7 @@ void DisplayConfig::applyGlobal() const
     Tray::apply(trayIcon, trayKeepRunning);
     InlineRename::setSelectMode(renameSelect);
     Icons::setTheme(iconTheme);
+    ButtonStyle::setToolbarGrip(Icons::themed(QStringLiteral("builtin:toolbar-grip")));
     QList<PathAliases::Alias> aliases;
     for (const PathAlias& p : pathAliases)
         if (p.enabled) aliases << PathAliases::Alias{p.name, p.path};   // the ones switched off are not known
@@ -528,6 +561,7 @@ void DisplayConfig::applyGlobal() const
     FileLog::setMaxEntries(logEntries);
     Undo::setMaxSteps(undoSteps);
     Undo::setTrashOverwritten(undoTrashOverwritten);
+    FindResults::setKept(findResultsKept);
     Archive::setLibraryPath(QStringLiteral("7zip"), sevenZipLibrary);
     Archive::setLibraryPath(QStringLiteral("unrar"), unrarLibrary);
     Archive::setHandlers(archiveHandlers);

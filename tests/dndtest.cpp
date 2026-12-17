@@ -1,5 +1,6 @@
 // Headless tests for: drag & drop of files into a pane, drag & drop in the toolbar editor,
 // SOURCE/DEST roles across windows, and "the mount watcher does not spin the CPU".
+#include "TestResult.h"
 #include "../src/CommandRegistry.h"
 #include "../src/DisplayConfig.h"
 #include "../src/InlineRename.h"
@@ -25,6 +26,9 @@
 #include <QDateTime>
 #include <QTest>
 #include <QDir>
+#include <QImage>
+#include "../src/FileLog.h"
+#include "../src/Undo.h"
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
@@ -85,9 +89,9 @@ static bool drop(QWidget* viewport, const QPoint& pos, const QMimeData& mime, Qt
                  Qt::DropAction* cursorAction = nullptr, Qt::DropAction* finalAction = nullptr)
 {
     const Qt::DropActions acts = Qt::CopyAction | Qt::MoveAction;
-    QDragEnterEvent enter(pos, acts, &mime, Qt::LeftButton, mods);
+    QDragEnterEvent enter(dragPos(pos), acts, &mime, Qt::LeftButton, mods);
     QApplication::sendEvent(viewport, &enter);
-    QDragMoveEvent move(pos, acts, &mime, Qt::LeftButton, mods);
+    QDragMoveEvent move(dragPos(pos), acts, &mime, Qt::LeftButton, mods);
     QApplication::sendEvent(viewport, &move);
     if (cursorAction) *cursorAction = move.dropAction();
     QDropEvent d(QPointF(pos), acts, &mime, Qt::LeftButton, mods);
@@ -694,14 +698,42 @@ int main(int argc, char** argv)
             fake.setData("x-special/gnome-copied-files", "cut\nfile:///x");
             CHECK(!FileClipboard::read(&fake).cut);
         }
-        // nothing usable: a message, no job
+        // no files, but text or a picture: Paste writes it as a file (edit.pasteAsFile, Ctrl+Shift+V), no job;
+        // a name in use gets " (2)"; FORMAT= and NAME=; selected, logged, undoable
+        CHECK(keyOf("Ctrl+Shift+V") == "Paste Clipboard as File");
         QApplication::clipboard()->setText("just text");
         const int before = int(JobQueue::instance().jobs().size());
+        const QString here = p->path();
         run("edit.paste");
         CHECK(int(JobQueue::instance().jobs().size()) == before);
+        CHECK(readAll(here + "/Clipboard Text.txt") == "just text");
+        CHECK(waitFor([&] { return p->currentItemPath() == here + "/Clipboard Text.txt"; }));
+        CHECK(!FileLog::entries().isEmpty() && FileLog::entries().last().action == "pasteAsFile");
+        CHECK(Undo::describe().contains("Clipboard Text.txt"));
+        QImage shot(40, 30, QImage::Format_RGB32);
+        shot.fill(Qt::red);
+        QApplication::clipboard()->setImage(shot);
+        run("edit.paste", {{"dir", R + "/clip/dst"}});
+        run("edit.pasteAsFile", {{"dir", R + "/clip/dst"}});
+        CHECK(QImage(R + "/clip/dst/Clipboard Image.png").size() == QSize(40, 30));
+        CHECK(QImage(R + "/clip/dst/Clipboard Image (2).png").pixelColor(5, 5) == QColor(Qt::red));   // PNG: exact
+        run("edit.pasteAsFile", {{"dir", R + "/clip/dst"}, {"format", "jpg"}, {"name", "Shot"}});
+        CHECK(QImage(R + "/clip/dst/Shot.jpg").size() == QSize(40, 30));
+        {   // the same through a command line: Clipboard PASTE passes TO=, FORMAT= and NAME= on
+            QString id;
+            QVariantMap args;
+            CHECK(CommandRegistry::parseLine("Clipboard PASTE TO=\"" + R + "/clip/dst\" FORMAT=bmp NAME=Line", &id, &args));
+            l->runCommand(id, args);
+        }
+        CHECK(QImage(R + "/clip/dst/Line.bmp").size() == QSize(40, 30));
+        // nothing usable: a message, nothing written
+        QApplication::clipboard()->clear();
+        const int files = int(QDir(R + "/clip/dst").entryList(QDir::Files).size());
+        run("edit.paste", {{"dir", R + "/clip/dst"}});
+        run("edit.pasteAsFile", {{"dir", R + "/clip/dst"}});
+        CHECK(int(QDir(R + "/clip/dst").entryList(QDir::Files).size()) == files);
         l->close();
     }
 
-    std::printf(failures ? "%d FAILURE(S)\n" : "all drag&drop / role tests passed\n", failures);
-    return failures ? 1 : 0;
+    return testResult(failures, "all drag&drop / role tests passed");
 }

@@ -1,6 +1,7 @@
 // Archives as folders: 7-Zip (7z.so / 7z.dll) and UnRAR (libunrar.so / UnRAR64.dll), chosen per extension.
 // Test archives are made with the 7z program; the RAR ones come from tests/data/rar (RAR cannot be
 // written with free tools). Parts whose library is missing are skipped.
+#include "TestResult.h"
 #include "../src/FolderSize.h"
 #include "../src/Archive.h"
 #include "../src/ArchiveMime.h"
@@ -16,6 +17,7 @@
 #include "../src/RemoteModel.h"
 #include "../src/Sftp.h"
 
+#include <QTimeZone>
 #include <QApplication>
 #include <QComboBox>
 #include <QDir>
@@ -295,7 +297,7 @@ int main(int argc, char** argv)
         CHECK(names(l) == QStringList({"stest1.txt", "stest2.txt"}));
         for (const auto& e : l) {
             CHECK(e.size == 2048);
-            CHECK(e.modified == QDateTime(QDate(2011, 6, 12), QTime(9, 53, 33), Qt::UTC));
+            CHECK(e.modified == QDateTime(QDate(2011, 6, 12), QTime(9, 53, 33), QTimeZone::UTC));
         }
         CHECK(Archive::list(rarDir + "/rar3-subdirs.rar", "sub", &l, &err));
         CHECK(names(l) == QStringList({"dir1/", "dir2/", "empty/", "with space/", QString::fromUtf8("üȵĩöḋè/")}));
@@ -536,10 +538,10 @@ int main(int argc, char** argv)
             QWidget* vp = to.view()->viewport();
             const QPoint pos(40, vp->height() - 8);
             const Qt::DropActions acts = m->supportedDragActions();
-            QDragEnterEvent enter(pos, acts, mime.get(), Qt::LeftButton, Qt::NoModifier);
+            QDragEnterEvent enter(dragPos(pos), acts, mime.get(), Qt::LeftButton, Qt::NoModifier);
             QApplication::sendEvent(vp, &enter);
             CHECK(enter.isAccepted());
-            QDragMoveEvent move(pos, acts, mime.get(), Qt::LeftButton, Qt::ShiftModifier);
+            QDragMoveEvent move(dragPos(pos), acts, mime.get(), Qt::LeftButton, Qt::ShiftModifier);
             QApplication::sendEvent(vp, &move);
             CHECK(move.isAccepted() && move.dropAction() == Qt::CopyAction);
             QDropEvent d(QPointF(pos), acts, mime.get(), Qt::LeftButton, Qt::NoModifier);
@@ -672,7 +674,5 @@ int main(int argc, char** argv)
         std::printf("preferences: ok\n");
     }
 
-    if (failures) std::printf("%d check(s) failed\n", failures);
-    else std::printf("all archive checks passed\n");
-    return failures ? 1 : 0;
+    return testResult(failures, "all archive checks passed");
 }

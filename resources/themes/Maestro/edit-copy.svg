@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Copy: two pages -->
+  <path d="M2.5 1.5 H10.5 L14.5 5.5 V16.5 H2.5Z" fill="#FFFFFF" stroke="#24456B" stroke-linejoin="round"/>
+  <path d="M10.5 1.5 V5.5 H14.5" fill="#AAB8C9" stroke="#24456B" stroke-linejoin="round"/>
+  <rect x="5" y="8" width="7" height="1" fill="#AAB8C9"/>
+  <rect x="5" y="11" width="7" height="1" fill="#AAB8C9"/>
+  <rect x="5" y="14" width="7" height="1" fill="#AAB8C9"/>
+  <path d="M8.5 6.5 H16.5 L20.5 10.5 V22.5 H8.5Z" fill="#FFFFFF" stroke="#24456B" stroke-linejoin="round"/>
+  <path d="M16.5 6.5 V10.5 H20.5" fill="#AAB8C9" stroke="#24456B" stroke-linejoin="round"/>
+  <rect x="11" y="13" width="7" height="1" fill="#AAB8C9"/>
+  <rect x="11" y="16" width="7" height="1" fill="#AAB8C9"/>
+  <rect x="11" y="19" width="7" height="1" fill="#AAB8C9"/>
+</svg>

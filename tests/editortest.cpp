@@ -1,4 +1,5 @@
 // Headless test of the toolbar editor: load/save roundtrip and effect on live toolbars.
+#include "TestResult.h"
 #include "../src/TabArea.h"
 #include "../src/Layouts.h"
 #include "../src/FolderTab.h"
@@ -917,9 +918,9 @@ int main(int argc, char** argv)
                     QMimeData mime;
                     mime.setData(CommandList::mimeFormat(), "nav.up");
                     auto dragTo = [&](const QPoint& at) {
-                        QDragEnterEvent enter(at, Qt::CopyAction, &mime, Qt::LeftButton, {});
+                        QDragEnterEvent enter(dragPos(at), Qt::CopyAction, &mime, Qt::LeftButton, {});
                         QApplication::sendEvent(tree->viewport(), &enter);
-                        QDragMoveEvent move(at, Qt::CopyAction, &mime, Qt::LeftButton, {});
+                        QDragMoveEvent move(dragPos(at), Qt::CopyAction, &mime, Qt::LeftButton, {});
                         QApplication::sendEvent(tree->viewport(), &move);
                     };
                     const QRect plainRect = tree->visualItemRect(plainItem);
@@ -1111,6 +1112,5 @@ int main(int argc, char** argv)
         CHECK(DisplayConfig::fromJson(j).fileTypes == dc.fileTypes);
     }
 
-    std::printf(failures ? "%d FAILURE(S)\n" : "all editor tests passed\n", failures);
-    return failures ? 1 : 0;
+    return testResult(failures, "all editor tests passed");
 }

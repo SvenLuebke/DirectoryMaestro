@@ -8,6 +8,7 @@
 
 class Window;
 class QCheckBox;
+class QJsonObject;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -67,6 +68,9 @@ public:
     static QString stateFile();
     void saveState();
     void loadState();
+    // The fields and options alone (no histories), in the format of find.json; also kept in layouts.
+    QJsonObject fields() const;
+    void setFields(const QJsonObject& o);
 
 signals:
     void closeRequested();      // Esc while not searching

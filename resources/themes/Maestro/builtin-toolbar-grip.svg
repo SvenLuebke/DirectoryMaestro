@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="8" height="16" viewBox="0 0 8 16">
+  <!-- The toolbars' drag handle: two blue dots, one above the other (drawn 8 x 16, turned on a vertical toolbar) -->
+  <circle cx="4" cy="4.5" r="1.9" fill="#1683ED" stroke="#24456B" stroke-width="0.8"/>
+  <circle cx="4" cy="11.5" r="1.9" fill="#1683ED" stroke="#24456B" stroke-width="0.8"/>
+</svg>

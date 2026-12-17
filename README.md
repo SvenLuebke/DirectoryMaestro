@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="images/directorymaestro-conductor.svg" alt="Directory Maestro" width="480">
+  <img src="images/directorymaestro-conductor.svg" alt="Directory Maestro" width="560">
 </p>
 
 <h1 align="center">Directory Maestro</h1>
@@ -9,15 +9,15 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.1.0--alpha-orange">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.1.2--alpha-orange">
   <img alt="C++17" src="https://img.shields.io/badge/C%2B%2B-17-blue">
   <img alt="Qt 6" src="https://img.shields.io/badge/Qt-6-41cd52">
   <img alt="Platforms" src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows-lightgrey">
 </p>
 
 <p align="center">
-  <a href="images/screenshots/screenshot_maestro.jpg">
-    <img src="images/screenshots/screenshot_maestro.jpg" alt="Directory Maestro on Windows: folder tree, thumbnails and a file list side by side, and the preview pane with syntax highlighting" width="100%">
+  <a href="images/screenshots/screenshot_maestro.png">
+    <img src="images/screenshots/screenshot_maestro.png" alt="Directory Maestro on Windows: folder tree, thumbnails and a file list side by side, and the preview pane with syntax highlighting" width="100%">
   </a>
   <br>
   <sub>Folder tree, two panes (thumbnails and details), and the preview pane with syntax highlighting and find</sub>

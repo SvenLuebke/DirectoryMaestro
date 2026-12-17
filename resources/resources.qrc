@@ -5,6 +5,8 @@
         <file>toolbar_buttons.json</file>
         <file>toolbar_drive.json</file>
         <file>toolbar_netdrive.json</file>
+        <file>toolbar_path.json</file>
+        <file>toolbar_navigation.json</file>
         <file>toolbar_fileops.json</file>
         <file>context_menus.json</file>
         <file>hotkeys.json</file>
@@ -14,6 +16,87 @@
         <file alias="dual-pane-window-toggle.svg">icons/dual-pane-window-toggle.svg</file>
         <file alias="preview-pane.svg">icons/preview-pane.svg</file>
         <file alias="recursive-file-view-toggle.svg">icons/recursive-file-view-toggle.svg</file>
+        <file alias="pane-to-other.svg">icons/pane-to-other.svg</file>
+        <file alias="pane-swap.svg">icons/pane-swap.svg</file>
+        <file alias="pane-sync.svg">icons/pane-sync.svg</file>
+    </qresource>
+    <qresource prefix="/themes">
+        <file alias="Maestro/application-exit.svg">themes/Maestro/application-exit.svg</file>
+        <file alias="Maestro/application-octet-stream.svg">themes/Maestro/application-octet-stream.svg</file>
+        <file alias="Maestro/bookmarks.svg">themes/Maestro/bookmarks.svg</file>
+        <file alias="Maestro/builtin-filter.svg">themes/Maestro/builtin-filter.svg</file>
+        <file alias="Maestro/builtin-layout-dual.svg">themes/Maestro/builtin-layout-dual.svg</file>
+        <file alias="Maestro/builtin-layout-single.svg">themes/Maestro/builtin-layout-single.svg</file>
+        <file alias="Maestro/builtin-lock.svg">themes/Maestro/builtin-lock.svg</file>
+        <file alias="Maestro/builtin-move.svg">themes/Maestro/builtin-move.svg</file>
+        <file alias="Maestro/builtin-toolbar-grip.svg">themes/Maestro/builtin-toolbar-grip.svg</file>
+        <file alias="Maestro/configure-toolbars.svg">themes/Maestro/configure-toolbars.svg</file>
+        <file alias="Maestro/configure.svg">themes/Maestro/configure.svg</file>
+        <file alias="Maestro/document-compare.svg">themes/Maestro/document-compare.svg</file>
+        <file alias="Maestro/document-open-recent.svg">themes/Maestro/document-open-recent.svg</file>
+        <file alias="Maestro/document-open.svg">themes/Maestro/document-open.svg</file>
+        <file alias="Maestro/document-print.svg">themes/Maestro/document-print.svg</file>
+        <file alias="Maestro/document-properties.svg">themes/Maestro/document-properties.svg</file>
+        <file alias="Maestro/document-save-as.svg">themes/Maestro/document-save-as.svg</file>
+        <file alias="Maestro/document-save.svg">themes/Maestro/document-save.svg</file>
+        <file alias="Maestro/document-swap.svg">themes/Maestro/document-swap.svg</file>
+        <file alias="Maestro/drive-harddisk.svg">themes/Maestro/drive-harddisk.svg</file>
+        <file alias="Maestro/drive-removable-media.svg">themes/Maestro/drive-removable-media.svg</file>
+        <file alias="Maestro/edit-clear.svg">themes/Maestro/edit-clear.svg</file>
+        <file alias="Maestro/edit-copy-path.svg">themes/Maestro/edit-copy-path.svg</file>
+        <file alias="Maestro/edit-copy.svg">themes/Maestro/edit-copy.svg</file>
+        <file alias="Maestro/edit-cut.svg">themes/Maestro/edit-cut.svg</file>
+        <file alias="Maestro/edit-delete-shred.svg">themes/Maestro/edit-delete-shred.svg</file>
+        <file alias="Maestro/edit-delete.svg">themes/Maestro/edit-delete.svg</file>
+        <file alias="Maestro/edit-find.svg">themes/Maestro/edit-find.svg</file>
+        <file alias="Maestro/edit-paste.svg">themes/Maestro/edit-paste.svg</file>
+        <file alias="Maestro/edit-paste-as-file.svg">themes/Maestro/edit-paste-as-file.svg</file>
+        <file alias="Maestro/edit-rename.svg">themes/Maestro/edit-rename.svg</file>
+        <file alias="Maestro/edit-select-all.svg">themes/Maestro/edit-select-all.svg</file>
+        <file alias="Maestro/edit-undo.svg">themes/Maestro/edit-undo.svg</file>
+        <file alias="Maestro/folder-new.svg">themes/Maestro/folder-new.svg</file>
+        <file alias="Maestro/folder-open.svg">themes/Maestro/folder-open.svg</file>
+        <file alias="Maestro/folder-remote.svg">themes/Maestro/folder-remote.svg</file>
+        <file alias="Maestro/folder.svg">themes/Maestro/folder.svg</file>
+        <file alias="Maestro/go-home.svg">themes/Maestro/go-home.svg</file>
+        <file alias="Maestro/go-jump.svg">themes/Maestro/go-jump.svg</file>
+        <file alias="Maestro/go-next.svg">themes/Maestro/go-next.svg</file>
+        <file alias="Maestro/go-previous.svg">themes/Maestro/go-previous.svg</file>
+        <file alias="Maestro/go-up.svg">themes/Maestro/go-up.svg</file>
+        <file alias="Maestro/help-about.svg">themes/Maestro/help-about.svg</file>
+        <file alias="Maestro/help-contents.svg">themes/Maestro/help-contents.svg</file>
+        <file alias="Maestro/image-x-generic.svg">themes/Maestro/image-x-generic.svg</file>
+        <file alias="Maestro/media-playback-start.svg">themes/Maestro/media-playback-start.svg</file>
+        <file alias="Maestro/network-server.svg">themes/Maestro/network-server.svg</file>
+        <file alias="Maestro/preferences-desktop.svg">themes/Maestro/preferences-desktop.svg</file>
+        <file alias="Maestro/preferences-system.svg">themes/Maestro/preferences-system.svg</file>
+        <file alias="Maestro/security-high.svg">themes/Maestro/security-high.svg</file>
+        <file alias="Maestro/system-run.svg">themes/Maestro/system-run.svg</file>
+        <file alias="Maestro/tab-close-other.svg">themes/Maestro/tab-close-other.svg</file>
+        <file alias="Maestro/tab-close.svg">themes/Maestro/tab-close.svg</file>
+        <file alias="Maestro/tab-duplicate.svg">themes/Maestro/tab-duplicate.svg</file>
+        <file alias="Maestro/tab-new.svg">themes/Maestro/tab-new.svg</file>
+        <file alias="Maestro/utilities-terminal.svg">themes/Maestro/utilities-terminal.svg</file>
+        <file alias="Maestro/text-x-generic.svg">themes/Maestro/text-x-generic.svg</file>
+        <file alias="Maestro/view-history.svg">themes/Maestro/view-history.svg</file>
+        <file alias="Maestro/view-list-details.svg">themes/Maestro/view-list-details.svg</file>
+        <file alias="Maestro/view-list-icons.svg">themes/Maestro/view-list-icons.svg</file>
+        <file alias="Maestro/view-list-text.svg">themes/Maestro/view-list-text.svg</file>
+        <file alias="Maestro/view-list-tree.svg">themes/Maestro/view-list-tree.svg</file>
+        <file alias="Maestro/view-refresh.svg">themes/Maestro/view-refresh.svg</file>
+        <file alias="Maestro/view-sort.svg">themes/Maestro/view-sort.svg</file>
+        <file alias="Maestro/view-task.svg">themes/Maestro/view-task.svg</file>
+        <file alias="Maestro/view-visible.svg">themes/Maestro/view-visible.svg</file>
+        <file alias="Maestro/window-close.svg">themes/Maestro/window-close.svg</file>
+        <file alias="Maestro/window-new.svg">themes/Maestro/window-new.svg</file>
+        <file alias="Maestro/builtin-recursive.svg">icons/recursive-file-view-toggle.svg</file>
+        <file alias="Maestro/builtin-pane-to-other.svg">icons/pane-to-other.svg</file>
+        <file alias="Maestro/builtin-pane-swap.svg">icons/pane-swap.svg</file>
+        <file alias="Maestro/builtin-pane-sync.svg">icons/pane-sync.svg</file>
+        <file alias="Maestro/view-split-left-right.svg">icons/dual-pane-window-toggle.svg</file>
+        <file alias="Maestro/view-preview.svg">icons/preview-pane.svg</file>
+        <file alias="Maestro/object-locked.svg">themes/Maestro/builtin-lock.svg</file>
+        <file alias="Maestro/dialog-information.svg">themes/Maestro/help-about.svg</file>
     </qresource>
     <qresource prefix="/images">
         <file alias="conductor.svg">../images/directorymaestro-conductor.svg</file>

@@ -447,7 +447,9 @@ ToolbarEditor::ToolbarEditor(QWidget* parent)
     m_barTitle = new QLineEdit;
     m_barTitle->setObjectName("barTitle");
     m_barArea = new QComboBox;
-    m_barArea->addItems({"top", "left", "right", "bottom"});
+    m_barArea->addItems({"top", "left", "right", "bottom", "path"});
+    m_barArea->setToolTip(tr("Where the bar is: at a side of the window, or \"path\": beside every path field "
+                             "(each file display has its own)"));
     m_barStyle = new QComboBox;
     m_barStyle->addItems({"icon", "text", "textBesideIcon", "textUnderIcon"});
     m_barIconSize = new QSpinBox;

@@ -27,6 +27,7 @@ public:
     // "//srv/share/x" -> ("\\srv\share", "//srv/share"), ("x", ...). Labels use native separators.
     struct Segment { QString label, path; };
     static QList<Segment> segments(const QString& path);
+    static QIcon historyIcon(const QPalette& pal);
 
 signals:
     void navigateRequested(const QString& path);

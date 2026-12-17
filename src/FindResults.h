@@ -6,8 +6,10 @@
 #include <QStringList>
 
 // Find results as a place a folder tab can show: "find:<n>". Each search (and each refinement)
-// makes a new set, so Back in the tab returns to the previous results. The sets live until Directory Maestro
-// closes. Thread-safe: the results tab re-reads its entries on a worker thread.
+// makes a new set, so Back in the tab returns to the previous results. A finished set is also kept in a file
+// (the paths found, not the files): the newest ones (setKept) come back after a restart. Thread-safe: the
+// results tab re-reads its entries on a worker thread.
+// Each function is described at its definition in FindResults.cpp.
 namespace FindResults {
 
 bool isResults(const QString& path);                     // "find:<n>"
@@ -21,6 +23,10 @@ void append(const QString& url, const QList<Remote::Entry>& more);
 void replace(const QString& url, const QList<Remote::Entry>& all);
 void setFinished(const QString& url, bool finished);
 bool isFinished(const QString& url);
+QString folder();                                        // where the kept sets are
+void setKept(int count);
+int kept();
+void unloadAll();                                        // as after a restart (tests)
 // One result row: the file read now (empty name: it is gone); note = the matching line
 Remote::Entry entryFor(const QString& path, const QString& note = {});
 QString notAFolderMessage();   // for commands that need the folder shown

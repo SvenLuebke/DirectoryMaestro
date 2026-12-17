@@ -1,5 +1,5 @@
 {
-  "configVersion": 41,
+  "configVersion": 47,
   "toolbars": [
     {
       "file": "toolbar_menus.json",
@@ -26,6 +26,17 @@
       "file": "toolbar_netdrive.json",
       "area": "left",
       "visible": true
+    },
+    {
+      "file": "toolbar_path.json",
+      "area": "path",
+      "visible": true
+    },
+    {
+      "file": "toolbar_navigation.json",
+      "area": "top",
+      "visible": true,
+      "break": true
     }
   ],
   "display": {
@@ -115,13 +126,16 @@
       "opacity": 100
     },
     "fileTypes": [],
+    "findResults": {
+      "kept": 10
+    },
     "filterBar": {
       "filterFolders": true,
       "key": "*"
     },
     "foldersFirst": true,
     "icons": {
-      "theme": ""
+      "theme": "Maestro"
     },
     "jobs": {
       "logEntries": 1000,
@@ -206,6 +220,7 @@
       "inactiveBackground": "",
       "inactiveBorder": ""
     },
+    "pathButtonsInner": false,
     "recursive": {
       "depth": 3,
       "enabled": false
@@ -215,6 +230,7 @@
       "onClick": true,
       "select": "name"
     },
+    "resultsColumns": [],
     "selectBy": "name",
     "showHidden": false,
     "sizeFormat": "auto",

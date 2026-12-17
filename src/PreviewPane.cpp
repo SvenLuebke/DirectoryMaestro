@@ -2,9 +2,11 @@
 #include "DisplayConfig.h"
 #include "Archive.h"
 #include "Async.h"
+#include "FadingScrollBar.h"
 #include "FilePane.h"
 #include "FolderSize.h"
 #include "IcoReader.h"
+#include "Icons.h"
 #include "SyntaxHighlighter.h"
 #include "Thumbnails.h"
 #include <QApplication>
@@ -37,13 +39,18 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QTextBlock>
+#include <QMouseEvent>
+#include <QWheelEvent>
+#include <cmath>
+#include <functional>
 
 // The text's vertical scrollbar with the find matches marked on it (the lines that have one, and the
 // selected one stronger), like an editor's overview ruler. Positions are fractions of the text (0..1).
-class MarkScrollBar : public QScrollBar
+// A FadingScrollBar like the file lists'; the marks stay fully visible when the bar fades.
+class MarkScrollBar : public FadingScrollBar
 {
 public:
-    using QScrollBar::QScrollBar;
+    using FadingScrollBar::FadingScrollBar;
     void setMarks(const QList<double>& marks, double current)
     {
         m_marks = marks;
@@ -55,7 +62,7 @@ public:
 protected:
     void paintEvent(QPaintEvent* e) override
     {
-        QScrollBar::paintEvent(e);
+        FadingScrollBar::paintEvent(e);
         if (m_marks.isEmpty() && m_current < 0) return;
         QStyleOptionSlider opt;
         initStyleOption(&opt);
@@ -84,37 +91,196 @@ private:
     double m_current = -1;
 };
 
-// A picture, scaled down to fit (never up beyond twice its size), centred.
+// A picture: fitted to the pane at first (scaled down, never up beyond twice its size, centred), or zoomed
+// by the user: the mouse wheel zooms at the pointer, a drag moves a zoomed picture, a double-click switches
+// between fitted and 100 %, Ctrl+Plus / Ctrl+Minus zoom at the middle. Zoom levels count in the file's own
+// pixels (fullSize): the image held may be a smaller copy, and needDetail asks for a sharper one when a
+// zoom needs it (see PreviewPane::readPicture).
 class ImagePreview : public QWidget
 {
 public:
-    using QWidget::QWidget;
-    void setImage(const QImage& img) { m_img = img; update(); }
+    explicit ImagePreview(QWidget* parent = nullptr) : QWidget(parent)
+    {
+        setObjectName("previewImage");
+        setFocusPolicy(Qt::ClickFocus);   // for the zoom keys
+        setMouseTracking(true);           // the hand pointer over a picture that can be moved
+    }
+    std::function<void()> needDetail;    // the picture held is too coarse for the zoom: load a sharper one
+    std::function<void()> zoomChanged;   // the scale changed (the zoom button shows it)
+
+    /// A new picture, fitted. `full`: its size in the file (the image may be a smaller copy).
+    void setImage(const QImage& img, QSize full = {})
+    {
+        m_img = img;
+        m_full = full.isValid() ? full : img.size();
+        m_zoom = 0;
+        m_detailAsked = false;
+        changed();
+    }
+    /// A sharper copy of the same picture (from needDetail): the view stays as it is.
+    void setDetail(const QImage& img)
+    {
+        if (img.isNull()) return;
+        m_img = img;
+        update();
+    }
     QImage image() const { return m_img; }
+    bool fitted() const { return m_zoom <= 0; }
+    /// The scale on screen, in the file's pixels: 1 = 100 %.
+    double scale() const { return m_zoom > 0 ? m_zoom : fitScale(); }
+    /// Fitted (0) or a fixed scale, keeping the point `at` (widget coordinates; default the middle) in place.
+    void setZoom(double z, QPointF at = QPointF(-1, -1))
+    {
+        if (m_img.isNull()) return;
+        if (at.x() < 0) at = QRectF(rect()).center();
+        const double s0 = scale();
+        const QRectF r0 = shownRect();
+        const QPointF p = (at - r0.topLeft()) / s0;   // the picture's point under `at`, in file pixels
+        if (z > 0) {
+            z = qBound(0.02, z, 32.0);
+            if (z <= fitScale() && fitScale() < 1) z = 0;   // as small as fitted, or smaller: fitted
+        }
+        m_zoom = z;
+        if (z > 0) m_center = (QRectF(rect()).center() - (at - p * z)) / z;
+        changed();
+    }
+    /// Zooms by a factor at a point; passes exactly 100 % on the way.
+    void zoomBy(double f, QPointF at = QPointF(-1, -1))
+    {
+        const double s0 = scale(), z = s0 * f;
+        setZoom((s0 < 1 && z > 1) || (s0 > 1 && z < 1) ? 1.0 : z, at);
+    }
+
 protected:
     void paintEvent(QPaintEvent*) override
     {
         if (m_img.isNull()) return;
         QPainter p(this);
-        p.setRenderHint(QPainter::SmoothPixmapTransform);
-        QSize s = m_img.size();
-        const QSize room = rect().adjusted(4, 4, -4, -4).size();
-        if (s.width() > room.width() || s.height() > room.height()) s.scale(room, Qt::KeepAspectRatio);
-        else if (s.width() * 2 <= room.width() && s.height() * 2 <= room.height() && s.width() < 64) s *= 2;   // tiny icons
-        const QRect r(QPoint((width() - s.width()) / 2, (height() - s.height()) / 2), s);
+        const QRectF r = shownRect();
+        const QRect visible = r.toAlignedRect().intersected(rect());
         if (m_img.hasAlphaChannel()) {   // a checkerboard shows what is transparent
             const int c = 8;
             p.save();
-            p.setClipRect(r);
-            for (int y = r.top(); y < r.bottom(); y += c)
-                for (int x = r.left(); x < r.right(); x += c)
-                    p.fillRect(x, y, c, c, ((x - r.left()) / c + (y - r.top()) / c) % 2 ? QColor(204, 204, 204) : Qt::white);
+            p.setClipRect(visible);
+            for (int y = visible.top() - (visible.top() - int(r.top())) % c; y < visible.bottom(); y += c)
+                for (int x = visible.left() - (visible.left() - int(r.left())) % c; x < visible.right(); x += c)
+                    p.fillRect(x, y, c, c, ((x - int(r.left())) / c + (y - int(r.top())) / c) % 2 ? QColor(204, 204, 204) : Qt::white);
             p.restore();
         }
+        // smooth while a pixel of the image covers less than 3 on screen; above, the pixels show as squares
+        p.setRenderHint(QPainter::SmoothPixmapTransform, r.width() / m_img.width() < 3);
         p.drawImage(r, m_img);
     }
+    void resizeEvent(QResizeEvent* e) override
+    {
+        QWidget::resizeEvent(e);
+        changed();
+    }
+    void wheelEvent(QWheelEvent* e) override
+    {
+        if (m_img.isNull()) return QWidget::wheelEvent(e);
+        const double steps = e->angleDelta().y() / 120.0;
+        if (steps != 0) zoomBy(std::pow(1.25, steps), e->position());
+        e->accept();
+    }
+    void mousePressEvent(QMouseEvent* e) override
+    {
+        if (e->button() == Qt::LeftButton && movable()) {
+            m_dragFrom = e->position();
+            m_dragCenter = m_center;
+            m_dragging = true;
+            setCursor(Qt::ClosedHandCursor);
+            return;
+        }
+        QWidget::mousePressEvent(e);
+    }
+    void mouseMoveEvent(QMouseEvent* e) override
+    {
+        if (m_dragging) {
+            m_center = m_dragCenter - (e->position() - m_dragFrom) / scale();
+            changed();
+            return;
+        }
+        setCursor(movable() ? Qt::OpenHandCursor : Qt::ArrowCursor);
+    }
+    void mouseReleaseEvent(QMouseEvent* e) override
+    {
+        if (m_dragging && e->button() == Qt::LeftButton) {
+            m_dragging = false;
+            setCursor(movable() ? Qt::OpenHandCursor : Qt::ArrowCursor);
+            return;
+        }
+        QWidget::mouseReleaseEvent(e);
+    }
+    void mouseDoubleClickEvent(QMouseEvent* e) override
+    {
+        if (m_img.isNull() || e->button() != Qt::LeftButton) return QWidget::mouseDoubleClickEvent(e);
+        if (!fitted()) setZoom(0);
+        else setZoom(fitScale() >= 1 ? 2.0 : 1.0, e->position());   // a small picture: twice its size
+    }
+    void keyPressEvent(QKeyEvent* e) override
+    {
+        if (e->matches(QKeySequence::ZoomIn)) zoomBy(1.25);
+        else if (e->matches(QKeySequence::ZoomOut)) zoomBy(1 / 1.25);
+        else QWidget::keyPressEvent(e);
+    }
+
 private:
+    /// The scale that fits the picture into the pane (at most 1, tiny icons twice their size).
+    double fitScale() const
+    {
+        if (m_full.isEmpty()) return 1;
+        const QSize room = rect().adjusted(4, 4, -4, -4).size();
+        const double s = qMin(double(room.width()) / m_full.width(), double(room.height()) / m_full.height());
+        if (s < 1) return qMax(s, 0.001);
+        return m_full.width() < 64 && s >= 2 ? 2.0 : 1.0;
+    }
+    /// Where the picture is drawn: centred when it fits; zoomed, around m_center without empty margins.
+    QRectF shownRect() const
+    {
+        const double s = scale();
+        const QSizeF size(m_full.width() * s, m_full.height() * s);
+        const QPointF mid = QRectF(rect()).center();
+        QPointF tl = mid - QPointF(size.width() / 2, size.height() / 2);
+        if (!fitted()) {
+            tl = mid - m_center * s;
+            const auto place = [](double pos, double len, double room) {
+                return len <= room ? (room - len) / 2 : qBound(room - len, pos, 0.0);
+            };
+            tl = QPointF(place(tl.x(), size.width(), width()), place(tl.y(), size.height(), height()));
+        }
+        return QRectF(tl, size);
+    }
+    bool movable() const
+    {
+        const QRectF r = shownRect();
+        return !fitted() && (r.width() > width() + 0.5 || r.height() > height() + 0.5);
+    }
+    /// After a zoom, a move or a resize: the centre where the picture really is, repaint, tell, and ask
+    /// for a sharper copy when the one held shows its pixels larger than the file's.
+    void changed()
+    {
+        if (!m_img.isNull() && !fitted()) {
+            const QRectF r = shownRect();
+            m_center = (QRectF(rect()).center() - r.topLeft()) / scale();
+        }
+        if (!m_detailAsked && !m_img.isNull() && m_img.width() < m_full.width()
+            && m_full.width() * scale() > m_img.width() * 1.05 && needDetail) {
+            m_detailAsked = true;
+            needDetail();
+        }
+        setCursor(movable() ? Qt::OpenHandCursor : Qt::ArrowCursor);
+        update();
+        if (zoomChanged) zoomChanged();
+    }
+
     QImage m_img;
+    QSize m_full;
+    double m_zoom = 0;      // 0: fitted
+    QPointF m_center;       // zoomed: the picture's point (file pixels) in the pane's middle
+    QPointF m_dragFrom, m_dragCenter;
+    bool m_dragging = false;
+    bool m_detailAsked = false;
 };
 
 // "none": the pane with nothing to show (fields set by name: a brace list would have to name every one)
@@ -218,16 +384,10 @@ PreviewPane::PreviewPane(QWidget* parent) : QWidget(parent)
     auto* lay = new QVBoxLayout(this);
     lay->setContentsMargins(4, 4, 4, 4);
     lay->setSpacing(2);
-    m_title = new QLabel;
-    m_title->setObjectName("previewTitle");
-    m_title->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    QFont bold = m_title->font();
-    bold.setBold(true);
-    m_title->setFont(bold);
+    // the item's name is not repeated here: the dock's title shows it (title(), titleChanged)
     m_info = new QLabel;
     m_info->setObjectName("previewInfo");
     m_info->setWordWrap(true);
-    lay->addWidget(m_title);
     lay->addWidget(m_info);
     // Edit / Save / Cancel for text files
     m_editBar = new QWidget;
@@ -240,6 +400,27 @@ PreviewPane::PreviewPane(QWidget* parent) : QWidget(parent)
         b->setAutoRaise(true);   // flat, small: fits into a dock title bar
         return b;
     };
+    // the mode buttons: the item as text, as a hex dump, as a picture (the ones that apply are shown)
+    // (16 x 16 pictures of the icon theme, see updateModeIcons; the word where the theme has none)
+    const auto modeButton = [&](const QString& text, const char* name, const QString& tip, const QString& mode) {
+        QToolButton* b = button(text);
+        b->setObjectName(name);
+        b->setToolTip(tip + QStringLiteral(" (") + text + ')');
+        b->setIconSize(QSize(16, 16));
+        b->setCheckable(true);
+        connect(b, &QToolButton::clicked, this, [this, mode] { setMode(mode); });
+        bar->addWidget(b);
+        return b;
+    };
+    m_modeImage = modeButton(tr("Image"), "previewModeImage", tr("Show the file as a picture"), QStringLiteral("image"));
+    m_modeText = modeButton(tr("Text"), "previewModeText", tr("Show the file as text"), QStringLiteral("text"));
+    m_modeHex = modeButton(tr("Hex"), "previewModeHex", tr("Show the start of the file as a hex dump"), QStringLiteral("hex"));
+    updateModeIcons();
+    m_zoom = button(QString());
+    m_zoom->setObjectName("previewZoom");
+    m_zoom->setToolTip(tr("Zoom of the picture: the mouse wheel zooms, a drag moves it, a double-click or a click "
+                          "here switches between fitted and 100 % (Ctrl+Plus, Ctrl+Minus)"));
+    bar->addWidget(m_zoom);
     m_edit = button(tr("Edit"));
     m_edit->setObjectName("previewEdit");
     m_edit->setToolTip(tr("Change the text of this file here"));
@@ -263,11 +444,22 @@ PreviewPane::PreviewPane(QWidget* parent) : QWidget(parent)
     m_message->setWordWrap(true);
     m_message->setEnabled(false);
     m_image = new ImagePreview;
+    m_image->installEventFilter(this);   // the zoom keys (ownKeys)
+    m_image->zoomChanged = [this] { updateZoomButton(); };
+    m_image->needDetail = [this] {   // zoomed in beyond the copy held: a sharper one, if still on screen
+        const QString path = m_shownPath;
+        Async::run(this, [path] { return readPicture(path, 8192); }, [this, path](QImage img) {
+            if (path == m_shownPath && m_kind == QLatin1String("image")) m_image->setDetail(img);
+        });
+    };
+    connect(m_zoom, &QToolButton::clicked, this, [this] {
+        m_image->setZoom(m_image->fitted() ? 1.0 : 0.0);
+    });
     m_text = new NumberedText;
     m_text->setObjectName("previewText");
     m_text->setReadOnly(true);
     m_text->setLineWrapMode(QPlainTextEdit::NoWrap);
-    m_text->setVerticalScrollBar(new MarkScrollBar(Qt::Vertical, m_text));   // find matches marked on it
+    FadingScrollBar::install(m_text, new MarkScrollBar(Qt::Vertical, m_text));   // find matches marked on the vertical one
     m_text->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     m_highlighter = new SyntaxHighlighter(m_text->document());
     connect(m_text->document(), &QTextDocument::modificationChanged, this, &PreviewPane::updateEditUi);
@@ -360,17 +552,43 @@ void PreviewPane::showNow(const QString& path)
         if (m_pinned) { m_followLater = path; return; }
         if (!maybeSave()) { m_pinned = true; m_followLater = path; return; }
     }
+    if (path != m_path) m_mode.clear();   // another item: as its content says
     m_path = path;
     m_loading = true;   // no Edit for the text still on screen: it belongs to the previous item
     updateEditUi();
     const int gen = ++m_gen;
     if (path.isEmpty()) { present(path, nothingSelected()); return; }
-    Async::run(this, [path] { return load(path); }, [this, gen, path](Content c) {
+    Async::run(this, [path, mode = m_mode] { return load(path, 512 * 1024, mode); }, [this, gen, path](Content c) {
         if (gen == m_gen && !m_editing) present(path, c);   // never over text being edited
     });
 }
 
-PreviewPane::Content PreviewPane::load(const QString& path, int maxTextBytes)
+/// Reads a picture file, at most `maxSide` pixels wide and high (a larger one is read scaled down, turned
+/// as its EXIF data says). `full` gets its size in the file (turned the same way). Also .ico without Qt's
+/// plugin. Null if it cannot be read. Used by load (2048) and for a sharper copy when zoomed in (8192).
+QImage PreviewPane::readPicture(const QString& path, int maxSide, QSize* full)
+{
+    QFile f(path);
+    const QByteArray head = f.open(QIODevice::ReadOnly) ? f.peek(64) : QByteArray();
+    f.close();
+    QImageReader r(path);
+    QSize size = IcoReader::isIco(head) ? QSize() : r.size();   // .ico: IcoReader knows its sizes
+    QImage img;
+    if (size.isValid() && (size.width() > maxSide || size.height() > maxSide)) {
+        r.setAutoTransform(true);
+        r.setScaledSize(size.scaled(maxSide, maxSide, Qt::KeepAspectRatio));
+        img = r.read();
+    } else {
+        img = IcoReader::readImage(path);
+    }
+    if (!size.isValid() || img.isNull()) size = img.size();
+    else if (size.width() != size.height() && (img.width() > img.height()) != (size.width() > size.height()))
+        size.transpose();   // turned by its EXIF data
+    if (full) *full = size;
+    return img;
+}
+
+PreviewPane::Content PreviewPane::load(const QString& path, int maxTextBytes, const QString& mode)
 {
     Content c;
     if (Vfs::isVirtual(path) && !(Archive::isInside(path) && QFileInfo(path).isFile())) {
@@ -405,33 +623,30 @@ PreviewPane::Content PreviewPane::load(const QString& path, int maxTextBytes)
         return c;
     }
     const QByteArray head = f.peek(8192);
+    // every file can be shown as text and as a hex dump; pictures also as a picture (the mode buttons)
+    const bool picture = Thumbnailer::isImageFile(path) || IcoReader::isIco(head);
+    c.modes = picture ? QStringList{"image", "text", "hex"} : QStringList{"text", "hex"};
 
     // pictures (also .ico without Qt's plugin), but not SVG/XML text when no reader takes it
-    if (Thumbnailer::isImageFile(path) || IcoReader::isIco(head)) {
+    if (picture && (mode.isEmpty() || mode == QLatin1String("image"))) {
         f.close();
-        QImageReader r(path);
-        const QSize full = IcoReader::isIco(head) ? QSize() : r.size();
-        QImage img;
-        if (full.isValid() && (full.width() > 2048 || full.height() > 2048)) {
-            r.setAutoTransform(true);
-            r.setScaledSize(full.scaled(2048, 2048, Qt::KeepAspectRatio));
-            img = r.read();
-        } else {
-            img = IcoReader::readImage(path);
-        }
+        QSize full;
+        const QImage img = readPicture(path, 2048, &full);
         if (!img.isNull()) {
             c.kind = "image";
             c.image = img;
-            const QSize shown = full.isValid() ? full : img.size();
-            c.info = QStringLiteral("%1 x %2 · ").arg(shown.width()).arg(shown.height()) + c.info;
+            c.fullSize = full;
+            c.info = QStringLiteral("%1 x %2 · ").arg(full.width()).arg(full.height()) + c.info;
             return c;
         }
+        c.modes.removeFirst();   // no picture after all
         if (!f.open(QIODevice::ReadOnly)) return c;
     }
 
-    // text or binary: a NUL byte in the first 8 KB (outside UTF-16) means binary
+    // text or binary: a NUL byte in the first 8 KB (outside UTF-16) means binary (unless text is asked for)
     const bool utf16 = head.startsWith("\xFF\xFE") || head.startsWith("\xFE\xFF");
-    if (!utf16 && head.contains('\0')) {
+    const bool binary = !utf16 && head.contains('\0');
+    if (mode == QLatin1String("hex") || (binary && mode != QLatin1String("text"))) {
         c.kind = "binary";
         const QByteArray data = f.read(4096);
         QString hex;
@@ -473,6 +688,10 @@ PreviewPane::Content PreviewPane::load(const QString& path, int maxTextBytes)
             c.encoding = enc;
         }
     }
+    if (binary) {   // a binary file as text, asked for: NULs shown as dots, never editable (no encoding)
+        c.text.replace(QChar(0), QChar(0x00B7));
+        c.encoding.clear();
+    }
     c.crlf = c.text.contains(QStringLiteral("\r\n"));
     if (c.crlf) c.text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));   // written back as CRLF
     c.kind = "text";
@@ -492,14 +711,13 @@ void PreviewPane::present(const QString& path, const Content& c)
     m_loading = false;
     m_pinned = false;
     m_text->setReadOnly(true);
-    m_title->setText(path.isEmpty() ? QString() : Vfs::fileName(path));
-    m_title->setToolTip(FilePane::displayPath(path));
+    setTitle(path.isEmpty() ? QString() : Vfs::fileName(path));
     QString info = c.info;
     if (c.truncated) info += QStringLiteral(" · ") + tr("only the start is shown");
     m_info->setText(info);
     m_info->setVisible(!info.isEmpty());
     if (c.kind == "image") {
-        m_image->setImage(c.image);
+        m_image->setImage(c.image, c.fullSize);
         m_stack->setCurrentWidget(m_image);
     } else if (c.kind == "text" || c.kind == "binary") {
         m_image->setImage({});
@@ -532,14 +750,14 @@ void PreviewPane::present(const QString& path, const Content& c)
     if (m_findBar && !m_findBar->isHidden()) {   // the next file: its matches (the bar stays open)
         if (canFind()) {
             highlightMatches();
-            findNext();
+            findFirst();
         } else {
             hideFind();
         }
     } else if (m_autoFind && canFind() && !m_findEdit->text().isEmpty()) {   // the text File Find looked for
         m_findBar->show();
         highlightMatches();
-        findNext();
+        findFirst();
     }
     m_shownPath = path;
     emit loaded(path);
@@ -619,7 +837,7 @@ void PreviewPane::takeSearch(const QString& text, bool regex, bool caseSensitive
     QTextCursor c = m_text->textCursor();
     c.movePosition(QTextCursor::Start);
     m_text->setTextCursor(c);
-    findNext();
+    findFirst();
 }
 
 void PreviewPane::highlightMatches()
@@ -696,18 +914,38 @@ bool PreviewPane::findNext(bool backward)
     return found;
 }
 
+/// The first match of a text just shown (a new file with the find bar open, File Find's text handed over):
+/// selected (findNext) and scrolled to the top of the preview, two lines below its upper edge, so what follows
+/// it can be read; a match that is near the end stays where the text can scroll to. Used by present and
+/// takeSearch; going on with F3 / Enter scrolls only as far as needed (findNext).
+void PreviewPane::findFirst()
+{
+    if (!findNext()) return;
+    QScrollBar* bar = m_text->verticalScrollBar();   // a QPlainTextEdit scrolls by lines
+    const int line = qMax(1, m_text->fontMetrics().lineSpacing());
+    bar->setValue(bar->value() + m_text->cursorRect().top() / line - 2);
+}
+
 QList<QKeySequence::StandardKey> PreviewPane::ownKeys()
 {
     return {QKeySequence::Copy,        // the selected text (Ctrl+C, Ctrl+Insert)
-            QKeySequence::SelectAll};  // all of the text (Ctrl+A)
+            QKeySequence::SelectAll,   // all of the text (Ctrl+A)
+            QKeySequence::ZoomIn,      // the picture (or the text) larger (Ctrl+Plus)
+            QKeySequence::ZoomOut};    // and smaller (Ctrl+Minus)
 }
 
 bool PreviewPane::eventFilter(QObject* obj, QEvent* e)
 {
-    if (e->type() == QEvent::ShortcutOverride && obj == m_text) {   // asked before a window shortcut runs
+    if (e->type() == QEvent::ShortcutOverride && (obj == m_text || obj == m_image)) {   // asked before a window shortcut runs
         auto* ke = static_cast<QKeyEvent*>(e);
-        for (QKeySequence::StandardKey k : ownKeys())
-            if (ke->matches(k)) { ke->accept(); return true; }   // the text gets the key (read-only too)
+        const bool zoom = ke->matches(QKeySequence::ZoomIn) || ke->matches(QKeySequence::ZoomOut);
+        for (QKeySequence::StandardKey k : ownKeys())   // the picture keeps only the zoom keys (Ctrl+C: the files)
+            if (ke->matches(k) && (obj == m_text || zoom)) { ke->accept(); return true; }   // read-only text too
+    }
+    if (e->type() == QEvent::KeyPress && obj == m_text) {   // the text's font larger or smaller
+        auto* ke = static_cast<QKeyEvent*>(e);
+        if (ke->matches(QKeySequence::ZoomIn)) { m_text->zoomIn(1); return true; }
+        if (ke->matches(QKeySequence::ZoomOut)) { m_text->zoomOut(1); return true; }
     }
     if (e->type() == QEvent::KeyPress && (obj == m_findEdit || (obj == m_text && findBarVisible()))) {
         auto* ke = static_cast<QKeyEvent*>(e);
@@ -729,16 +967,64 @@ bool PreviewPane::canEdit() const
 
 bool PreviewPane::isModified() const { return m_editing && m_text->document()->isModified(); }
 
+/// How the item is shown now, as the mode buttons name it: "image", "text", "hex"; "" for folders and messages.
+QString PreviewPane::mode() const
+{
+    if (m_kind == QLatin1String("image")) return QStringLiteral("image");
+    if (m_kind == QLatin1String("text")) return QStringLiteral("text");
+    if (m_kind == QLatin1String("binary")) return QStringLiteral("hex");
+    return {};
+}
+
+/// Shows the item another way ("image", "text", "hex"; one of modes()), until another item is shown.
+/// Not while its text is being edited. Used by the mode buttons.
+void PreviewPane::setMode(const QString& mode)
+{
+    if (m_editing || m_path.isEmpty() || !m_shown.modes.contains(mode)) { updateEditUi(); return; }
+    m_mode = mode;
+    showNow(m_path);
+}
+
+/// A picture's scale on screen in its own pixels (1 = 100 %); 0 when no picture is shown.
+double PreviewPane::imageScale() const { return m_kind == QLatin1String("image") ? m_image->scale() : 0.0; }
+
+/// The zoom button: the picture's scale in per cent ("Fit" first when it is fitted).
+void PreviewPane::updateZoomButton()
+{
+    const int percent = qRound(m_image->scale() * 100);
+    m_zoom->setText(m_image->fitted() ? tr("Fit (%1 %)").arg(percent) : tr("%1 %").arg(percent));
+}
+
+/// The title-bar row: the mode buttons that apply (the one in use checked; not while editing), the zoom
+/// of a picture, and Edit / Save / Cancel for a text file that can be edited.
 void PreviewPane::updateEditUi()
 {
     const bool can = canEdit();
-    m_editBar->setVisible(can || m_editing);
-    m_edit->setVisible(!m_editing);
+    const QString now = mode();
+    const bool modal = !now.isEmpty() && m_shown.modes.size() > 1;
+    const QList<QPair<QToolButton*, QString>> buttons{{m_modeImage, "image"}, {m_modeText, "text"}, {m_modeHex, "hex"}};
+    for (const auto& [b, m] : buttons) {
+        b->setVisible(modal && m_shown.modes.contains(m));
+        b->setChecked(now == m);
+        b->setEnabled(!m_editing);
+    }
+    m_zoom->setVisible(now == QLatin1String("image"));
+    m_editBar->setVisible(can || m_editing || modal || now == QLatin1String("image"));
+    m_edit->setVisible(can && !m_editing);
     m_save->setVisible(m_editing);
     m_cancel->setVisible(m_editing);
     m_save->setEnabled(isModified());
     const QString name = m_path.isEmpty() ? QString() : Vfs::fileName(m_path);
-    m_title->setText(isModified() ? name + QStringLiteral(" *") : name);
+    setTitle(isModified() ? name + QStringLiteral(" *") : name);
+}
+
+/// The title for the dock: the item's name, with " *" while its text is changed and not saved ("" = nothing
+/// shown). Tells the window when it changes (titleChanged). Used by present and updateEditUi.
+void PreviewPane::setTitle(const QString& text)
+{
+    if (text == m_titleText) return;
+    m_titleText = text;
+    emit titleChanged(text);
 }
 
 void PreviewPane::startEditing()
@@ -866,8 +1152,23 @@ void PreviewPane::setLineNumbers(bool on)
 
 /// Takes the preview settings: wrapping and line numbers. At the window's start and when Preferences are
 /// applied (Window::applyDisplayToAll).
+/// The mode buttons' pictures from the icon theme in use ("image-x-generic", "text-x-generic",
+/// "application-octet-stream"), 16 x 16; a button whose picture the theme lacks shows its word.
+/// Called at the start and by applyDisplay (after a change of the icon theme).
+void PreviewPane::updateModeIcons()
+{
+    const QList<QPair<QToolButton*, const char*>> buttons{
+        {m_modeImage, "image-x-generic"}, {m_modeText, "text-x-generic"}, {m_modeHex, "application-octet-stream"}};
+    for (const auto& [b, name] : buttons) {
+        const QIcon icon = Icons::get(QLatin1String(name));
+        b->setIcon(icon);
+        b->setToolButtonStyle(icon.isNull() ? Qt::ToolButtonTextOnly : Qt::ToolButtonIconOnly);
+    }
+}
+
 void PreviewPane::applyDisplay(const DisplayConfig& cfg)
 {
+    updateModeIcons();   // the icon theme may have changed
     setWordWrap(cfg.previewWrap);
     setLineNumbers(cfg.previewLineNumbers);
 }

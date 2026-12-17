@@ -168,6 +168,7 @@ QString actionText(const QString& a)
     if (a == QLatin1String("trash")) return QCoreApplication::translate("FileLog", "Move to Trash");
     if (a == QLatin1String("rename")) return QCoreApplication::translate("FileLog", "Rename");
     if (a == QLatin1String("newFolder")) return QCoreApplication::translate("FileLog", "New Folder");
+    if (a == QLatin1String("pasteAsFile")) return QCoreApplication::translate("FileLog", "Paste as File");
     return a;
 }
 

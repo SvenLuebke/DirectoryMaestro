@@ -35,4 +35,15 @@ QString relativeTime(const QDateTime& t)
     return QCoreApplication::translate("FileModel", "%n year(s) ago", nullptr, qlN);
 }
 
+/// img flipped left to right (Qt::Horizontal), upside down (Qt::Vertical) or both. QImage::flipped exists
+/// from Qt 6.9 on; older Qt (the Linux packages) has mirrored for it. Example: flipped(img, Qt::Horizontal)
+QImage flipped(const QImage& img, Qt::Orientations how)
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    return img.flipped(how);
+#else
+    return img.mirrored(how.testFlag(Qt::Horizontal), how.testFlag(Qt::Vertical));
+#endif
+}
+
 }

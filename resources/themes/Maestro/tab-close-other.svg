@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Close Other Tabs: two tabs, a red cross -->
+  <path d="M12 10 V6 Q12 4.5 13.5 4.5 H20 Q21.5 4.5 21.5 6 V10Z" fill="#AAB8C9" stroke="#24456B"/>
+  <rect x="1.5" y="9.5" width="21" height="11" rx="1" fill="#FFFFFF" stroke="#24456B"/>
+  <path d="M2 10 V6 Q2 4.5 3.5 4.5 H9.5 Q11 4.5 11 6 V10Z" fill="#1683ED" stroke="#24456B"/>
+  <rect x="2" y="9.5" width="9" height="1" fill="#FFFFFF"/>
+  <circle cx="18" cy="18" r="6" fill="#FFFFFF"/>
+  <circle cx="18" cy="18" r="5" fill="#E0483E" stroke="#24456B"/>
+  <path d="M16 16 L20 20 M20 16 L16 20" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

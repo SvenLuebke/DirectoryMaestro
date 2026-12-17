@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Swap Panes: one arrow to the right, one to the left -->
+  <!-- two panes, as in dual-pane-window-toggle.svg -->
+  <rect x="1.5" y="2.5" width="9" height="19" rx="1" fill="#FFFFFF" stroke="#24456B"/>
+  <rect x="13.5" y="2.5" width="9" height="19" rx="1" fill="#FFFFFF" stroke="#24456B"/>
+  <path d="M2.5 2 H9.5 Q11 2 11 3.5 V5.5 H1 V3.5 Q1 2 2.5 2Z" fill="#1683ED" stroke="#24456B" stroke-width="0.6"/>
+  <path d="M14.5 2 H21.5 Q23 2 23 3.5 V5.5 H13 V3.5 Q13 2 14.5 2Z" fill="#1683ED" stroke="#24456B" stroke-width="0.6"/>
+  <path d="M3 8.700000000000001 H16 V5.200000000000001 L21 9.8 L16 14.4 V10.9 H3Z" fill="#1683ED" stroke="#24456B" stroke-linejoin="round"/>
+  <path d="M21 16.099999999999998 H8 V12.6 L3 17.2 L8 21.799999999999997 V18.3 H21Z" fill="#1683ED" stroke="#24456B" stroke-linejoin="round"/>
+</svg>

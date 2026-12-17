@@ -43,6 +43,9 @@ int main(int argc, char** argv)
     QApplication::setApplicationVersion(AboutDialog::version());
     QApplication::setWindowIcon(Tray::appIcon());   // windows, taskbar (the tray icon is the same)
 
+    // --screenshot: on a copy of the settings (SettingsSets::enterSandbox), first, before anything reads them
+    if (app.arguments().contains("--screenshot")) SettingsSets::enterSandbox();
+
     // --reset-config [--no-backup]: start like a fresh install (a backup .zip goes to Documents first)
     if (app.arguments().contains("--reset-config")) {
         if (!app.arguments().contains("--no-backup")) {
@@ -73,12 +76,14 @@ int main(int argc, char** argv)
     QString start = QDir::homePath();
     bool startGiven = false;   // a folder on the command line: that one, not the last session
     QString screenshot;
+    int screenshotDelay = -1;   // --screenshot-delay <ms>: the wait after the last command; -1: the default
     bool dual = false, editor = false;
     QString prefsPage, prefsSearch;
     QList<QPair<QString, QVariantMap>> commands;   // --command id[:{json args}] (development aid)
     const QStringList args = app.arguments();
     for (int i = 1; i < args.size(); ++i) {
         if (args[i] == "--screenshot" && i + 1 < args.size()) screenshot = args[++i];
+        else if (args[i] == "--screenshot-delay" && i + 1 < args.size()) screenshotDelay = qBound(0, args[++i].toInt(), 600000);
         else if (args[i] == "--dual") dual = true;
         else if (args[i] == "--admin-minutes" && i + 1 < args.size()) AdminMode::begin(qint64(qBound(1, args[++i].toInt(), 1440)) * 60000);
         else if (args[i] == "--editor") editor = true;
@@ -105,19 +110,21 @@ int main(int argc, char** argv)
         delay += 400;
     }
     if (!screenshot.isEmpty()) {   // handy for headless testing
+        // the capture: after the commands, plus time to settle (default 600 ms for a dialog, 800 ms for the window)
+        const int settle = delay + (screenshotDelay >= 0 ? screenshotDelay : prefsPage.isEmpty() && !editor ? 800 : 600);
         if (!prefsPage.isEmpty()) {
             auto* dlg = new PreferencesDialog(l);
             dlg->showPage(prefsPage);
             dlg->show();
             if (!prefsSearch.isEmpty())
                 QTimer::singleShot(200, dlg, [dlg, prefsSearch] { dlg->findChild<QLineEdit*>("prefSearch")->setText(prefsSearch); });
-            QTimer::singleShot(delay + 600, &app, [dlg, screenshot, &app] { dlg->grab().save(screenshot); app.quit(); });
+            QTimer::singleShot(settle, &app, [dlg, screenshot, &app] { dlg->grab().save(screenshot); app.quit(); });
         } else if (editor) {
             auto* dlg = new ToolbarEditor(l);
             dlg->show();
-            QTimer::singleShot(delay + 600, &app, [dlg, screenshot, &app] { dlg->grab().save(screenshot); app.quit(); });
+            QTimer::singleShot(settle, &app, [dlg, screenshot, &app] { dlg->grab().save(screenshot); app.quit(); });
         } else {
-            QTimer::singleShot(delay + 800, &app, [l, screenshot, &app] { l->grab().save(screenshot); app.quit(); });
+            QTimer::singleShot(settle, &app, [l, screenshot, &app] { l->grab().save(screenshot); app.quit(); });
         }
     }
     const int rc = app.exec();

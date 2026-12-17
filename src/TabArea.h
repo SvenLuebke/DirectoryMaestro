@@ -68,6 +68,7 @@ public:
 
 signals:
     void currentChanged(int index);
+    void tabInserted(QWidget* page);     // a page came in (new, moved from the other side, dragged in)
     void tabCloseRequested(int index);
     void barPressed();                   // any click on the tab row
     void newTabRequested();

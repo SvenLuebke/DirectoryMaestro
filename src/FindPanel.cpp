@@ -504,10 +504,11 @@ void FindPanel::remember()
     saveState();
 }
 
-void FindPanel::saveState()
+/// The fields and options as entered (no histories): the part of find.json that layouts keep too
+/// (Layouts::capture). setFields takes them back.
+QJsonObject FindPanel::fields() const
 {
-    if (m_saveTimer) m_saveTimer->stop();
-    QJsonObject o{
+    return QJsonObject{
         {"names", m_names->text()},
         {"nameMode", nameModeKey(m_nameMode->currentData().toInt())},
         {"text", m_text->text()},
@@ -517,18 +518,13 @@ void FindPanel::saveState()
         {"keepFolder", m_keep->isChecked()},
         {"toPreview", m_toPreview->isChecked()},
         {"folder", m_folder->text()},
-        {"history", QJsonObject{{"names", QJsonArray::fromStringList(m_nameHistory)},
-                                {"texts", QJsonArray::fromStringList(m_textHistory)},
-                                {"folders", QJsonArray::fromStringList(m_folderHistory)}}},
     };
-    UtilsJson::write(stateFile(), o);
 }
 
-void FindPanel::loadState()
+/// Fills the fields and options from what fields() gave (find.json, a layout); missing entries get the
+/// defaults, an empty folder keeps the folder shown.
+void FindPanel::setFields(const QJsonObject& o)
 {
-    const QJsonObject o = UtilsJson::read(stateFile());
-    if (o.isEmpty()) return;
-    m_loadingState = true;
     m_names->setText(o.value("names").toString());
     m_nameMode->setCurrentIndex(qMax(0, m_nameMode->findData(o.value("nameMode").toString() == QLatin1String("regex") ? NameRegex : NameWildcards)));
     m_text->setText(o.value("text").toString());
@@ -540,6 +536,26 @@ void FindPanel::loadState()
     m_keep->setChecked(o.value("keepFolder").toBool());
     m_toPreview->setChecked(o.value("toPreview").toBool(true));
     if (const QString folder = o.value("folder").toString(); !folder.isEmpty()) setFolder(folder);
+}
+
+/// Writes the fields, the options and the histories to find.json.
+void FindPanel::saveState()
+{
+    if (m_saveTimer) m_saveTimer->stop();
+    QJsonObject o = fields();
+    o["history"] = QJsonObject{{"names", QJsonArray::fromStringList(m_nameHistory)},
+                               {"texts", QJsonArray::fromStringList(m_textHistory)},
+                               {"folders", QJsonArray::fromStringList(m_folderHistory)}};
+    UtilsJson::write(stateFile(), o);
+}
+
+/// Reads find.json (see saveState) into the panel.
+void FindPanel::loadState()
+{
+    const QJsonObject o = UtilsJson::read(stateFile());
+    if (o.isEmpty()) return;
+    m_loadingState = true;
+    setFields(o);
     auto list = [](const QJsonValue& v) {
         QStringList out;
         for (const QJsonValue& e : v.toArray())

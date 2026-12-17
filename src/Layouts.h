@@ -12,7 +12,8 @@ class QListWidget;
 //   toolbar_*.json      one file per toolbar or menu bar
 //   layout.json         the window: size and position, the file columns (which, order, widths) with
 //                       sorting, the view mode, which toolbars are shown and where, single/dual pane,
-//                       and optionally the open folders (tabs)
+//                       the find panel's fields, and optionally the open folders (tabs), each with its
+//                       view mode, its zoom and the row of its focused item
 // One layout is in use (<config>/current_layout.json, "Default" if none): Directory Maestro reads its settings
 // from that folder, and changes are saved there. A file a layout does not have comes from Default,
 // then from the built-in defaults. Saving under a new name copies the settings files into a new

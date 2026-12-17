@@ -3,6 +3,7 @@
 #include "CommandRegistry.h"
 #include "Platform.h"
 #include "ToolbarBuilder.h"
+#include "Utils.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -153,11 +154,32 @@ static QIcon systemIcon(const QString& name)
     }
     if (name == QLatin1String("builtin:recursive"))   // Recursive View: resources/icons (an icon theme may replace it)
         return QIcon(QStringLiteral(":/icons/recursive-file-view-toggle.svg"));
+    if (name.startsWith(QLatin1String("builtin:"))) {   // builtin:pane-swap -> resources/icons/pane-swap.svg
+        const QString file = QStringLiteral(":/icons/%1.svg").arg(name.mid(8));
+        if (QFile::exists(file)) return QIcon(file);
+    }
     const QIcon themed = QIcon::fromTheme(name);
     return themed.isNull() ? styleFallback(name) : themed;
 }
 
+/// icon with left and right exchanged, at the sizes bars and menus use (16, 24 and 32 px, also for 2x
+/// screens). Used for the right pane's "to the other pane" button (Window::updatePathActions). A null icon
+/// stays null.
+QIcon Icons::mirrored(const QIcon& icon)
+{
+    if (icon.isNull()) return icon;
+    QIcon out;
+    for (int size : {16, 24, 32})
+        for (qreal dpr : {1.0, 2.0}) {
+            QPixmap pm = QPixmap::fromImage(Utils::flipped(icon.pixmap(QSize(size, size), dpr).toImage(), Qt::Horizontal));
+            pm.setDevicePixelRatio(dpr);
+            out.addPixmap(pm);
+        }
+    return out;
+}
+
 static QString g_theme;
+static const char* const kBuiltInThemes = ":/themes";   // the themes shipped in the program (resources/themes)
 static const char* const kExts[] = {"svg", "png", "ico", "xpm", "bmp", "jpg", "jpeg", "gif", "webp"};
 
 namespace Icons {
@@ -226,8 +248,11 @@ QStringList folders()
     QStringList out{userFolder()};
     const QString app = QCoreApplication::applicationDirPath() + QStringLiteral("/icons");
     if (QFileInfo(app).isDir()) out << app;
+    out << QString::fromLatin1(kBuiltInThemes);   // last: a folder of yours with the same name wins
     return out;
 }
+
+bool isBuiltIn(const QString& folder) { return folder.startsWith(QLatin1String(kBuiltInThemes)); }
 
 QStringList themes()
 {
@@ -264,11 +289,13 @@ static QIcon fromFolder(const QString& folder, const QString& name)
     return {};
 }
 
+QIcon themed(const QString& name) { return fromFolder(themeFolder(g_theme), name); }
+
 QIcon get(const QString& name)
 {
     if (name.isEmpty()) return {};
     if (isFile(name)) return loadFile(resolveFile(name));   // empty if it cannot be read: callers fall back
-    QIcon i = fromFolder(themeFolder(g_theme), name);
+    QIcon i = themed(name);
     if (i.isNull()) i = fromFolder(userFolder(), name);
     return i.isNull() ? systemIcon(name) : i;
 }
@@ -278,7 +305,8 @@ QStringList usedNames()
     QStringList out;
     for (const Command* c : CommandRegistry::instance().all())
         if (!c->iconName.isEmpty() && !isFile(c->iconName) && !out.contains(c->iconName)) out << c->iconName;
-    for (const char* b : {"builtin:filter", "drive-harddisk", "drive-removable-media", "network-server"})
+    for (const char* b : {"builtin:filter", "builtin:toolbar-grip", "drive-harddisk", "drive-removable-media", "network-server",
+                          "image-x-generic", "text-x-generic", "application-octet-stream"})   // the preview's mode buttons
         if (!out.contains(QLatin1String(b))) out << QLatin1String(b);
     out.sort();
     return out;

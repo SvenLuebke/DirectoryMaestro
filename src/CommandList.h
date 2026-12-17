@@ -44,6 +44,12 @@ CMD(LayoutDual, "layout.dual", QT_TRANSLATE_NOOP("Commands", "Dual Pane"), "buil
     NOARGS)
 CMD(LayoutToggleDual, "layout.toggleDual", QT_TRANSLATE_NOOP("Commands", "Toggle Dual Pane"), "view-split-left-right", Plain,
     NOARGS)
+CMD(LayoutFolderToOther, "layout.folderToOther", QT_TRANSLATE_NOOP("Commands", "Same Folder in the Other Pane"), "builtin:pane-to-other", Plain,
+    NOARGS)
+CMD(LayoutSwapPanes, "layout.swapPanes", QT_TRANSLATE_NOOP("Commands", "Swap Panes"), "builtin:pane-swap", Plain,
+    NOARGS)
+CMD(LayoutSyncNavigation, "layout.syncNavigation", QT_TRANSLATE_NOOP("Commands", "Synchronized Navigation"), "builtin:pane-sync", Checkable,
+    NOARGS)
 CMD(NavUp, "nav.up", QT_TRANSLATE_NOOP("Commands", "Parent Folder"), "go-up", Plain,
     NOARGS)
 CMD(NavBack, "nav.back", QT_TRANSLATE_NOOP("Commands", "Back"), "go-previous", Plain,
@@ -132,6 +138,8 @@ CMD(EditCutFiles, "edit.cutFiles", QT_TRANSLATE_NOOP("Commands", "Cut Files"), "
     NOARGS)
 CMD(EditPaste, "edit.paste", QT_TRANSLATE_NOOP("Commands", "Paste Files"), "edit-paste", Plain,
     ARGS("dir", "", "", "", "D:\\Inbox"))
+CMD(EditPasteAsFile, "edit.pasteAsFile", QT_TRANSLATE_NOOP("Commands", "Paste Clipboard as File"), "edit-paste-as-file", Plain,
+    ARGS("dir", "", "", "format name", "FORMAT=jpg NAME=Screenshot"))
 CMD(FileGetFolderSize, "file.getFolderSize", QT_TRANSLATE_NOOP("Commands", "Get Folder Size"), "drive-harddisk", Plain,
     ARGS("path", "", "", "", "D:\\Projects"))
 CMD(FileRename, "file.rename", QT_TRANSLATE_NOOP("Commands", "Rename..."), "edit-rename", Plain,
@@ -143,7 +151,7 @@ CMD(BeyondCompare, "$BC", QT_TRANSLATE_NOOP("Commands", "Compare with Beyond Com
 CMD(CLI, "CLI", QT_TRANSLATE_NOOP("Commands", "Command Line..."), "utilities-terminal", Plain,
     NOARGS)
 CMD(Clipboard, "Clipboard", QT_TRANSLATE_NOOP("Commands", "Clipboard"), "edit-paste", Plain,
-    ARGS("", "", "copy cut paste copynames", "copynames set to", "COPYNAMES=nopaths"))
+    ARGS("", "", "copy cut paste copynames", "copynames set to format name", "COPYNAMES=nopaths"))
 CMD(Close, "Close", QT_TRANSLATE_NOOP("Commands", "Close"), "window-close", Plain,
     NOARGS)
 CMD(ContextMenu, "ContextMenu", QT_TRANSLATE_NOOP("Commands", "Context Menu"), "", Plain,

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Compare: two pages side by side, differences in blue -->
+  <path d="M1.5 3.5 H7.5 L11.5 7.5 V20.5 H1.5Z" fill="#FFFFFF" stroke="#24456B" stroke-linejoin="round"/>
+  <path d="M7.5 3.5 V7.5 H11.5" fill="#AAB8C9" stroke="#24456B" stroke-linejoin="round"/>
+  <path d="M12.5 3.5 H18.5 L22.5 7.5 V20.5 H12.5Z" fill="#FFFFFF" stroke="#24456B" stroke-linejoin="round"/>
+  <path d="M18.5 3.5 V7.5 H22.5" fill="#AAB8C9" stroke="#24456B" stroke-linejoin="round"/>
+  <rect x="3.5" y="9" width="6" height="1" fill="#AAB8C9"/>
+  <rect x="3.5" y="12" width="6" height="1" fill="#AAB8C9"/>
+  <rect x="3.5" y="15" width="6" height="1" fill="#AAB8C9"/>
+  <rect x="3.5" y="18" width="6" height="1" fill="#AAB8C9"/>
+  <rect x="14.5" y="9" width="6" height="1" fill="#AAB8C9"/>
+  <rect x="14.5" y="12" width="6" height="1" fill="#1683ED"/>
+  <rect x="14.5" y="15" width="6" height="1" fill="#AAB8C9"/>
+  <rect x="14.5" y="18" width="6" height="1" fill="#1683ED"/>
+</svg>

@@ -1,0 +1,14 @@
+{
+  "id": "path",
+  "title": "Path Field",
+  "style": "icon",
+  "iconSize": 16,
+  "items": [
+    {
+      "command": "layout.folderToOther"
+    },
+    {
+      "command": "layout.swapPanes"
+    }
+  ]
+}

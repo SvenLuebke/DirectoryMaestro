@@ -1,0 +1,32 @@
+// The last line every test program prints: its result and the platform it ran on, so a result copied out of a
+// build log (GitHub Actions: Linux, Windows, macOS) says where it came from.
+#pragma once
+
+#include <QPoint>
+#include <QPointF>
+#include <QString>
+#include <QSysInfo>
+#include <QtGlobal>
+#include <cstdio>
+
+/// Prints "N FAILURE(S)" or passedText, then the platform (system, processor, Qt version), and returns the
+/// program's exit code: 1 when a check failed, else 0. Used at the end of every test's main.
+/// Example: return testResult(failures, "all job tests passed");
+inline int testResult(int failures, const char* passedText)
+{
+    if (failures) std::printf("%d FAILURE(S)\n", failures);
+    else std::printf("%s\n", passedText);
+    std::printf("platform: %s, %s, Qt %s\n", qPrintable(QSysInfo::prettyProductName()),
+                qPrintable(QSysInfo::currentCpuArchitecture()), qVersion());
+    std::fflush(stdout);
+    return failures ? 1 : 0;
+}
+
+/// The position for a QDragEnterEvent / QDragMoveEvent made by a test. Qt 6.16 has a constructor taking
+/// QPointF and deprecates the one taking QPoint; older Qt has only the QPoint one.
+/// Example: QDragMoveEvent move(dragPos(at), Qt::CopyAction, &mime, Qt::LeftButton, {});
+#if QT_VERSION >= QT_VERSION_CHECK(6, 16, 0)
+inline QPointF dragPos(const QPoint& p) { return QPointF(p); }
+#else
+inline QPoint dragPos(const QPoint& p) { return p; }
+#endif

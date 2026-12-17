@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Same Folder in the Other Pane: an arrow from this pane into the other one -->
+  <!-- two panes, as in dual-pane-window-toggle.svg -->
+  <rect x="1.5" y="2.5" width="9" height="19" rx="1" fill="#FFFFFF" stroke="#24456B"/>
+  <rect x="13.5" y="2.5" width="9" height="19" rx="1" fill="#FFFFFF" stroke="#24456B"/>
+  <path d="M2.5 2 H9.5 Q11 2 11 3.5 V5.5 H1 V3.5 Q1 2 2.5 2Z" fill="#1683ED" stroke="#24456B" stroke-width="0.6"/>
+  <path d="M14.5 2 H21.5 Q23 2 23 3.5 V5.5 H13 V3.5 Q13 2 14.5 2Z" fill="#1683ED" stroke="#24456B" stroke-width="0.6"/>
+  <rect x="3" y="8" width="5" height="1.6" fill="#AAB8C9"/>
+  <rect x="3" y="17" width="5" height="1.6" fill="#AAB8C9"/>
+  <path d="M3.5 12.200000000000001 H16 V8.700000000000001 L21 13.3 L16 17.9 V14.4 H3.5Z" fill="#1683ED" stroke="#24456B" stroke-linejoin="round"/>
+</svg>

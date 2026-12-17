@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Undo / reset: a curved arrow back -->
+  <path d="M19.5 19 Q20.5 8 9 8.5" fill="none" stroke="#24456B" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M4.81 8.71 L9.42 4.87 L9.78 12.07Z" fill="#24456B" stroke="#24456B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M19.5 19 Q20.5 8 9 8.5" fill="none" stroke="#1683ED" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M4.81 8.71 L9.42 4.87 L9.78 12.07Z" fill="#1683ED"/>
+</svg>

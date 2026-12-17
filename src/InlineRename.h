@@ -35,6 +35,8 @@ public:
     // the next editor starts with this text instead of the name (once; Change Name after a conflict)
     mutable QString presetText;
 
+    static int rightPad(const QStyleOptionViewItem& option, const QModelIndex& index);
+
 private:
     void paintItem(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index, bool noBackground) const;
 public:

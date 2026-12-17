@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Properties: a page with an i -->
+  <path d="M3.5 1.5 H13.5 L17.5 5.5 V20.5 H3.5Z" fill="#FFFFFF" stroke="#24456B" stroke-linejoin="round"/>
+  <path d="M13.5 1.5 V5.5 H17.5" fill="#AAB8C9" stroke="#24456B" stroke-linejoin="round"/>
+  <rect x="6" y="8" width="9" height="1" fill="#AAB8C9"/>
+  <rect x="6" y="11" width="9" height="1" fill="#AAB8C9"/>
+  <rect x="6" y="14" width="9" height="1" fill="#AAB8C9"/>
+  <rect x="6" y="17" width="9" height="1" fill="#AAB8C9"/>
+  <circle cx="18" cy="18" r="6" fill="#FFFFFF"/>
+  <circle cx="18" cy="18" r="5" fill="#1683ED" stroke="#24456B"/>
+  <circle cx="18" cy="15.8" r="0.9" fill="#FFFFFF"/>
+  <path d="M18 17.7 V20.6" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

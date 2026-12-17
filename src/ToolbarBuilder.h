@@ -55,6 +55,7 @@ void setCommandShortcut(QJsonObject& config, const QString& cmd, const QString& 
 
 // ---- building the bars of a window
 void build(Window* window);
+QToolBar* pathBar(const QJsonObject& bar, Window* window, QWidget* parent);
 void applyVisibility(Window* window);
 void setToolbarVisible(const QString& id, bool visible);
 void fillDrives(QToolBar* tb, Window* window);

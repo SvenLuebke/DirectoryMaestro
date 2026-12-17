@@ -18,6 +18,8 @@ class FileIconView;
 class QAbstractItemView;
 class PathBar;
 class QStackedWidget;
+class QHBoxLayout;
+class QAction;
 class FileModel;
 class FileSortProxy;
 class RemoteModel;
@@ -74,8 +76,11 @@ public:
     bool showHidden() const { return m_showHidden; }
     void setShowHidden(bool on);
     void setActive(bool on);
+    void setPathBars(const QList<class QToolBar*>& bars, bool before);
+    QList<class QToolBar*> pathBars() const;
 
     void applyDisplay(const DisplayConfig& cfg, bool applyRecursiveDefault = false);
+    void applyDefaults(const DisplayConfig& cfg);
     DisplayConfig display() const;
     void sortBy(const QString& columnId, int order = -1);
     bool isRecursive() const { return m_recursive; }
@@ -126,6 +131,9 @@ public slots:
     void refresh();
     void selectAll();
     void selectPath(const QString& path);
+    int currentRow() const;
+    int topRow(int* offset = nullptr) const;
+    void selectRow(int row, int top = -1, int topOffset = 0);
     /// Opens the name editor on the current item (F2 / file.rename). False: nothing to edit (no current
     /// item, inside an archive). A changed name runs file.rename with {"path", "name"}.
     bool startRename(const QString& text = {});
@@ -152,6 +160,7 @@ signals:
 protected:
     bool eventFilter(QObject* obj, QEvent* ev) override;
     void mousePressEvent(QMouseEvent* e) override;
+    void showEvent(QShowEvent* e) override;
 
 private:
     bool m_active = false;
@@ -164,6 +173,14 @@ private:
 private:
     bool navigate(const QString& path, bool record);
     void goWhenReachable(const QString& path, const QString& root, bool record);
+    int m_pendingRow = -1;       ///< selectRow while the folder is read: picked again when it is loaded
+    int m_pendingTop = -1;       ///< selectRow's row for the top of the list (with m_pendingTopOffset)
+    int m_pendingTopOffset = 0;
+    bool m_pendingShown = false;  ///< the place was shown once: topRow reads the list itself again
+    bool m_pendingLoaded = false; ///< the folder was read while the list was not on screen: done when it is
+    bool showPendingRow();
+    void pendingLoaded();
+    void clearPendingRow();
     int m_navGen = 0;            ///< raised by every navigation: a late network answer is dropped
     bool m_netChecked = false;   ///< navigate() after the share answered: no second check
     bool m_netWaiting = false;   ///< a network check is out (its banner may be showing)
@@ -194,6 +211,11 @@ private:
     class PathEdit* m_pathEdit;
     PathBar* m_pathBar;
     QStackedWidget* m_pathStack;   ///< the folder buttons, or the text field while typing a path
+    QWidget* m_pathFrame = nullptr;     ///< the coloured frame around the path and m_pathTools (setActive)
+    QHBoxLayout* m_pathRow = nullptr;   ///< its layout: the path, m_pathSep, m_pathTools
+    QWidget* m_pathSep = nullptr;       ///< the line between the path (with its drop-down) and the buttons
+    QWidget* m_pathTools = nullptr;     ///< holds the window's bars beside the path (setPathBars)
+    void updatePathSeparator();
     QString m_failedPath;          ///< a path typed that could not be opened: stays in the field until another folder opens
     QWidget* m_filterBar;
     QComboBox* m_filterCombo;
@@ -214,7 +236,12 @@ private:
     QString m_bannerActionFor;     ///< the message it belongs to: another message hides it
     std::function<void()> m_bannerRun;
     bool m_isRemote = false;
-    bool m_locationAdded = false;   ///< find results: the Location column was added for them
+    QList<DisplayConfig::ColumnSpec> m_folderColumns;  ///< the columns of folders (kept while find results are shown)
+    QList<DisplayConfig::ColumnSpec> m_resultColumns;  ///< the columns of find results; empty: the folder ones with Location
+    bool m_resultColumnsShown = false;                 ///< the header shows the columns of find results
+    DisplayConfig m_defaults;                          ///< the saved settings last given to the pane (applyDefaults)
+    QList<DisplayConfig::ColumnSpec> headerColumns() const;
+    void showColumnSet();
     QString m_path;
     QStringList m_history;
     int m_histPos = -1;

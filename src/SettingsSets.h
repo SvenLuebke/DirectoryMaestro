@@ -41,4 +41,8 @@ QString defaultBackupPath();
 
 // Applies the (now changed) settings to the running program
 void applyToRunning();
+
+// Screenshot mode (--screenshot): your settings are copied into a sandbox and only that copy is used,
+// read, changed and deleted from then on. Your own settings stay exactly as they are.
+QString enterSandbox();
 }

@@ -1,4 +1,5 @@
 #include "Platform.h"
+#include "Utils.h"
 #include "AdminMode.h"
 #include "InternalCommands.h"
 #include "AboutDialog.h"
@@ -252,14 +253,10 @@ QString imageOp(const QString& file, Args a)
     }
     if (a.contains("flip")) {
         const QString v = str(a, "flip").toLower();
-#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
         Qt::Orientations o;
         if (v.startsWith('h')) o |= Qt::Horizontal;
         if (v.startsWith('v')) o |= Qt::Vertical;
-        img = img.flipped(o);
-#else
-        img = img.mirrored(v.startsWith('h'), v.startsWith('v'));
-#endif
+        img = Utils::flipped(img, o);
     }
     const int w = a.value("width").toInt(), h = a.value("height").toInt();
     if (w > 0 || h > 0)
@@ -333,9 +330,10 @@ void CmdRun::CLI(Window* l, Args a)
     l->runCommand(id, args);
 }
 
-// Clipboard COPY / CUT / PASTE / COPYNAMES[=nopaths] / SET=text
+// Clipboard COPY / CUT / PASTE [TO=folder] [FORMAT=jpg] [NAME=x] / COPYNAMES[=nopaths] / SET=text
 // COPYNAMES: the selected items' names with their paths, one per line (in find results too: each with its
-// own folder); COPYNAMES=nopaths (or =name, =names, =nopath): the names alone.
+// own folder); COPYNAMES=nopaths (or =name, =names, =nopath): the names alone. PASTE is Paste Files; a
+// picture or text instead of files becomes a file (edit.pasteAsFile: FORMAT= and NAME= are for that).
 void CmdRun::Clipboard(Window* l, Args a)
 {
     if (flag(a, "copy")) { l->runCommand(Cmd::EditCopyFiles, {}); return; }
@@ -350,7 +348,10 @@ void CmdRun::Clipboard(Window* l, Args a)
         l->showMessage(QObject::tr("%n name(s) copied", nullptr, int(out.size())));
         return;
     }
-    l->runCommand(Cmd::EditPaste, a.contains("to") ? QVariantMap{{"dir", resolvePath(str(a, "to"))}} : QVariantMap());
+    QVariantMap paste;
+    if (a.contains("to")) paste["dir"] = resolvePath(str(a, "to"));
+    for (const char* k : {"format", "name"}) if (a.contains(k)) paste[k] = a.value(k);
+    l->runCommand(Cmd::EditPaste, paste);
 }
 
 // Close: the window; {"tab": true} the tab, {"program": true} Directory Maestro
@@ -755,15 +756,18 @@ void CmdRun::Toolbar(Window* l, Args a)
         if (QMenu* m = l->createPopupMenu()) { m->setObjectName("toolbarMenu"); popup(m); }
         return;
     }
-    for (QToolBar* tb : l->findChildren<QToolBar*>()) {
-        if (tb->objectName().compare(name, Qt::CaseInsensitive) != 0 && tb->windowTitle().compare(name, Qt::CaseInsensitive) != 0) continue;
-        const bool on = flag(a, "open") ? true : flag(a, "close") ? false : !tb->isVisible();
+    // every bar of that name: a bar beside the path fields is there once per file display
+    QList<QToolBar*> named;
+    for (QToolBar* tb : l->findChildren<QToolBar*>())
+        if (tb->objectName().compare(name, Qt::CaseInsensitive) == 0 || tb->windowTitle().compare(name, Qt::CaseInsensitive) == 0) named << tb;
+    if (named.isEmpty()) { l->showMessage(QObject::tr("No toolbar called \"%1\"").arg(name)); return; }
+    const QVariant was = named.first()->property("cfgVisible");   // what it is set to (a bar of a hidden pane is hidden too)
+    const bool on = flag(a, "open") ? true : flag(a, "close") ? false : !(was.isValid() ? was.toBool() : !named.first()->isHidden());
+    for (QToolBar* tb : std::as_const(named)) {
         tb->setVisible(on);
         tb->setProperty("cfgVisible", on);
-        ToolbarBuilder::setToolbarVisible(tb->objectName(), on);
-        return;
     }
-    l->showMessage(QObject::tr("No toolbar called \"%1\"").arg(name));
+    ToolbarBuilder::setToolbarVisible(named.first()->objectName(), on);
 }
 
 // Undo: the last rename, new folder, copy or move (local ones)

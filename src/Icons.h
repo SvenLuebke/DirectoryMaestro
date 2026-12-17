@@ -10,9 +10,13 @@
 //   3. loose files in the icon folder itself: <icon folder>/<name>.svg|png|ico
 //   4. the system icon theme, then the few icons drawn in code ("builtin:...") or taken from the style.
 // <name> is the theme icon name, such as "edit-copy"; "builtin:filter" is looked for as "builtin-filter".
-// Icon folders: <configuration folder>/icons (yours) and <program folder>/icons (shipped themes).
+// Icon folders: <configuration folder>/icons (yours), <program folder>/icons and the themes built into the
+// program (resources/themes, such as "Maestro", the default). A theme may also hold "builtin-toolbar-grip",
+// the picture of the toolbars' drag handle.
 namespace Icons {
 QIcon get(const QString& name);
+QIcon themed(const QString& name);           // only from the theme in use (null if it has no picture)
+QIcon mirrored(const QIcon& icon);           // left and right exchanged
 
 bool isFile(const QString& name);            // names a picture file rather than a theme icon
 QString resolveFile(const QString& name);    // the absolute path of such a file ("" if missing)
@@ -22,6 +26,7 @@ QStringList fileFilters();                   // "*.png", "*.ico", ... that can b
 
 QString userFolder();                        // <configuration folder>/icons
 QStringList folders();                       // the icon folders, yours first
+bool isBuiltIn(const QString& folder);       // a theme folder inside the program (not on disk)
 QStringList themes();                        // the theme folders found in them
 void setTheme(const QString& theme);         // "" = none (system icons); application-wide
 QString theme();

@@ -6,6 +6,7 @@
 #include "ArchiveMime.h"
 #include "Platform.h"
 #include "Backdrop.h"
+#include <QHeaderView>
 #include <QApplication>
 
 #include <QDir>
@@ -17,6 +18,7 @@
 #include <QPainter>
 #include <QRubberBand>
 #include <QScrollBar>
+#include "FadingScrollBar.h"
 #include <QStyle>
 #include <QUrl>
 #include <QWheelEvent>
@@ -25,6 +27,7 @@
 FileView::FileView(QWidget* parent)
     : QTreeView(parent)
 {
+    FadingScrollBar::install(this);
     m_bandScroll.setInterval(30);
     connect(&m_bandScroll, &QTimer::timeout, this, &FileView::bandAutoScroll);
     applyRowColors();
@@ -322,10 +325,18 @@ QRect FileView::nameRect(const QModelIndex& idx) const
     return QRect(cell.left(), cell.top(), qMin(cell.width(), width + extra), cell.height());
 }
 
+/// The item at p in the viewport. "Only the name selects" (Preferences > Mouse): only over the name (nameRect).
+/// Otherwise anywhere in the row, also in the empty space right of the last column (the columns are not
+/// stretched to the edge).
 QModelIndex FileView::indexAt(const QPoint& p) const
 {
-    const QModelIndex idx = QTreeView::indexAt(p);
-    if (!m_selectByName || !idx.isValid()) return idx;
+    QModelIndex idx = QTreeView::indexAt(p);
+    if (!m_selectByName) {
+        const int end = header()->length() - header()->offset();   // the right end of the last column
+        if (!idx.isValid() && p.x() >= end && end > 0) idx = QTreeView::indexAt(QPoint(end - 1, p.y()));
+        return idx;
+    }
+    if (!idx.isValid()) return idx;
     const QRect r = nameRect(idx);
     return (p.x() >= r.left() && p.x() <= r.right()) ? idx : QModelIndex();
 }

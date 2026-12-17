@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Job Queue: progress bars -->
+  <rect x="1.5" y="3.5" width="21" height="4" rx="2" fill="#FFFFFF" stroke="#24456B"/>
+  <rect x="2.5" y="4.5" width="17" height="2" rx="1" fill="#1683ED"/>
+  <rect x="1.5" y="10" width="21" height="4" rx="2" fill="#FFFFFF" stroke="#24456B"/>
+  <rect x="2.5" y="11" width="11" height="2" rx="1" fill="#1683ED"/>
+  <rect x="1.5" y="16.5" width="21" height="4" rx="2" fill="#FFFFFF" stroke="#24456B"/>
+  <rect x="2.5" y="17.5" width="5" height="2" rx="1" fill="#1683ED"/>
+</svg>

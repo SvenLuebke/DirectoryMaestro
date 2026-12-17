@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Go: an arrow jumping across -->
+  <path d="M3.5 19 Q5 7 15.5 7.5" fill="none" stroke="#24456B" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M19.7 7.7 L14.73 11.07 L15.07 3.88Z" fill="#24456B" stroke="#24456B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M3.5 19 Q5 7 15.5 7.5" fill="none" stroke="#1683ED" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M19.7 7.7 L14.73 11.07 L15.07 3.88Z" fill="#1683ED"/>
+</svg>

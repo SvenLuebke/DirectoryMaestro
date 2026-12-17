@@ -6,10 +6,12 @@
 #include <QPushButton>
 #include <QStyleFactory>
 #include <QStyleOptionButton>
+#include <QToolBar>
 
 namespace {
 int g_radius = 0;
 int g_tipDelay = -1;   // -1: as the style has it
+QIcon g_grip;          // null: the style draws the toolbars' handle
 QPointer<RoundButtonStyle> g_style;
 
 void ensureStyle()
@@ -52,6 +54,18 @@ void setToolTipDelay(int ms)
 
 int toolTipDelay() { return g_tipDelay < 0 ? kDefaultToolTipDelay : g_tipDelay; }
 
+/// Sets the picture of the toolbars' drag handle: the icon theme's "builtin-toolbar-grip" (two blue dots
+/// in the theme "Maestro"); a null icon leaves the handle to the style. Installs the proxy style when a
+/// picture is set and repaints every toolbar. Called by DisplayConfig::applyGlobal after the icon theme.
+void setToolbarGrip(const QIcon& grip)
+{
+    if (grip.cacheKey() == g_grip.cacheKey()) return;
+    g_grip = grip;
+    if (!grip.isNull()) ensureStyle();
+    for (QWidget* w : QApplication::allWidgets())
+        if (qobject_cast<QToolBar*>(w)) w->update();
+}
+
 } // namespace ButtonStyle
 
 int RoundButtonStyle::styleHint(StyleHint hint, const QStyleOption* option, const QWidget* widget,
@@ -81,7 +95,9 @@ void RoundButtonStyle::drawControl(ControlElement element, const QStyleOption* o
     }
     const QPalette& pal = option->palette;
     const bool enabled = option->state & State_Enabled;
-    const QColor accent = pal.color(QPalette::Highlight);
+    // the accent of the active palette: on Windows the inactive Highlight is the window's background (for the
+    // selection of inactive lists), and the default button of an inactive window would lose its frame
+    const QColor accent = pal.color(QPalette::Active, QPalette::Highlight);
     QColor face = pal.color(QPalette::Button);
     if (enabled && (option->state & (State_Sunken | State_On))) face = mix(face, accent, 0.28);
     else if (enabled && (option->state & State_MouseOver)) face = mix(face, accent, 0.12);
@@ -112,6 +128,20 @@ void RoundButtonStyle::drawControl(ControlElement element, const QStyleOption* o
 void RoundButtonStyle::drawPrimitive(PrimitiveElement element, const QStyleOption* option, QPainter* painter,
                                      const QWidget* widget) const
 {
+    if (element == PE_IndicatorToolBarHandle && !g_grip.isNull()) {   // the theme's picture, upright, centred
+        // the picture is half as wide as high (8 x 16); on a vertical toolbar it is turned on its side
+        const bool across = option->state & State_Horizontal;   // a horizontal bar: the handle is a vertical strip
+        const QRect r = option->rect;
+        const int len = qMax(6, qMin(16, (across ? r.height() : r.width()) - 4));
+        QRect pic(0, 0, len / 2, len);
+        pic.moveCenter(QPoint(0, 0));
+        painter->save();
+        painter->translate(QRectF(r).center());
+        if (!across) painter->rotate(90);
+        g_grip.paint(painter, pic);
+        painter->restore();
+        return;
+    }
     // a rounded button shows its focus with its border: no extra focus frame around the text
     if (element == PE_FrameFocusRect && qobject_cast<const QPushButton*>(widget) && radiusFor(widget) > 0
         && !static_cast<const QPushButton*>(widget)->isFlat())

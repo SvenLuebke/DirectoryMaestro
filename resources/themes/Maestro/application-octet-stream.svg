@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Hex mode: the bytes as digits, 101 over 010 -->
+  <path d="M5 2.9 V10.1" fill="none" stroke="#24456B" stroke-width="3.8" stroke-linecap="round"/>
+  <ellipse cx="12" cy="6.5" rx="2.2" ry="3.6" fill="none" stroke="#24456B" stroke-width="3.8" stroke-linecap="round"/>
+  <path d="M19 2.9 V10.1" fill="none" stroke="#24456B" stroke-width="3.8" stroke-linecap="round"/>
+  <ellipse cx="5" cy="17.5" rx="2.2" ry="3.6" fill="none" stroke="#24456B" stroke-width="3.8" stroke-linecap="round"/>
+  <path d="M12 13.9 V21.1" fill="none" stroke="#24456B" stroke-width="3.8" stroke-linecap="round"/>
+  <ellipse cx="19" cy="17.5" rx="2.2" ry="3.6" fill="none" stroke="#24456B" stroke-width="3.8" stroke-linecap="round"/>
+  <path d="M5 2.9 V10.1" fill="none" stroke="#1683ED" stroke-width="2" stroke-linecap="round"/>
+  <ellipse cx="12" cy="6.5" rx="2.2" ry="3.6" fill="none" stroke="#1683ED" stroke-width="2" stroke-linecap="round"/>
+  <path d="M19 2.9 V10.1" fill="none" stroke="#1683ED" stroke-width="2" stroke-linecap="round"/>
+  <ellipse cx="5" cy="17.5" rx="2.2" ry="3.6" fill="none" stroke="#1683ED" stroke-width="2" stroke-linecap="round"/>
+  <path d="M12 13.9 V21.1" fill="none" stroke="#1683ED" stroke-width="2" stroke-linecap="round"/>
+  <ellipse cx="19" cy="17.5" rx="2.2" ry="3.6" fill="none" stroke="#1683ED" stroke-width="2" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Close Window: a window with a red cross -->
+  <rect x="1.5" y="2.5" width="19" height="16" rx="1" fill="#FFFFFF"/>
+  <path d="M2.5 2 H19.5 Q21 2 21 3.5 V5 H1 V3.5 Q1 2 2.5 2Z" fill="#1683ED"/>
+  <rect x="1.5" y="2.5" width="19" height="16" rx="1" fill="none" stroke="#24456B"/>
+  <rect x="3" y="7" width="2" height="2" fill="#1683ED"/>
+  <rect x="6" y="7.5" width="8" height="1" fill="#AAB8C9"/>
+  <rect x="3" y="11" width="2" height="2" fill="#1683ED"/>
+  <rect x="6" y="11.5" width="8" height="1" fill="#AAB8C9"/>
+  <circle cx="18" cy="18" r="6" fill="#FFFFFF"/>
+  <circle cx="18" cy="18" r="5" fill="#E0483E" stroke="#24456B"/>
+  <path d="M16 16 L20 20 M20 16 L16 20" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

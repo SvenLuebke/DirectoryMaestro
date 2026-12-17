@@ -13,6 +13,11 @@
 #include "FileClipboard.h"
 #include "Platform.h"
 #include <QClipboard>
+#include <QBuffer>
+#include <QImageWriter>
+#include <QMimeData>
+#include <QSaveFile>
+#include "Undo.h"
 #include "FolderTab.h"
 #include "Job.h"
 #include "JobQueue.h"
@@ -337,18 +342,33 @@ void CmdRun::EditCutFiles(Window* l, Args)
     l->showMessage(QObject::tr("%n item(s) cut: paste them where they should go", nullptr, int(sel.size())));
 }
 
-/// into the SOURCE folder; {"dir": ...} pastes elsewhere
-void CmdRun::EditPaste(Window* l, Args a)
+/// The folder a paste goes into: {"dir": ...}, else the SOURCE pane's paste target. "" (with the reason
+/// shown) for find results and inside archives. Used by edit.paste and edit.pasteAsFile.
+static QString pasteFolder(Window* l, const QVariantMap& a)
 {
     FilePane* p = l->source();
     const QString target = a.value("dir").toString().isEmpty() ? (p ? p->pasteTarget() : QString()) : a.value("dir").toString();
     if (target.isEmpty() || FindResults::isResults(target)) {
         if (p && p->isResults()) l->showMessage(FindResults::notAFolderMessage());
+        return {};
+    }
+    if (Archive::isInside(target)) { l->showMessage(Archive::readOnlyMessage()); return {}; }
+    return target;
+}
+
+/// into the SOURCE folder; {"dir": ...} pastes elsewhere. A picture or text on the clipboard instead of
+/// files: written as a file (edit.pasteAsFile).
+void CmdRun::EditPaste(Window* l, Args a)
+{
+    const FileClipboard::Content c = FileClipboard::current();
+    if (c.paths.isEmpty()) {
+        const QMimeData* m = QApplication::clipboard()->mimeData();
+        if (m && (m->hasImage() || (m->hasText() && !m->text().isEmpty()))) { EditPasteAsFile(l, a); return; }
+        l->showMessage(QObject::tr("The clipboard holds no files, picture or text"));
         return;
     }
-    const FileClipboard::Content c = FileClipboard::current();
-    if (c.paths.isEmpty()) { l->showMessage(QObject::tr("The clipboard holds no files")); return; }
-    if (Archive::isInside(target)) { l->showMessage(Archive::readOnlyMessage()); return; }
+    const QString target = pasteFolder(l, a);
+    if (target.isEmpty()) return;
     QStringList real;
     for (const QString& s : c.paths) {
         // cut and pasted into the folder it is in: nothing to do
@@ -361,6 +381,61 @@ void CmdRun::EditPaste(Window* l, Args a)
     JobQueue::instance().enqueue(new Job(c.cut ? Job::Move : Job::Copy, real, target));
     if (c.cut) QApplication::clipboard()->clear();   // like Explorer: what was cut is pasted once
     l->showJobs();
+}
+
+/// edit.pasteAsFile: the picture on the clipboard as an image file (PNG; {"format": "jpg"} or another
+/// format Qt writes), or else its text as a UTF-8 .txt file, in the SOURCE folder ({"dir": ...} elsewhere;
+/// local folders only). Named "Clipboard Image" / "Clipboard Text" in the language in use, or {"name": ...};
+/// a name in use gets " (2)", " (3)", ... The new file is selected, logged, and can be undone (to the trash).
+/// Paste Files (Ctrl+V) comes here when the clipboard holds no files.
+/// Example: edit.pasteAsFile FORMAT=jpg NAME=Screenshot
+void CmdRun::EditPasteAsFile(Window* l, Args a)
+{
+    const QString target = pasteFolder(l, a);
+    if (target.isEmpty()) return;
+    if (Vfs::isVirtual(target)) { l->showMessage(QObject::tr("A picture or text can only be pasted into a local folder")); return; }
+    const QMimeData* m = QApplication::clipboard()->mimeData();
+    QByteArray bytes;
+    QString base, suffix;
+    if (m && m->hasImage()) {
+        const QImage img = qvariant_cast<QImage>(m->imageData());
+        QByteArray format = a.value("format").toString().toLower().toLatin1();
+        if (format.isEmpty()) format = "png";
+        if (format == "jpeg") format = "jpg";
+        QBuffer buf(&bytes);
+        buf.open(QIODevice::WriteOnly);
+        QImageWriter w(&buf, format);
+        if (format == "jpg") w.setQuality(92);   // as the image commands (imageOp)
+        if (img.isNull() || !w.write(img)) {
+            l->showMessage(QObject::tr("The picture could not be written as %1").arg(QString::fromLatin1(format).toUpper()));
+            return;
+        }
+        base = QObject::tr("Clipboard Image");
+        suffix = QString::fromLatin1(format);
+    } else if (m && m->hasText() && !m->text().isEmpty()) {
+        bytes = m->text().toUtf8();
+        base = QObject::tr("Clipboard Text");
+        suffix = QStringLiteral("txt");
+    } else {
+        l->showMessage(QObject::tr("The clipboard holds no picture or text"));
+        return;
+    }
+    if (const QString own = a.value("name").toString().trimmed(); !own.isEmpty()) {
+        const QFileInfo fi(own);   // a name of its own; its extension wins when it has one
+        base = fi.suffix().isEmpty() ? own : fi.completeBaseName();
+        if (!fi.suffix().isEmpty() && !(m && m->hasImage())) suffix = fi.suffix();
+    }
+    const QDir dir(target);
+    QString file = dir.filePath(base + '.' + suffix);
+    for (int n = 2; QFileInfo::exists(file); ++n) file = dir.filePath(QStringLiteral("%1 (%2).%3").arg(base).arg(n).arg(suffix));
+    QSaveFile f(file);
+    const bool done = f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size() && f.commit();
+    FileLog::add(QStringLiteral("pasteAsFile"), QString(), file, done ? QStringLiteral("ok") : QStringLiteral("failed"),
+                 done ? QString() : f.errorString());
+    if (!done) { l->showMessage(QObject::tr("Could not write \"%1\": %2").arg(QFileInfo(file).fileName(), f.errorString())); return; }
+    Undo::push(Undo::make(Undo::Copy, {{QString(), file}}));   // undone like a copy: the new file goes to the trash
+    if (FilePane* p = l->source(); p && Platform::pathsEqual(p->path(), target)) p->selectPath(file);
+    l->showMessage(QObject::tr("Pasted as \"%1\"").arg(QFileInfo(file).fileName()));
 }
 
 /// The size of everything inside the selected folders (or the folder shown when no folder is

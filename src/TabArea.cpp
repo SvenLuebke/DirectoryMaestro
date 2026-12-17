@@ -206,6 +206,7 @@ int TabArea::insertTab(int index, QWidget* page, const QString& text)
         emit currentChanged(0);
     }
     updateBar();
+    emit tabInserted(page);
     return i;
 }
 

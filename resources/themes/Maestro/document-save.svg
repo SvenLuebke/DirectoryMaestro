@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Save: a disk -->
+  <path d="M2.5 4 Q2.5 2.5 4 2.5 H18.5 L21.5 5.5 V20 Q21.5 21.5 20 21.5 H4 Q2.5 21.5 2.5 20Z" fill="#1683ED" stroke="#24456B" stroke-linejoin="round"/>
+  <rect x="7.5" y="2.5" width="9" height="6" fill="#FFFFFF" stroke="#24456B"/>
+  <rect x="12.8" y="4" width="2" height="3" fill="#24456B"/>
+  <rect x="6.1" y="12.9" width="12.8" height="8.6" fill="#FFFFFF" stroke="#24456B"/>
+  <rect x="8.1" y="15.4" width="8.8" height="1" fill="#AAB8C9"/>
+  <rect x="8.1" y="17.9" width="6.8" height="1" fill="#AAB8C9"/>
+</svg>

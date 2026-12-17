@@ -1,4 +1,5 @@
 #pragma once
+#include <QIcon>
 #include <QProxyStyle>
 
 // Push buttons (OK, Cancel, Apply, Find, ...) with rounded corners: a proxy over the style in use
@@ -12,6 +13,8 @@ int radius();
 // ms until a tooltip shows; kDefaultToolTipDelay leaves it to the style (installs the proxy style otherwise)
 void setToolTipDelay(int ms);
 int toolTipDelay();
+// the toolbars' drag handle drawn as this picture (the icon theme's "builtin-toolbar-grip"); null: the style's own
+void setToolbarGrip(const QIcon& grip);
 constexpr int kDefaultToolTipDelay = 700;
 constexpr int kDefaultRadius = 6;
 constexpr int kMaxRadius = 14;

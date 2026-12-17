@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Sort By: bars by length, an arrow down -->
+  <rect x="1.5" y="3.5" width="5" height="3" rx="0.5" fill="#AAB8C9" stroke="#24456B"/>
+  <rect x="1.5" y="9.5" width="8" height="3" rx="0.5" fill="#8CC4F8" stroke="#24456B"/>
+  <rect x="1.5" y="15.5" width="11" height="3" rx="0.5" fill="#1683ED" stroke="#24456B"/>
+  <path d="M19 3 V15" fill="none" stroke="#24456B" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M19 19.2 L15.4 14.4 L22.6 14.4Z" fill="#24456B" stroke="#24456B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M19 3 V15" fill="none" stroke="#1683ED" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M19 19.2 L15.4 14.4 L22.6 14.4Z" fill="#1683ED"/>
+</svg>

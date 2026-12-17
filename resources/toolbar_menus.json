@@ -48,6 +48,11 @@
           "shortcut": "Ctrl+V"
         },
         {
+          "command": "edit.pasteAsFile",
+          "shortcut": "Ctrl+Shift+V",
+          "locked": true
+        },
+        {
           "command": "edit.undo",
           "shortcut": "Ctrl+Z"
         },
@@ -282,6 +287,15 @@
         },
         {
           "command": "layout.dual"
+        },
+        {
+          "command": "layout.folderToOther"
+        },
+        {
+          "command": "layout.swapPanes"
+        },
+        {
+          "command": "layout.syncNavigation"
         },
         {
           "command": "view.preview",

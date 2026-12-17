@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Server: two units on a network line -->
+  <rect x="3.5" y="1.5" width="17" height="6" rx="1" fill="#FFFFFF" stroke="#24456B"/>
+  <circle cx="6.5" cy="4.5" r="1.2" fill="#1683ED"/>
+  <rect x="10" y="4.0" width="8" height="1" fill="#AAB8C9"/>
+  <rect x="3.5" y="8.5" width="17" height="6" rx="1" fill="#FFFFFF" stroke="#24456B"/>
+  <circle cx="6.5" cy="11.5" r="1.2" fill="#1683ED"/>
+  <rect x="10" y="11.0" width="8" height="1" fill="#AAB8C9"/>
+  <path d="M12 14.5 V19.5 M3.5 20.5 H20.5" fill="none" stroke="#24456B" stroke-width="1.6" stroke-linecap="round"/>
+  <circle cx="12" cy="20.5" r="2" fill="#1683ED" stroke="#24456B"/>
+</svg>

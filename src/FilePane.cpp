@@ -15,6 +15,8 @@
 #include <QMenu>
 #include <QShortcut>
 #include <QStackedWidget>
+#include <QToolBar>
+#include <QToolButton>
 #include "FileModel.h"
 #include "FileView.h"
 #include "FileIconView.h"
@@ -37,6 +39,7 @@
 #include <QHash>
 
 #include <QHeaderView>
+#include <QTreeView>
 #include <QItemSelectionModel>
 #include <QKeyEvent>
 #include <QCheckBox>
@@ -47,6 +50,9 @@
 #include <QPainter>
 #include "Icons.h"
 #include <QLineEdit>
+#include <QListView>
+#include <QScrollBar>
+#include <QShowEvent>
 #include <QToolButton>
 #include <QHBoxLayout>
 #include <QMenu>
@@ -64,6 +70,101 @@ static QStringList& filterHistory()
     return h;
 }
 
+
+namespace {
+/// Scrolls the list sideways while a column header is dragged near or past the left or right edge, and keeps
+/// the place where the column would go up to date. Qt's own scrolling for this starts at 1 pixel per 50 ms,
+/// stops soon and leaves that place where it was, so moving a column into the hidden part of a narrow pane
+/// crawled; it is switched off (setAutoScroll(false)). Installed on the header's viewport by FilePane.
+class HeaderDragScroll : public QObject
+{
+public:
+    /// Watches the header of view; the object belongs to the header.
+    explicit HeaderDragScroll(QTreeView* view) : QObject(view->header()), m_view(view)
+    {
+        QHeaderView* h = view->header();
+        h->setAutoScroll(false);
+        h->viewport()->installEventFilter(this);
+        m_timer.setInterval(16);
+        connect(&m_timer, &QTimer::timeout, this, &HeaderDragScroll::step);
+    }
+
+protected:
+    /// A press on a column (not on the line between two, which resizes) starts watching; moves near an edge
+    /// start the scrolling, a move away from it or the release stop it.
+    bool eventFilter(QObject*, QEvent* e) override
+    {
+        if (m_sending) return false;
+        QHeaderView* h = m_view->header();
+        switch (e->type()) {
+        case QEvent::MouseButtonPress: {
+            const auto* me = static_cast<QMouseEvent*>(e);
+            const int x = me->position().toPoint().x();
+            const int logical = h->logicalIndexAt(x);
+            const int grip = h->style()->pixelMetric(QStyle::PM_HeaderGripMargin, nullptr, h);
+            const int left = h->sectionViewportPosition(logical);
+            m_moving = me->button() == Qt::LeftButton && logical >= 0 && h->sectionsMovable()
+                       && (h->visualIndex(logical) > 0 || h->isFirstSectionMovable())
+                       && x >= left + grip && x <= left + h->sectionSize(logical) - grip;
+            break;
+        }
+        case QEvent::MouseMove:
+            if (!m_moving) break;
+            m_global = static_cast<QMouseEvent*>(e)->globalPosition().toPoint();
+            if (speed() != 0) { if (!m_timer.isActive()) m_timer.start(); }
+            else m_timer.stop();
+            break;
+        case QEvent::MouseButtonRelease:
+            m_moving = false;
+            m_timer.stop();
+            break;
+        default:
+            break;
+        }
+        return false;
+    }
+
+private:
+    /// Pixels to scroll per step: negative to the left, positive to the right, 0 away from the edges.
+    /// Grows with how far the mouse is inside the edge zone or past the edge.
+    int speed() const
+    {
+        const QWidget* vp = m_view->header()->viewport();
+        const int x = vp->mapFromGlobal(m_global).x();
+        const int zone = 24;
+        if (x < zone) return -qBound(2, (zone - x) / 2, 60);
+        if (x > vp->width() - zone) return qBound(2, (x - (vp->width() - zone)) / 2, 60);
+        return 0;
+    }
+
+    /// One step: scrolls the list, then tells the header the mouse moved, so the place for the column follows.
+    void step()
+    {
+        if (!m_moving || !(QApplication::mouseButtons() & Qt::LeftButton)) { m_timer.stop(); return; }
+        const int px = speed();
+        QScrollBar* bar = m_view->horizontalScrollBar();
+        const int before = bar->value();
+        if (px != 0) bar->setValue(before + px);
+        if (px == 0 || bar->value() == before) { m_timer.stop(); return; }
+        QWidget* vp = m_view->header()->viewport();
+        const QPoint global = m_global;
+        QPoint at = vp->mapFromGlobal(global);
+        at.setX(qBound(0, at.x(), vp->width() - 1));   // over a column, so the header finds a place
+        at.setY(qBound(0, at.y(), vp->height() - 1));
+        QMouseEvent move(QEvent::MouseMove, QPointF(at), QPointF(global), Qt::NoButton, Qt::LeftButton,
+                         QApplication::keyboardModifiers());
+        m_sending = true;
+        QApplication::sendEvent(vp, &move);
+        m_sending = false;
+    }
+
+    QTreeView* m_view;
+    QTimer m_timer;
+    bool m_moving = false;    ///< a column header is pressed (it may be dragged)
+    bool m_sending = false;   ///< the move sent by step() is under way
+    QPoint m_global;          ///< where the mouse was last, on the screen
+};
+}
 
 /// Builds the pane: path bar (folder buttons and text field), filter bar, message banner, the detail list and
 /// the icon views over one model (local folders: FileModel; servers, archives, find results: RemoteModel), with
@@ -88,23 +189,35 @@ FilePane::FilePane(const QString& path, QWidget* parent)
     // typing). The folder buttons have it as their last button, the text field as a trailing action.
     connect(m_pathBar, &PathBar::historyRequested, this, &FilePane::showHistoryMenu);
     {
-        const int s = 16;
-        QPixmap arrow(s * 2, s * 2);   // drawn by the style, at twice the size for sharp high-dpi screens
-        arrow.setDevicePixelRatio(2);
-        arrow.fill(Qt::transparent);
-        QPainter painter(&arrow);
-        QStyleOption opt;
-        opt.rect = QRect(3, 4, s - 6, s - 8);
-        opt.palette = palette();
-        opt.state = QStyle::State_Enabled;
-        style()->drawPrimitive(QStyle::PE_IndicatorArrowDown, &opt, &painter, this);
-        painter.end();
-        QAction* history = m_pathEdit->addAction(QIcon(arrow), QLineEdit::TrailingPosition);
+        QAction* history = m_pathEdit->addAction(PathBar::historyIcon(palette()), QLineEdit::TrailingPosition);
         history->setObjectName("pathEditHistory");
         history->setToolTip(tr("Folders visited lately (Alt+Down)"));
         connect(history, &QAction::triggered, this, &FilePane::showHistoryMenu);
     }
-    lay->addWidget(m_pathStack);
+    // one coloured frame (setActive) around the path and the bars the window gives (setPathBars);
+    // a line in the frame's colour shows where the path and its drop-down end
+    auto* pathFrame = new QFrame(this);
+    pathFrame->setObjectName("pathFrame");
+    pathFrame->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    m_pathFrame = pathFrame;
+    m_pathRow = new QHBoxLayout(pathFrame);
+    m_pathRow->setContentsMargins(0, 0, 0, 0);
+    m_pathRow->setSpacing(0);
+    m_pathSep = new QFrame(pathFrame);
+    m_pathSep->setObjectName("pathSeparator");
+    m_pathSep->setFixedWidth(2);
+    m_pathSep->hide();
+    m_pathTools = new QWidget(pathFrame);
+    m_pathTools->setObjectName("pathTools");
+    auto* toolsLay = new QHBoxLayout(m_pathTools);
+    toolsLay->setContentsMargins(2, 0, 2, 0);
+    toolsLay->setSpacing(1);
+    m_pathTools->hide();
+    m_pathStack->setParent(pathFrame);
+    m_pathRow->addWidget(m_pathStack, 1);
+    m_pathRow->addWidget(m_pathSep);
+    m_pathRow->addWidget(m_pathTools);
+    lay->addWidget(pathFrame);
     m_banner = new QLabel(this);
     m_banner->setObjectName("remoteBanner");
     m_banner->setWordWrap(true);
@@ -163,6 +276,7 @@ FilePane::FilePane(const QString& path, QWidget* parent)
         }
         m_banner->hide();
         scheduleStats();
+        if (m_pendingRow >= 0 || m_pendingTop >= 0) pendingLoaded();
         emit remoteLoaded();
     });
     // Remote folders are not watched by the system: re-read them when a job changed them.
@@ -219,6 +333,7 @@ FilePane::FilePane(const QString& path, QWidget* parent)
     connect(m_fontSave, &QTimer::timeout, this, [this] {
         DisplayConfig c = DisplayConfig::load();
         if (c.fontSize != m_fontSize) { c.fontSize = m_fontSize; DisplayConfig::save(c); }
+        m_defaults.fontSize = m_fontSize;   // saved from here: nothing to give this pane again (applyDefaults)
     });
     auto fontStep = [this](int steps) {
         int now = m_fontSize;
@@ -299,9 +414,10 @@ FilePane::FilePane(const QString& path, QWidget* parent)
     m_filterCombo->installEventFilter(this);
 
     QHeaderView* h = m_view->header();
-    h->setStretchLastSection(true);
+    h->setStretchLastSection(false);          // every column keeps its width (moving one does not resize the others)
     h->setSectionResizeMode(QHeaderView::Interactive);
     h->setSectionsMovable(true);              // drag column headers to reorder
+    new HeaderDragScroll(m_view);             // the list scrolls along when a column is dragged to an edge
     h->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(h, &QHeaderView::customContextMenuRequested, this, &FilePane::showHeaderMenu);
 
@@ -310,6 +426,7 @@ FilePane::FilePane(const QString& path, QWidget* parent)
     connect(&m_statsTimer, &QTimer::timeout, this, &FilePane::statsChanged);
 
     connect(m_model, &QFileSystemModel::directoryLoaded, this, [this](const QString& p) {
+        if (p == m_path && (m_pendingRow >= 0 || m_pendingTop >= 0)) QTimer::singleShot(0, this, [this] { pendingLoaded(); });
         if (p == m_path || m_recursive) scheduleStats();
         // recursive view + filter: a folder that was kept until it was read is decided now
         if (m_recursive && !m_proxy->filterText().isEmpty()) m_refilterTimer.start();
@@ -409,11 +526,13 @@ FilePane::FilePane(const QString& path, QWidget* parent)
     m_pathEdit->installEventFilter(this);
 
     setActive(false);
-    applyDisplay(DisplayConfig::load(), /*applyRecursiveDefault=*/true);
+    m_defaults = DisplayConfig::load();
+    applyDisplay(m_defaults, /*applyRecursiveDefault=*/true);
     navigate(path, true);
 }
 
 static FilePane::PathColors g_pathColors;
+static constexpr int kPathRadius = 4;   // the path frame's corners, px
 
 /// Sets the path field colours of all panes (Preferences > Appearance; "" = system colours).
 void FilePane::setPathColors(const PathColors& c) { g_pathColors = c; }
@@ -442,9 +561,13 @@ void FilePane::setActive(bool on)
     m_active = on;
     const QString border = pathColor(on, false).name(QColor::HexArgb);
     const QString back = pathColor(on, true).name(QColor::HexArgb);
-    m_pathEdit->setStyleSheet(QStringLiteral("QLineEdit{border:2px solid %1;padding:2px;background:%2;}").arg(border, back));
-    m_pathBar->setStyleSheet(QStringLiteral("QFrame#pathBar{border:2px solid %1;background:%2;}"
-                                            "QToolButton{padding:0px 2px;}").arg(border, back));
+    // one frame around the breadcrumbs (or the text field that replaces them while typing) and the buttons
+    // beside them; the line between them in the frame's colour
+    m_pathFrame->setStyleSheet(QStringLiteral("QFrame#pathFrame{border:2px solid %1;border-radius:%3px;background:%2;}"
+                                              "QFrame#pathSeparator{background:%1;border:none;margin:3px 0px;}")
+                                   .arg(border, back).arg(kPathRadius));
+    m_pathEdit->setStyleSheet(QStringLiteral("QLineEdit{border:none;background:transparent;padding:2px;}"));
+    m_pathBar->setStyleSheet(QStringLiteral("QFrame#pathBar{border:none;background:transparent;}QToolButton{padding:0px 2px;}"));
     m_pathBar->setFixedHeight(m_pathEdit->sizeHint().height());
 }
 
@@ -627,21 +750,72 @@ void FilePane::applyColumns(const QList<C::ColumnSpec>& cols)
         h->moveSection(h->visualIndex(logical), visual++);
         h->resizeSection(logical, s.width > 0 ? s.width : C::defaultWidth(logical));
     }
-    // find results come from many folders: the Location column is shown there (not kept in the display)
-    m_locationAdded = false;
-    if (isResults() && h->isSectionHidden(C::Location)) {
-        h->setSectionHidden(C::Location, false);
-        h->moveSection(h->visualIndex(C::Location), qMin(1, visual));
-        h->resizeSection(C::Location, 320);
-        m_locationAdded = true;
+}
+
+/// The columns the header shows now, in their order and with their widths.
+QList<DisplayConfig::ColumnSpec> FilePane::headerColumns() const
+{
+    QList<C::ColumnSpec> cols;
+    const QHeaderView* h = m_view->header();
+    for (int v = 0; v < h->count(); ++v) {
+        const int logical = h->logicalIndex(v);
+        if (!h->isSectionHidden(logical)) cols << C::ColumnSpec{C::columnId(logical), h->sectionSize(logical)};
     }
+    return cols;
+}
+
+/// The columns of find results to keep: none (= the folder columns with Location, resultsColumnsOf) while
+/// shown is just that, else shown.
+static QList<DisplayConfig::ColumnSpec> resultColumnsToKeep(const QList<DisplayConfig::ColumnSpec>& folder,
+                                                           const QList<DisplayConfig::ColumnSpec>& shown)
+{
+    return shown == DisplayConfig::resultsColumnsOf(folder, {}) ? QList<DisplayConfig::ColumnSpec>{} : shown;
+}
+
+/// Puts the columns for what the pane shows into the header: find results have their own (with Location,
+/// DisplayConfig::resultsColumns), folders theirs. Only when the pane changes between the two: the columns as
+/// arranged stay for the next folder, and for the next search in a results tab. Called after navigating.
+void FilePane::showColumnSet()
+{
+    const bool results = isResults();
+    if (results == m_resultColumnsShown) return;
+    const QList<C::ColumnSpec> shown = headerColumns();
+    if (results) m_folderColumns = shown;
+    else m_resultColumns = resultColumnsToKeep(m_folderColumns, shown);
+    m_resultColumnsShown = results;
+    applyColumns(results ? C::resultsColumnsOf(m_folderColumns, m_resultColumns) : m_folderColumns);
+}
+
+/// Changed saved settings (Preferences, "Save Columns and Sorting as Default", a settings set) for a pane
+/// that is already shown. What the pane can change for itself (columns, sorting, folders first, thumbnail
+/// size, font size) keeps the pane's own value unless that saved setting itself changed: saving the columns
+/// of one pane does not reset the zoom of the other. Everything else is applied as given (applyDisplay).
+/// Used by Window::applyDisplayToAll.
+void FilePane::applyDefaults(const DisplayConfig& cfg)
+{
+    DisplayConfig c = cfg;
+    const DisplayConfig own = display();
+    const DisplayConfig& was = m_defaults;
+    if (c.columns == was.columns) c.columns = own.columns;
+    if (c.resultsColumns == was.resultsColumns) c.resultsColumns = own.resultsColumns;
+    if (c.sortColumn == was.sortColumn && c.sortDescending == was.sortDescending) {
+        c.sortColumn = own.sortColumn;
+        c.sortDescending = own.sortDescending;
+    }
+    if (c.foldersFirst == was.foldersFirst) c.foldersFirst = own.foldersFirst;
+    if (c.thumbnailSize == was.thumbnailSize) c.thumbnailSize = own.thumbnailSize;
+    if (c.fontSize == was.fontSize) c.fontSize = own.fontSize;
+    m_defaults = cfg;
+    applyDisplay(c);
 }
 
 /// Display format. applyDisplay() sets columns, sorting, double-click actions and the
 /// recursive depth; with applyRecursiveDefault it also switches the recursive view on/off.
 void FilePane::applyDisplay(const DisplayConfig& cfg, bool applyRecursiveDefault)
 {
-    applyColumns(cfg.columns);
+    m_folderColumns = cfg.columns;
+    m_resultColumns = cfg.resultsColumns;
+    applyColumns(m_resultColumnsShown ? C::resultsColumnsOf(m_folderColumns, m_resultColumns) : m_folderColumns);
     setFoldersFirst(cfg.foldersFirst);
     m_view->sortByColumn(qMax(0, C::columnIndex(cfg.sortColumn)),
                          cfg.sortDescending ? Qt::DescendingOrder : Qt::AscendingOrder);
@@ -681,11 +855,9 @@ DisplayConfig FilePane::display() const
 {
     DisplayConfig c;
     const QHeaderView* h = m_view->header();
-    for (int v = 0; v < h->count(); ++v) {
-        const int logical = h->logicalIndex(v);
-        if (h->isSectionHidden(logical) || (m_locationAdded && logical == C::Location)) continue;
-        c.columns << C::ColumnSpec{C::columnId(logical), h->sectionSize(logical)};
-    }
+    const QList<C::ColumnSpec> shown = headerColumns();   // the ones of folders, or of find results
+    c.columns = m_resultColumnsShown ? m_folderColumns : shown;
+    c.resultsColumns = m_resultColumnsShown ? resultColumnsToKeep(m_folderColumns, shown) : m_resultColumns;
     c.sortColumn = C::columnId(h->sortIndicatorSection());
     if (c.sortColumn.isEmpty()) c.sortColumn = "name";
     c.sortDescending = h->sortIndicatorOrder() == Qt::DescendingOrder;
@@ -757,6 +929,7 @@ void FilePane::showHeaderMenu(const QPoint& pos)
         DisplayConfig c = DisplayConfig::load();
         const DisplayConfig mine = display();
         c.columns = mine.columns;
+        c.resultsColumns = mine.resultsColumns;   // arranged in a results tab: those are kept
         c.sortColumn = mine.sortColumn;
         c.sortDescending = mine.sortDescending;
         c.foldersFirst = mine.foldersFirst;
@@ -892,12 +1065,14 @@ void FilePane::setRemoteMode(bool on)
     if (on == m_isRemote) return;
     // Swapping the proxy's source resets the header: keep columns and sorting as they are.
     const DisplayConfig d = display();
+    const QList<C::ColumnSpec> shown = headerColumns();
     m_isRemote = on;
     if (on && m_recursive) { stopExpanding(); m_view->collapseAll(); }
     m_proxy->setRemoteActive(on);
-    applyColumns(d.columns);
+    applyColumns(shown);
     m_view->sortByColumn(qMax(0, C::columnIndex(d.sortColumn)), d.sortDescending ? Qt::DescendingOrder : Qt::AscendingOrder);
     if (!on) m_banner->hide();
+    showColumnSet();   // back from find results: the folder columns
 }
 
 /// Adds p to the Back/Forward history (anything after the current position is dropped).
@@ -929,7 +1104,7 @@ void FilePane::showVirtual(const QString& u, bool rec, const QString& waitText)
     m_proxy->setRootPath(u);
     m_remote->load(u);
     setRootIndex(QModelIndex());
-    applyColumns(display().columns);   // the Location column for find results, or away again
+    showColumnSet();   // find results have their own columns (with Location)
     m_failedPath.clear();
     m_pathEdit->setText(displayPath(u));
     m_pathBar->setPath(u);
@@ -958,6 +1133,7 @@ bool FilePane::navigate(const QString& typed, bool record)
                              : QDir::cleanPath(QDir::fromNativeSeparators(PathAliases::expandTarget(path.trimmed())));
         if (want != m_path && m_lockGuard(want)) return true;
     }
+    clearPendingRow();   // a place asked for belongs to the folder before
     ++m_navGen;   // a network check still out for an earlier request loses to this one
     if (m_netWaiting) { m_netWaiting = false; m_banner->hide(); }
     if (Remote::isRemote(path.trimmed())) return navigateRemote(path.trimmed(), record);
@@ -1177,6 +1353,118 @@ void FilePane::selectPath(const QString& path)
         disconnect(*conn);
         delete conn;
     });
+}
+
+/// The row of the focused item among the items of the folder shown, in the order shown (0 = the first);
+/// -1 when there is none or it lies in a subfolder (recursive view). Kept in layouts (Layouts::capture).
+int FilePane::currentRow() const
+{
+    const QModelIndex i = m_view->selectionModel()->currentIndex();
+    return i.isValid() && i.parent() == m_view->rootIndex() ? i.row() : -1;
+}
+
+/// Whether view v puts its items in columns and scrolls sideways ("list"); the others go down in rows.
+static bool scrollsSideways(const QAbstractItemView* v)
+{
+    const auto* lv = qobject_cast<const QListView*>(v);
+    return lv && lv->flow() == QListView::TopToBottom;
+}
+
+/// The row of the first item at the start of the list (the top; the left in "list", which scrolls sideways),
+/// in the order shown (0 = the first), and in offset how many pixels of it are scrolled out of view; -1 when
+/// the folder has no items. A tab not on screen since a layout gave it its place answers with that place.
+/// Kept in layouts with currentRow (Layouts::capture). Example: int off; const int top = pane->topRow(&off);
+int FilePane::topRow(int* offset) const
+{
+    if (offset) *offset = 0;
+    if (m_pendingTop >= 0 && !m_pendingShown) {
+        if (offset) *offset = m_pendingTopOffset;
+        return m_pendingTop;
+    }
+    const QAbstractItemView* v = currentView();
+    const QModelIndex root = v->rootIndex();
+    const int n = m_proxy->rowCount(root);
+    if (n == 0) return -1;
+    const bool side = scrollsSideways(v);
+    int lo = 0, hi = n - 1;
+    while (lo < hi) {   // the first item that reaches into the list: items follow each other in row order
+        const int mid = (lo + hi) / 2;
+        const QRect r = v->visualRect(m_proxy->index(mid, 0, root));
+        if ((side ? r.right() : r.bottom()) < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    const QRect r = v->visualRect(m_proxy->index(lo, 0, root));
+    if (offset) *offset = qMax(0, -(side ? r.left() : r.top()));
+    return lo;
+}
+
+/// Focuses and selects the item in a row of the folder shown, in the order shown (the last one when there
+/// are fewer), and with top >= 0 scrolls the list so that the item in row top is at its start, topOffset
+/// pixels of it out of view (topRow gives both). A folder still being read gets it again when it is loaded;
+/// a list not on screen scrolls when it is shown. Used by Layouts::apply. Example: pane->selectRow(3, 120, 6)
+void FilePane::selectRow(int row, int top, int topOffset)
+{
+    if (row < 0 && top < 0) return;
+    m_pendingRow = row;
+    m_pendingTop = top;
+    m_pendingTopOffset = qMax(0, topOffset);
+    m_pendingShown = false;
+    showPendingRow();
+}
+
+/// Shows the place selectRow asked for, if the folder has items yet: the focused row, and the top row at the
+/// start of the list (only on screen, where the list has its size). Returns whether it is shown; it stays
+/// asked for until the folder is loaded (pendingLoaded).
+bool FilePane::showPendingRow()
+{
+    QAbstractItemView* v = currentView();
+    const QModelIndex root = v->rootIndex();
+    const int n = m_proxy->rowCount(root);
+    if ((m_pendingRow < 0 && m_pendingTop < 0) || n == 0) return false;
+    if (m_pendingRow >= 0) {
+        const QModelIndex i = m_proxy->index(qMin(m_pendingRow, n - 1), 0, root);
+        m_view->selectionModel()->setCurrentIndex(i, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+        if (m_pendingTop < 0) v->scrollTo(i);
+    }
+    if (m_pendingTop >= 0) {
+        if (!v->isVisible()) return false;
+        const QModelIndex t = m_proxy->index(qMin(m_pendingTop, n - 1), 0, root);
+        const bool side = scrollsSideways(v);
+        v->scrollTo(t, QAbstractItemView::PositionAtTop);
+        // the pixels into the item: where the scroll bar counts pixels (per item it starts at the item)
+        if ((side ? v->horizontalScrollMode() : v->verticalScrollMode()) == QAbstractItemView::ScrollPerPixel) {
+            QScrollBar* sb = side ? v->horizontalScrollBar() : v->verticalScrollBar();
+            const QRect r = v->visualRect(t);
+            sb->setValue(sb->value() + (side ? r.left() : r.top()) + m_pendingTopOffset);
+        }
+    }
+    m_pendingShown = true;
+    return true;
+}
+
+/// The folder asked for is read: the place selectRow asked for is shown and done. A list not on screen
+/// keeps it until it is shown (showEvent).
+void FilePane::pendingLoaded()
+{
+    m_pendingLoaded = true;
+    if (showPendingRow() || currentView()->isVisible()) clearPendingRow();
+}
+
+/// Forgets the place selectRow asked for (another folder, or it is shown).
+void FilePane::clearPendingRow()
+{
+    m_pendingRow = m_pendingTop = -1;
+    m_pendingTopOffset = 0;
+    m_pendingShown = m_pendingLoaded = false;
+}
+
+/// A tab shown for the first time since a layout gave it its place: the list is scrolled there now that it
+/// has its size (after the layout pass).
+void FilePane::showEvent(QShowEvent* e)
+{
+    QWidget::showEvent(e);
+    if (m_pendingTop >= 0 && !m_pendingShown)
+        QTimer::singleShot(0, this, [this] { if (showPendingRow() && m_pendingLoaded) clearPendingRow(); });
 }
 
 /// Unselects everything.
@@ -1559,8 +1847,49 @@ void FilePane::slowClickEvent(QAbstractItemView* v, QEvent* ev)
 /// The pane's keys and clicks on its parts: focus or click makes it active; click-pause-click renaming;
 /// middle, right, back and forward buttons on rows and free space; Esc, Alt+Down and leaving the path field;
 /// Esc, Down and Enter in the filter bar; Esc and Backspace in the list.
+/// The bars beside the path field ("area": "path" in the toolbar configuration): this pane's own copies,
+/// made by the window (Window::placePathActions); the pane owns them and deletes the ones before. before =
+/// left of the path (the right side's panes when Preferences > Dual Pane says so), else right of it. A
+/// press on one of their buttons makes this pane the SOURCE first, so the action acts from here. A line
+/// in the frame's colour separates them from the path while one of them is shown.
+/// Example: pane->setPathBars({ToolbarBuilder::pathBar(cfg, window, pane)}, false)
+void FilePane::setPathBars(const QList<QToolBar*>& bars, bool before)
+{
+    qDeleteAll(pathBars());
+    for (QToolBar* tb : bars) {
+        tb->setParent(m_pathTools);   // hides it: shown below, inside the frame, as it is set to be
+        tb->setVisible(tb->property("cfgVisible").isValid() ? tb->property("cfgVisible").toBool() : true);
+        tb->setStyleSheet(tb->styleSheet() + QStringLiteral("QToolBar{border:none;padding:0px;spacing:1px;background:transparent;}"));
+        tb->installEventFilter(this);   // shown / hidden: the separator follows
+        for (QWidget* b : tb->findChildren<QToolButton*>()) b->installEventFilter(this);   // press -> activated()
+        m_pathTools->layout()->addWidget(tb);
+    }
+    for (QWidget* w : QList<QWidget*>{m_pathStack, m_pathSep, m_pathTools}) m_pathRow->removeWidget(w);
+    const QList<QWidget*> order = before ? QList<QWidget*>{m_pathTools, m_pathSep, m_pathStack}
+                                         : QList<QWidget*>{m_pathStack, m_pathSep, m_pathTools};
+    for (QWidget* w : order) m_pathRow->addWidget(w, w == m_pathStack ? 1 : 0);
+    m_pathTools->setVisible(!bars.isEmpty());
+    updatePathSeparator();
+}
+
+/// This pane's bars beside the path field (setPathBars), in their order.
+QList<QToolBar*> FilePane::pathBars() const { return m_pathTools->findChildren<QToolBar*>(Qt::FindDirectChildrenOnly); }
+
+/// The line between the path and its bars: there while one of them is shown (one can be hidden by
+/// "Hide Toolbar" or the Toolbar command).
+void FilePane::updatePathSeparator()
+{
+    bool any = false;
+    for (QToolBar* tb : pathBars()) any = any || !tb->isHidden();
+    m_pathSep->setVisible(any);
+}
+
 bool FilePane::eventFilter(QObject* obj, QEvent* ev)
 {
+    if ((ev->type() == QEvent::ShowToParent || ev->type() == QEvent::HideToParent) && obj->parent() == m_pathTools) {
+        updatePathSeparator();
+        return false;
+    }
     if (ev->type() == QEvent::FocusIn || ev->type() == QEvent::MouseButtonPress)
         emit activated();
     if (obj == m_view->viewport()) slowClickEvent(m_view, ev);

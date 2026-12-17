@@ -74,6 +74,7 @@ private:
     void addAliasRow(const QString& name, const QString& path, bool enabled = true);   // a check box in front: on/off
     QWidget* buildJobsPage();
     QWidget* buildUndoPage();
+    QWidget* buildFindPage();
     QWidget* buildAdminPage();
     QWidget* buildSetsPage();
 public:
@@ -112,6 +113,7 @@ private:
     QCheckBox* m_previewWrap = nullptr;
     QCheckBox* m_previewLineNumbers = nullptr;
     QCheckBox* m_tabsCloseButtons = nullptr;
+    QCheckBox* m_pathButtonsInner = nullptr;
     QCheckBox* m_tabDoubleClose = nullptr;
     QComboBox* m_tabIcons = nullptr;
     QKeySequenceEdit* m_newTabKey = nullptr;
@@ -170,6 +172,7 @@ private:
     QToolButton* m_altColor = nullptr;   // property "color": "" = automatic
     void refreshAltColor();
     QSpinBox* m_undoSteps = nullptr;
+    QSpinBox* m_findKept = nullptr;
     QLineEdit* m_adminDurations = nullptr;
     QLabel* m_adminPreview = nullptr;
     QTableWidget* m_setsTable = nullptr;

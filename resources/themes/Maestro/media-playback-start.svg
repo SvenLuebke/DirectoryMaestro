@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Play: a start button -->
+  <circle cx="12" cy="12" r="10" fill="#1683ED" stroke="#24456B"/>
+  <path d="M9.5 7 L17 12 L9.5 17Z" fill="#FFFFFF" stroke-linejoin="round"/>
+</svg>

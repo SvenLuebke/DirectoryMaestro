@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Customize Toolbars: a toolbar with a gear -->
+  <rect x="1.5" y="2.5" width="21" height="8" rx="1.5" fill="#FFFFFF" stroke="#24456B"/>
+  <rect x="4" y="4.5" width="4" height="4" rx="0.8" fill="#1683ED"/>
+  <rect x="9" y="4.5" width="4" height="4" rx="0.8" fill="#1683ED"/>
+  <rect x="14" y="4.5" width="4" height="4" rx="0.8" fill="#1683ED"/>
+  <circle cx="17.5" cy="17.5" r="6" fill="#FFFFFF"/>
+  <path d="M17.5 13.9 L18.51 12.4 L19.49 12.7 L19.5 14.51 L20.05 14.95 L21.82 14.61 L22.3 15.51 L21.03 16.8 L21.1 17.5 L22.6 18.51 L22.3 19.49 L20.49 19.5 L20.05 20.05 L20.39 21.82 L19.49 22.3 L18.2 21.03 L17.5 21.1 L16.49 22.6 L15.51 22.3 L15.5 20.49 L14.95 20.05 L13.18 20.39 L12.7 19.49 L13.97 18.2 L13.9 17.5 L12.4 16.49 L12.7 15.51 L14.51 15.5 L14.95 14.95 L14.61 13.18 L15.51 12.7 L16.8 13.97Z" fill="#1683ED" stroke="#24456B" stroke-linejoin="round"/>
+  <circle cx="17.5" cy="17.5" r="1.51" fill="#FFFFFF" stroke="#24456B"/>
+</svg>

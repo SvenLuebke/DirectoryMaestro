@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Cut: scissors -->
+  <path d="M8.5 14 L17 2.5 M15.5 14 L7 2.5" fill="none" stroke="#24456B" stroke-width="3" stroke-linecap="round"/>
+  <path d="M8.5 14 L17 2.5 M15.5 14 L7 2.5" fill="none" stroke="#AAB8C9" stroke-width="1.2" stroke-linecap="round"/>
+  <circle cx="6.5" cy="17.5" r="3.5" fill="none" stroke="#24456B" stroke-width="3.4"/>
+  <circle cx="17.5" cy="17.5" r="3.5" fill="none" stroke="#24456B" stroke-width="3.4"/>
+  <circle cx="6.5" cy="17.5" r="3.5" fill="none" stroke="#1683ED" stroke-width="1.6"/>
+  <circle cx="17.5" cy="17.5" r="3.5" fill="none" stroke="#1683ED" stroke-width="1.6"/>
+  <circle cx="12" cy="9.3" r="1" fill="#FFFFFF" stroke="#24456B" stroke-width="0.8"/>
+</svg>

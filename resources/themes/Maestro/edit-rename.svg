@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Rename: a text field with a pencil -->
+  <rect x="1.5" y="6.5" width="18" height="10" rx="1.5" fill="#FFFFFF" stroke="#24456B"/>
+  <rect x="4" y="10.5" width="7" height="2" fill="#1683ED"/>
+  <path d="M13 9 V14" stroke="#24456B" stroke-linecap="round"/>
+  <g transform="translate(17.5 13) rotate(-45)">
+    <path d="M-6.5 0 L-3 -2 V2Z" fill="#FFFFFF" stroke="#24456B" stroke-linejoin="round"/>
+    <path d="M-6.5 0 L-5.1 -0.8 V0.8Z" fill="#24456B"/>
+    <rect x="-3" y="-2" width="7" height="4" fill="#1683ED" stroke="#24456B"/>
+    <rect x="4" y="-2" width="2.5" height="4" rx="0.8" fill="#AAB8C9" stroke="#24456B"/>
+  </g>
+</svg>

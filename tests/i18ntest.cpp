@@ -1,5 +1,6 @@
 // Languages (translations/maestro_*.ts, Preferences > General > Language) and the drag picture
 // (Preferences > File Displays > Drag and Drop).
+#include "TestResult.h"
 #include "../src/CommandRegistry.h"
 #include "../src/DisplayConfig.h"
 #include "../src/DragImage.h"
@@ -226,7 +227,5 @@ int main(int argc, char** argv)
         std::printf("drag pictures: ok\n");
     }
 
-    if (failures) std::printf("%d check(s) failed\n", failures);
-    else std::printf("all language and drag checks passed\n");
-    return failures ? 1 : 0;
+    return testResult(failures, "all language and drag checks passed");
 }

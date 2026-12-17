@@ -1,0 +1,26 @@
+{
+  "id": "navigation",
+  "title": "Navigation",
+  "style": "icon",
+  "iconSize": 22,
+  "items": [
+    {
+      "command": "nav.home"
+    },
+    {
+      "command": "nav.back",
+      "shortcut": "Alt+Left"
+    },
+    {
+      "command": "nav.forward",
+      "shortcut": "Alt+Right"
+    },
+    {
+      "command": "nav.up",
+      "shortcut": "Alt+Up"
+    },
+    {
+      "command": "nav.refresh"
+    }
+  ]
+}

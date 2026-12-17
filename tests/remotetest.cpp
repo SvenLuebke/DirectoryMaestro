@@ -1,5 +1,6 @@
 // Remote folders (sftp://) against a private OpenSSH server on 127.0.0.1 with its own host key,
 // user keys and known_hosts. Skipped (passes) when sshd / ssh-keygen / libssh are not there.
+#include "TestResult.h"
 #include "../src/FolderSize.h"
 #include "../src/CommandRegistry.h"
 #include "../src/FilePane.h"
@@ -225,8 +226,7 @@ int main(int argc, char** argv)
     if (!Remote::available() || sshd.isEmpty() || keygen.isEmpty()) {
         std::printf("remote tests skipped (libssh: %d, sshd: %s, ssh-keygen: %s)\n", int(Remote::available()),
                     qPrintable(sshd), qPrintable(keygen));
-        std::printf(failures ? "%d FAILURE(S)\n" : "all remote checks passed\n", failures);
-        return failures ? 1 : 0;
+        return testResult(failures, "all remote checks passed");
     }
 
     // ---------------------------------------------------------------- server setup
@@ -261,8 +261,7 @@ int main(int argc, char** argv)
     }
     if (!up) {
         std::printf("remote tests skipped: sshd did not start\n");
-        std::printf(failures ? "%d FAILURE(S)\n" : "all remote checks passed\n", failures);
-        return failures ? 1 : 0;
+        return testResult(failures, "all remote checks passed");
     }
 
     writeFile(T + "/ssh_config", QStringLiteral("IdentityFile %1/userkey\n").arg(T).toUtf8());
@@ -572,6 +571,5 @@ int main(int argc, char** argv)
 
     server.terminate();
     server.waitForFinished(5000);
-    std::printf(failures ? "%d FAILURE(S)\n" : "all remote checks passed\n", failures);
-    return failures ? 1 : 0;
+    return testResult(failures, "all remote checks passed");
 }

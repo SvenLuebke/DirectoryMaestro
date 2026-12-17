@@ -10,6 +10,7 @@
 #include <QHBoxLayout>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QStyle>
 #include <QToolButton>
 #include <algorithm>
@@ -25,7 +26,7 @@ PathBar::PathBar(QWidget* parent)
     // folder): what does not fit goes into the "«" menu, and the last folder's name is shortened.
     setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     m_lay = new QHBoxLayout(this);
-    m_lay->setContentsMargins(2, 0, 2, 0);
+    m_lay->setContentsMargins(4, 0, 4, 0);   // the first and last button clear of the rounded corners
     m_lay->setSpacing(0);
     m_overflow = new QToolButton(this);
     m_overflow->setObjectName("crumbOverflow");
@@ -53,13 +54,33 @@ PathBar::PathBar(QWidget* parent)
     m_lay->addStretch(1);
     m_history = new QToolButton(this);   // inside the field, at its right end (the text field has its own)
     m_history->setObjectName("pathHistory");
-    m_history->setArrowType(Qt::DownArrow);
+    m_history->setIcon(historyIcon(palette()));
+    m_history->setIconSize(QSize(16, 16));
     m_history->setAutoRaise(true);
     m_history->setFocusPolicy(Qt::NoFocus);
     m_history->setCursor(Qt::ArrowCursor);
     m_history->setToolTip(tr("Folders visited lately (Alt+Down)"));
     connect(m_history, &QToolButton::clicked, this, &PathBar::historyRequested);
     m_lay->addWidget(m_history);
+}
+
+/// The small down chevron of the history button at the path field's right end, in the palette's
+/// text colour. One look for both: the breadcrumb bar's button and the text field's trailing action
+/// (FilePane). 16 x 16, drawn at twice the size for sharp high-dpi screens.
+QIcon PathBar::historyIcon(const QPalette& pal)
+{
+    const int s = 16;
+    QPixmap px(s * 2, s * 2);
+    px.setDevicePixelRatio(2);
+    px.fill(Qt::transparent);
+    QPainter p(&px);
+    p.setRenderHint(QPainter::Antialiasing);
+    QColor c = pal.color(QPalette::WindowText);
+    c.setAlphaF(0.75);
+    p.setPen(QPen(c, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    const QPointF m(s / 2.0, s / 2.0 + 1.5);   // the tip
+    p.drawPolyline(QPolygonF{m + QPointF(-4, -3.5), m, m + QPointF(4, -3.5)});
+    return QIcon(px);
 }
 
 QList<PathBar::Segment> PathBar::segments(const QString& rawPath)

@@ -4,7 +4,7 @@ if(NOT DEFINED CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_CONFIGURATION_TYPES "Release;Debug;RelWithDebInfo;MinSizeRel" CACHE STRING "")
 endif()
 
-project(DirectoryMaestro VERSION 0.1.1 LANGUAGES CXX)
+project(DirectoryMaestro VERSION 0.1.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -52,6 +52,7 @@ add_library(maestro_core OBJECT
     src/FileCommands.cpp
     src/FileView.cpp
     src/FileIconView.cpp
+    src/FadingScrollBar.cpp
     src/Thumbnails.cpp
     src/MountWatcher.cpp
     src/DisplayConfig.cpp

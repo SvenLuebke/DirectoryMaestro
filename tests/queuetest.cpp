@@ -1,5 +1,6 @@
 // The worker thread blocks while the GUI thread shows the conflict dialog.
 // This test answers the dialog automatically and checks the outcome.
+#include "TestResult.h"
 #include "../src/Job.h"
 #include "../src/JobQueue.h"
 #include "../src/JobPanel.h"
@@ -358,6 +359,5 @@ int main(int argc, char** argv)
         QCoreApplication::processEvents();
     }
 
-    std::printf(failures ? "%d FAILURE(S)\n" : "all queue tests passed\n", failures);
-    return failures ? 1 : 0;
+    return testResult(failures, "all queue tests passed");
 }

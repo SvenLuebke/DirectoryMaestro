@@ -718,6 +718,18 @@ Codes für die Auswahl: {f} die erste Datei, {F} alle Dateien, {d} {D} Ordner, {
         <translation>Kontextmenü</translation>
     </message>
     <message>
+        <source>Same Folder in the Other Pane</source>
+        <translation>Gleicher Ordner auf der anderen Seite</translation>
+    </message>
+    <message>
+        <source>Swap Panes</source>
+        <translation>Seiten tauschen</translation>
+    </message>
+    <message>
+        <source>Synchronized Navigation</source>
+        <translation>Synchrone Navigation</translation>
+    </message>
+    <message>
         <source>Folder Context Menu</source>
         <translation>Ordner-Kontextmenü</translation>
     </message>
@@ -828,6 +840,10 @@ Codes für die Auswahl: {f} die erste Datei, {F} alle Dateien, {d} {D} Ordner, {
     <message>
         <source>Copy Path</source>
         <translation>Pfad kopieren</translation>
+    </message>
+    <message>
+        <source>Paste Clipboard as File</source>
+        <translation>Zwischenablage als Datei einfügen</translation>
     </message>
     <message>
         <source>Rename...</source>
@@ -1636,6 +1652,10 @@ Mehrere Zeilen laufen nacheinander; die Aktion nimmt Name und Symbol von der ers
     <message>
         <source>New Folder</source>
         <translation>Neuer Ordner</translation>
+    </message>
+    <message>
+        <source>Paste as File</source>
+        <translation>Als Datei einfügen</translation>
     </message>
     <message>
         <source>OK</source>
@@ -3064,6 +3084,18 @@ Die Symbolnamen, die Directory Maestro verwendet:
         <translation>lange Zeilen</translation>
     </message>
     <message>
+        <source>Find</source>
+        <translation>Suchen</translation>
+    </message>
+    <message>
+        <source>restart</source>
+        <translation>Neustart</translation>
+    </message>
+    <message>
+        <source>Ctrl+F</source>
+        <translation>Strg+F</translation>
+    </message>
+    <message>
         <source>drives</source>
         <translation>laufwerke</translation>
     </message>
@@ -3377,6 +3409,10 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
         <translation>Expertenmodus</translation>
     </message>
     <message>
+        <source>&lt;small&gt;An icon theme is a folder of pictures (SVG, PNG or ICO) named after the icons they replace, such as edit-copy.png; icons it has no picture for come from the system. Themes are the folders in %1 (and in the icons folder next to the program); &quot;Maestro&quot; is built into the program. &quot;New Theme...&quot; makes one with a list of all icon names. An icon chosen for a single button (Customize Toolbars &gt; Icon) always wins.&lt;/small&gt;</source>
+        <translation>&lt;small&gt;Ein Symbolthema ist ein Ordner mit Bildern (SVG, PNG oder ICO), benannt nach den Symbolen, die sie ersetzen, etwa edit-copy.png; Symbole ohne Bild darin kommen vom System. Themen sind die Ordner in %1 (und im Ordner icons neben dem Programm); „Maestro“ ist in das Programm eingebaut. „Neues Thema...“ legt eines mit einer Liste aller Symbolnamen an. Ein für eine einzelne Schaltfläche gewähltes Symbol (Symbolleisten anpassen &gt; Symbol) hat immer Vorrang.&lt;/small&gt;</translation>
+    </message>
+    <message>
         <source>&lt;small&gt;Every copy, move, delete, rename and new folder, with its result. Tools &gt; Log shows them.&lt;/small&gt;</source>
         <translation>&lt;small&gt;Jedes Kopieren, Verschieben, Löschen, Umbenennen und jeder neue Ordner, mit Ergebnis. Extras &gt; Protokoll zeigt sie.&lt;/small&gt;</translation>
     </message>
@@ -3401,6 +3437,18 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
         <translation>&lt;small&gt;Beides lässt sich auch mit einem Rechtsklick in den Text der Vorschau umschalten.&lt;/small&gt;</translation>
     </message>
     <message>
+        <source>None (only until Directory Maestro quits)</source>
+        <translation>Keine (nur bis Directory Maestro beendet wird)</translation>
+    </message>
+    <message>
+        <source>Find results kept after quitting</source>
+        <translation>Nach dem Beenden aufbewahrte Suchergebnisse</translation>
+    </message>
+    <message>
+        <source>&lt;small&gt;Each search (and each refinement) is kept in a file of its own: the list of the files found, not the files. The newest ones come back after a restart, in the tabs of the last session and of layouts; older ones are deleted. Files that are gone by then are left out.&lt;/small&gt;</source>
+        <translation>&lt;small&gt;Jede Suche (und jede Verfeinerung) wird in einer eigenen Datei aufbewahrt: die Liste der gefundenen Dateien, nicht die Dateien selbst. Die neuesten kommen nach einem Neustart zurück, in den Tabs der letzten Sitzung und in Layouts; ältere werden gelöscht. Dateien, die es bis dahin nicht mehr gibt, fallen weg.&lt;/small&gt;</translation>
+    </message>
+    <message>
         <source>Show Directory Maestro in the notification area (tray)</source>
         <translation>Directory Maestro im Infobereich der Taskleiste zeigen</translation>
     </message>
@@ -3415,6 +3463,14 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
     <message>
         <source>&lt;i&gt;This desktop has no notification area: the icon cannot be shown.&lt;/i&gt;</source>
         <translation>&lt;i&gt;Dieser Desktop hat keinen Infobereich: das Symbol kann nicht gezeigt werden.&lt;/i&gt;</translation>
+    </message>
+    <message>
+        <source>Right side: the buttons beside the path field on its left, towards the left side</source>
+        <translation>Rechte Seite: die Schaltflächen neben dem Pfadfeld links davon, zur linken Seite hin</translation>
+    </message>
+    <message>
+        <source>&quot;Same Folder in the Other Pane&quot; and &quot;Swap Panes&quot; are on the right of every path field; with this, the right side has them on the left, between the two sides.</source>
+        <translation>„Gleicher Ordner auf der anderen Seite“ und „Seiten tauschen“ stehen rechts neben jedem Pfadfeld; hiermit hat die rechte Seite sie links, zwischen den beiden Seiten.</translation>
     </message>
     <message>
         <source>Automatic (%1)</source>
@@ -3935,10 +3991,6 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
     <message>
         <source>Icon theme</source>
         <translation>Symbolthema</translation>
-    </message>
-    <message>
-        <source>&lt;small&gt;An icon theme is a folder of pictures (SVG, PNG or ICO) named after the icons they replace, such as edit-copy.png; icons it has no picture for come from the system. Themes are the folders in %1 (and in the icons folder next to the program). &quot;New Theme...&quot; makes one with a list of all icon names. An icon chosen for a single button (Customize Toolbars &gt; Icon) always wins.&lt;/small&gt;</source>
-        <translation>&lt;small&gt;Ein Symbolthema ist ein Ordner mit Bildern (SVG, PNG oder ICO), benannt nach den Symbolen, die sie ersetzen, etwa edit-copy.png; Symbole ohne Bild darin kommen vom System. Themen sind die Ordner in %1 (und im Ordner icons neben dem Programm). „Neues Thema...“ legt eines mit einer Liste aller Symbolnamen an. Ein für eine einzelne Schaltfläche gewähltes Symbol (Symbolleisten anpassen &gt; Symbol) hat immer Vorrang.&lt;/small&gt;</translation>
     </message>
     <message>
         <source>New Icon Theme</source>
@@ -4606,6 +4658,34 @@ ein Programm und seine Argumente für Programm ausführen (notepad.exe {path}), 
         <translation>Nichts ausgewählt</translation>
     </message>
     <message>
+        <source>Image</source>
+        <translation>Bild</translation>
+    </message>
+    <message>
+        <source>Show the file as a picture</source>
+        <translation>Die Datei als Bild zeigen</translation>
+    </message>
+    <message>
+        <source>Text</source>
+        <translation>Text</translation>
+    </message>
+    <message>
+        <source>Show the file as text</source>
+        <translation>Die Datei als Text zeigen</translation>
+    </message>
+    <message>
+        <source>Hex</source>
+        <translation>Hex</translation>
+    </message>
+    <message>
+        <source>Show the start of the file as a hex dump</source>
+        <translation>Den Anfang der Datei als Hex-Dump zeigen</translation>
+    </message>
+    <message>
+        <source>Zoom of the picture: the mouse wheel zooms, a drag moves it, a double-click or a click here switches between fitted and 100 % (Ctrl+Plus, Ctrl+Minus)</source>
+        <translation>Zoom des Bildes: das Mausrad zoomt, Ziehen verschiebt es, ein Doppelklick oder ein Klick hier wechselt zwischen eingepasst und 100 % (Strg+Plus, Strg+Minus)</translation>
+    </message>
+    <message>
         <source>No preview for items inside archives or on servers</source>
         <translation>Keine Vorschau für Einträge in Archiven oder auf Servern</translation>
     </message>
@@ -4656,6 +4736,14 @@ ein Programm und seine Argumente für Programm ausführen (notepad.exe {path}), 
             <numerusform>%n Treffer</numerusform>
             <numerusform>%n Treffer</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Fit (%1 %)</source>
+        <translation>Eingepasst (%1 %)</translation>
+    </message>
+    <message>
+        <source>%1 %</source>
+        <translation>%1 %</translation>
     </message>
     <message>
         <source>&quot;%1&quot; was changed by another program after it was shown here.</source>
@@ -5183,6 +5271,38 @@ ein Programm und seine Argumente für Programm ausführen (notepad.exe {path}), 
         </translation>
     </message>
     <message>
+        <source>The clipboard holds no files, picture or text</source>
+        <translation>Die Zwischenablage enthält keine Dateien, kein Bild und keinen Text</translation>
+    </message>
+    <message>
+        <source>A picture or text can only be pasted into a local folder</source>
+        <translation>Ein Bild oder Text kann nur in einen lokalen Ordner eingefügt werden</translation>
+    </message>
+    <message>
+        <source>The picture could not be written as %1</source>
+        <translation>Das Bild konnte nicht als %1 geschrieben werden</translation>
+    </message>
+    <message>
+        <source>Clipboard Image</source>
+        <translation>Zwischenablage-Bild</translation>
+    </message>
+    <message>
+        <source>Clipboard Text</source>
+        <translation>Zwischenablage-Text</translation>
+    </message>
+    <message>
+        <source>The clipboard holds no picture or text</source>
+        <translation>Die Zwischenablage enthält kein Bild und keinen Text</translation>
+    </message>
+    <message>
+        <source>Could not write &quot;%1&quot;: %2</source>
+        <translation>„%1“ konnte nicht geschrieben werden: %2</translation>
+    </message>
+    <message>
+        <source>Pasted as &quot;%1&quot;</source>
+        <translation>Eingefügt als „%1“</translation>
+    </message>
+    <message>
         <source>Rename</source>
         <translation>Umbenennen</translation>
     </message>
@@ -5340,10 +5460,6 @@ Vergleichen Sie ihn mit dem, den Ihnen der Administrator des Servers gegeben hat
             <numerusform>%n Eintrag ausgeschnitten: dort einfügen, wo er hin soll</numerusform>
             <numerusform>%n Einträge ausgeschnitten: dort einfügen, wo sie hin sollen</numerusform>
         </translation>
-    </message>
-    <message>
-        <source>The clipboard holds no files</source>
-        <translation>Die Zwischenablage enthält keine Dateien</translation>
     </message>
     <message>
         <source>Calculating the size of %1...</source>
@@ -6585,6 +6701,10 @@ Vergleichen Sie ihn mit dem, den Ihnen der Administrator des Servers gegeben hat
         <translation>Löschen</translation>
     </message>
     <message>
+        <source>Where the bar is: at a side of the window, or &quot;path&quot;: beside every path field (each file display has its own)</source>
+        <translation>Wo die Leiste ist: an einer Seite des Fensters, oder „path“: neben jedem Pfadfeld (jede Dateiansicht hat ihre eigene)</translation>
+    </message>
+    <message>
         <source>Start on a new row</source>
         <translation>In neuer Zeile beginnen</translation>
     </message>
@@ -6983,6 +7103,14 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
         <translation>Laufwerke</translation>
     </message>
     <message>
+        <source>Path Field</source>
+        <translation>Pfadfeld</translation>
+    </message>
+    <message>
+        <source>Navigation</source>
+        <translation>Navigation</translation>
+    </message>
+    <message>
         <source>Home</source>
         <translation>Home</translation>
     </message>
@@ -7174,6 +7302,10 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
     <message>
         <source>Customize Toolbars...</source>
         <translation>Symbolleisten anpassen...</translation>
+    </message>
+    <message>
+        <source>Synchronized navigation: the other pane has no folder &quot;%1&quot;</source>
+        <translation>Synchrone Navigation: Die andere Seite hat keinen Ordner „%1“</translation>
     </message>
     <message>
         <source>Jobs are still running</source>

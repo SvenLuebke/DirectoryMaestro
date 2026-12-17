@@ -1,6 +1,7 @@
 #include "Layouts.h"
 #include "Window.h"
 #include "Icons.h"
+#include "Platform.h"
 #include "Archive.h"
 #include "Async.h"
 #include "BarMenu.h"
@@ -66,6 +67,33 @@ QString Window::s_title;
 bool Window::s_lockToolbars = true;
 QString Window::s_statusDef;
 
+namespace {
+/// A dock's title: as much of its text as fits, the rest cut off with "..." (the whole text as tooltip then).
+/// It takes the room left beside the dock's buttons and never makes the dock wider.
+class DockTitle : public QLabel
+{
+public:
+    explicit DockTitle(const QString& text) { setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred); setFullText(text); }
+    /// The text to show (shortened when it does not fit). Example: title->setFullText("holiday.jpg")
+    void setFullText(const QString& text) { m_full = text; refit(); }
+    QString fullText() const { return m_full; }
+
+protected:
+    /// Shortens the text again for the new width.
+    void resizeEvent(QResizeEvent* e) override { QLabel::resizeEvent(e); refit(); }
+
+private:
+    /// Shows m_full, cut at the end with "..." when it is wider than the label; the tooltip has it whole then.
+    void refit()
+    {
+        const QString shown = fontMetrics().elidedText(m_full, Qt::ElideRight, qMax(0, width()));
+        if (shown != text()) setText(shown);
+        setToolTip(shown == m_full ? QString() : m_full);
+    }
+    QString m_full;
+};
+}   // namespace
+
 /// A dock title bar with room for buttons of its own: the title, then `extra` (e.g. the preview's Edit),
 /// then Float and Close like the standard title bar. Dragging the title and double-clicking it to
 /// float or dock work as before (QDockWidget handles the mouse on a custom title bar).
@@ -76,10 +104,10 @@ static QWidget* dockTitleBar(QDockWidget* dock, QWidget* extra)
     auto* lay = new QHBoxLayout(bar);
     lay->setContentsMargins(6, 1, 1, 1);
     lay->setSpacing(2);
-    auto* title = new QLabel(dock->windowTitle());
-    QObject::connect(dock, &QDockWidget::windowTitleChanged, title, &QLabel::setText);
-    lay->addWidget(title);
-    lay->addStretch(1);
+    auto* title = new DockTitle(dock->windowTitle());
+    title->setObjectName(dock->objectName() + QStringLiteral("DockTitle"));
+    QObject::connect(dock, &QDockWidget::windowTitleChanged, title, &DockTitle::setFullText);
+    lay->addWidget(title, 1);
     if (extra) lay->addWidget(extra);
     auto tool = [&](QStyle::StandardPixmap icon, const QString& tip, const char* name) {
         auto* b = new QToolButton;
@@ -138,18 +166,15 @@ Window::Window()
         auto* area = new TabArea(column);
         area->setObjectName(side == 0 ? "leftTabs" : "rightTabs");
         colLay->addWidget(area, 1);
+        connect(area, &TabArea::tabInserted, this, [this, side](QWidget* page) {
+            if (auto* t = qobject_cast<FolderTab*>(page)) placePathActions(t, side);
+        });
         // flat: no sunken frames around the items, thin plain lines between the sections
-        auto* bar = new QStatusBar(column);
+        StatusBarWidget* sections = nullptr;
+        QStatusBar* bar = StatusBarWidget::makeBar(column, &sections);
         bar->setObjectName(side == 0 ? "windowStatus" : "rightStatus");
-        bar->setSizeGripEnabled(false);
-        bar->setStyleSheet("QStatusBar::item{border:none;}");
-        auto* sections = new StatusBarWidget(bar);
         sections->setObjectName(side == 0 ? "leftSections" : "rightSections");
         sections->setDefinition(statusTemplate());
-        // a side may get narrow: the status bar must not set its minimum width (what does not fit is cut off)
-        sections->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        sections->setMinimumWidth(0);
-        bar->addWidget(sections, 1);
         colLay->addWidget(bar);
         m_side[side].column = column;
         m_side[side].bar = bar;
@@ -164,7 +189,7 @@ Window::Window()
         });
         connect(area, &TabArea::barPressed, this, [this, side] { setActiveSide(side); });
         connect(area, &TabArea::tabCloseRequested, this, [this, side](int i) { closeTabAt(side, i); });
-        connect(area, &TabArea::currentChanged, this, [this, side] {
+        connect(area, &TabArea::currentChanged, this, [this] {
             updateActiveMarks();
             updateStatus();   // every side's status bar shows its own tab
         });
@@ -174,6 +199,7 @@ Window::Window()
     showSide1(false);
     centralLay->addWidget(m_split, 1);
     setCentralWidget(central);
+    m_pathButtonsInner = startCfg.pathButtonsInner;   // the bars beside the path come with the toolbars (setPathBars)
     setAcceptDrops(true);   // tabs dragged from other windows
 
     // Administrator mode (an elevated Directory Maestro started for a limited time): a red note with the time left
@@ -187,12 +213,13 @@ Window::Window()
     m_adminEnd->setText(tr("End"));
     m_adminEnd->setToolTip(tr("End administrator mode now (closes these administrator windows)"));
     connect(m_adminEnd, &QToolButton::clicked, this, [] { AdminMode::endNow(); });
-    adminBar->addPermanentWidget(m_adminLabel);
-    adminBar->addPermanentWidget(m_adminEnd);
+    m_adminLabel->hide();   // put into the bar only while the mode is on (updateAdminNote)
+    m_adminEnd->hide();
     connect(&AdminMode::notifier(), &AdminMode::Notifier::tick, this, &Window::updateAdminNote);
     connect(&AdminMode::notifier(), &AdminMode::Notifier::ended, this, &Window::updateAdminNote);
     updateAdminNote();
 
+    setDockCorners();
     // Job queue lives in a dock at the bottom; hidden until the first job is started.
     m_jobsDock = new QDockWidget(tr("Jobs"), this);
     m_jobsDock->setObjectName("jobs");
@@ -221,6 +248,11 @@ Window::Window()
     m_previewDock->setObjectName("preview");   // shown or not is kept with the window state
     m_previewDock->setWidget(m_preview);
     m_previewDock->setTitleBarWidget(dockTitleBar(m_previewDock, m_preview->editBar()));   // Edit beside the dock's buttons
+    // its title: what the preview says (the name of the file or folder on screen; "Preview" while there is none)
+    connect(m_preview, &PreviewPane::titleChanged, this, [this](const QString& title) {
+        if (auto* t = dynamic_cast<DockTitle*>(m_previewDock->findChild<QLabel*>("previewDockTitle")))
+            t->setFullText(title.isEmpty() ? m_previewDock->windowTitle() : title);
+    });
     addDockWidget(Qt::RightDockWidgetArea, m_previewDock);
     m_previewDock->hide();
     connect(m_previewDock, &QDockWidget::visibilityChanged, this, [this] {
@@ -426,20 +458,45 @@ void Window::applyDisplayToAll(const DisplayConfig& cfg)
     }
     for (Window* l : std::as_const(s_all))
         for (FolderTab* t : l->allTabs()) {
-            t->pane()->applyDisplay(cfg);
+            t->pane()->applyDefaults(cfg);   // a pane's own zoom, columns, sorting stay unless they changed here
             t->updateIcon();
         }
     for (Window* l : std::as_const(s_all)) {
         if (l->m_preview) l->m_preview->applyDisplay(cfg);
-        l->m_sides[0]->setHideSingle(cfg.tabsHideSingle);
-        l->m_sides[1]->setHideSingle(cfg.tabsHideSingle);
-        for (TabArea* a : l->m_sides) a->setCloseButtons(cfg.tabsCloseButtons);
+        for (TabArea* a : l->m_sides) { a->setHideSingle(cfg.tabsHideSingle); a->setCloseButtons(cfg.tabsCloseButtons); }
         l->updateActiveMarks();   // the path field colours
+        l->updatePathActions(&cfg);   // where the bars beside the path are
         l->update();              // the backdrops
         for (QAbstractItemView* v : l->findChildren<QAbstractItemView*>()) v->viewport()->update();
     }
     s_lockToolbars = cfg.lockToolbars;
     for (Window* l : std::as_const(s_all)) l->applyToolbarLock();
+}
+
+/// The side docks (folder tree, preview) reach down to the status bar, so the bottom docks (Find, Jobs)
+/// are as wide as the file displays, single or dual pane, not across the preview. Set when the window is
+/// made and again by restoreWindowState.
+void Window::setDockCorners()
+{
+    setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
+    setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
+}
+
+/// QMainWindow::restoreState (where the toolbars and docks sit), then the dock corners again: a saved
+/// state holds them too, and one saved before they were set would put the bottom docks across the whole
+/// window. Returns what restoreState returns. Every restore of a window state goes through here.
+///
+/// First a restore that Qt still holds back is settled. A state restored while the window was hidden and
+/// maximized (openNew) waits in QMainWindowLayout for the final size, and a second restoreState soon after
+/// (the session or a layout, Layouts::apply) deletes the layout items it still points to: the next layout
+/// pass then crashed (pure virtual call). splitDockWidget settles it first (Qt's applyRestoredState); the
+/// split itself (Find above Jobs, as the constructor makes them) is replaced by the state right after.
+bool Window::restoreWindowState(const QByteArray& state)
+{
+    splitDockWidget(m_findDock, m_jobsDock, Qt::Vertical);
+    const bool ok = restoreState(state);
+    setDockCorners();
+    return ok;
 }
 
 /// movable / floatable as Lock Toolbars says
@@ -464,7 +521,10 @@ void Window::syncCheckedActions()
     const FilePane* p = source();
     for (QAction* a : std::as_const(m_actions)) {
         const QString id = a->property("commandId").toString();
-        if (id == QLatin1String(Cmd::ViewRecursive)) {
+        if (id == QLatin1String(Cmd::LayoutSyncNavigation)) {
+            const QSignalBlocker b(a);
+            a->setChecked(m_syncNav);
+        } else if (id == QLatin1String(Cmd::ViewRecursive)) {
             const QSignalBlocker b(a);
             a->setChecked(p && p->isRecursive());
         } else if (id == QLatin1String(Cmd::ViewFoldersFirst)) {
@@ -530,11 +590,13 @@ void Window::paintEvent(QPaintEvent* e)
 /// SOURCE window. Example: Window::openNew(QDir::homePath())
 Window* Window::openNew(const QString& path)
 {
-    auto* l = new Window;
+    // the settings for the whole program first: the window's parts use them while they are made
+    // (the icon theme: the preview's mode buttons take their pictures in its constructor)
     const DisplayConfig dc = DisplayConfig::load();
-    l->m_showHidden = dc.showHidden;   // Preferences > File Displays > Filters
     MenuHover::setEnabled(dc.openMenusOnHover);
     dc.applyGlobal();
+    auto* l = new Window;
+    l->m_showHidden = dc.showHidden;   // Preferences > File Displays > Filters
     l->newTab(path);
     ToolbarBuilder::build(l);
     l->syncCheckedActions();
@@ -542,7 +604,7 @@ Window* Window::openNew(const QString& path)
     QSettings s;
     FolderTreeWindow::restoreAtStart(l);   // open at the last exit: back, before the state places it
     if (s.contains("window/geometry")) l->restoreGeometry(s.value("window/geometry").toByteArray());
-    if (s.contains("window/state"))    l->restoreState(s.value("window/state").toByteArray());
+    if (s.contains("window/state"))    l->restoreWindowState(s.value("window/state").toByteArray());
     if (FolderTreeWindow* t = FolderTreeWindow::instance(); t && t->parentWidget() == l) t->show();
     s_lockToolbars = dc.lockToolbars;
     l->applyToolbarLock();
@@ -595,8 +657,16 @@ void Window::updateWindowTitle()
 void Window::updateAdminNote()
 {
     const bool on = AdminMode::active();
-    m_adminLabel->setVisible(on);
-    m_adminEnd->setVisible(on);
+    // in the status bar only while the mode is on: QStatusBar takes its height from every item, hidden ones
+    // too, and the End button would make the left side's bar higher than the right one's
+    if (on != m_adminShown) {
+        QStatusBar* bar = m_side[0].bar;
+        for (QWidget* w : {static_cast<QWidget*>(m_adminLabel), static_cast<QWidget*>(m_adminEnd)}) {
+            if (on) { bar->addPermanentWidget(w); w->show(); }
+            else bar->removeWidget(w);   // hides it
+        }
+        m_adminShown = on;
+    }
     if (on) {
         const bool soon = AdminMode::msecsLeft() <= 60000;
         m_adminLabel->setText(soon ? tr("Administrator: %1 left, then this window closes").arg(AdminMode::remainingText())
@@ -666,8 +736,143 @@ void Window::setDual(bool on)
     }
     updateActiveMarks();
     updateStatus();
+    updatePathActions();
     syncCheckedActions();
     updateAllRoles();   // other windows' SOURCE/DEST labels depend on the layout
+}
+
+/// The bars beside every path field ("area": "path"), from ToolbarBuilder::build: every pane of the
+/// window gets its own copies now, and every tab that comes later (placePathActions).
+void Window::setPathBars(const QList<QJsonObject>& bars)
+{
+    m_pathBars = bars;
+    for (FolderTab* t : allTabs()) placePathActions(t, qMax(0, sideOf(t)));
+}
+
+/// Gives tab t its copies of the path bars (ToolbarBuilder::pathBar): right of its path field; on the right
+/// side left of it when Preferences > Dual Pane says so (DisplayConfig::pathButtonsInner: towards the other
+/// side). A bar hidden in this window stays hidden in the new copy; on the right side "Same Folder in the
+/// Other Pane" shows its arrow mirrored (to the left pane). Called whenever a tab comes into a side
+/// (TabArea::tabInserted), by setPathBars and when the setting changes (updatePathActions).
+void Window::placePathActions(FolderTab* t, int side)
+{
+    QList<QToolBar*> bars;
+    for (const QJsonObject& o : std::as_const(m_pathBars)) {
+        QToolBar* tb = ToolbarBuilder::pathBar(o, this, t->pane());
+        for (FolderTab* other : allTabs())   // shown or hidden as the window's other copies are now
+            for (QToolBar* b : other->pane()->pathBars())
+                if (other != t && b->objectName() == tb->objectName()) tb->setProperty("cfgVisible", b->property("cfgVisible"));
+        if (side == 1)
+            for (QAction* a : tb->actions())
+                if (a->property("commandId") == QLatin1String(Cmd::LayoutFolderToOther)) a->setIcon(Icons::mirrored(a->icon()));
+        bars << tb;
+    }
+    t->pane()->setPathBars(bars, side == 1 && m_pathButtonsInner);
+    updatePathActions();
+}
+
+/// The path bars' buttons that only work in the dual layout (Swap Panes) are shown in it only. With the display
+/// settings (cfg, when they change) also where the bars are. Called by placePathActions, setDual and
+/// applyDisplayToAll.
+void Window::updatePathActions(const DisplayConfig* cfg)
+{
+    if (cfg && cfg->pathButtonsInner != m_pathButtonsInner) {
+        m_pathButtonsInner = cfg->pathButtonsInner;
+        for (FolderTab* t : allTabs()) placePathActions(t, qMax(0, sideOf(t)));
+        return;
+    }
+    for (FolderTab* t : allTabs())
+        for (QToolBar* tb : t->pane()->pathBars())
+            for (QAction* a : tb->actions())
+                if (a->property("commandId") == QLatin1String(Cmd::LayoutSwapPanes)) a->setVisible(m_dual);
+}
+
+/// layout.folderToOther: dual layout on, and the other side's current tab goes to the SOURCE pane's folder.
+void Window::folderToOther()
+{
+    FilePane* p = source();
+    if (!p) return;
+    const QString path = p->path();
+    const int from = m_activeSide;
+    setDual(true);   // a new right side starts at this folder already
+    FolderTab* other = currentTab(1 - from);
+    if (!other || Platform::pathsEqual(other->pane()->path(), path)) return;
+    m_syncExpect.insert(other, path);
+    other->pane()->goTo(path);
+}
+
+/// layout.swapPanes: the current tabs of both sides exchange their folders (dual layout only); the active
+/// side stays. Synchronized navigation does not follow these moves.
+void Window::swapPanes()
+{
+    if (!m_dual) return;
+    FolderTab* a = currentTab(0);
+    FolderTab* b = currentTab(1);
+    if (!a || !b) return;
+    const QString pa = a->pane()->path(), pb = b->pane()->path();
+    if (Platform::pathsEqual(pa, pb)) return;
+    m_syncExpect.insert(a, pb);
+    m_syncExpect.insert(b, pa);
+    a->pane()->goTo(pb);
+    b->pane()->goTo(pa);
+}
+
+/// Synchronized navigation on or off (layout.syncNavigation); the window's buttons and menu entries follow.
+void Window::setSyncNavigation(bool on)
+{
+    m_syncNav = on;
+    for (int side = 0; side < 2; ++side)
+        if (FolderTab* t = currentTab(side)) m_seenPath.insert(t, t->pane()->path());   // compared from here on
+    syncCheckedActions();
+}
+
+/// Synchronized navigation: tab t went to path. While it is on in dual layout and t is its side's current
+/// tab, the other side's current tab does the same step: into the same sub-folders (by name, below its own
+/// folder; a message when they are not there), or out of the same folders (Up, and Back to a folder above;
+/// only folders of the same name, so a step it could not follow leaves both in step again afterwards).
+/// Other jumps (a drive, a bookmark) leave the other side where it is, and so do the moves the window
+/// made itself (folderToOther, swapPanes, this function). Works for every kind of folder (Vfs::parentOf).
+void Window::followOtherSide(FolderTab* t, const QString& path)
+{
+    const QString before = m_seenPath.value(t);
+    m_seenPath.insert(t, path);
+    if (m_syncExpect.contains(t) && Platform::pathsEqual(m_syncExpect.take(t), path)) return;   // our own move
+    const int side = sideOf(t);
+    if (!m_dual || !m_syncNav || before.isEmpty() || side < 0 || currentTab(side) != t) return;
+    FolderTab* other = currentTab(1 - side);
+    if (!other) return;
+    const QString there = other->pane()->path();
+    QString target;
+    // down: path is below the folder before -> the names in between, below the other side's folder
+    QStringList names;
+    QString p = path;
+    for (int i = 0; i < 64 && !p.isEmpty() && !Platform::pathsEqual(p, before); ++i) {
+        names.prepend(Vfs::fileName(p));
+        p = Vfs::parentOf(p);
+    }
+    if (!p.isEmpty() && !names.isEmpty()) {
+        target = there;
+        for (const QString& n : std::as_const(names)) target = Vfs::join(target, n);
+        if (!Vfs::isVirtual(target) && !QFileInfo(target).isDir()) {
+            showMessage(tr("Synchronized navigation: the other pane has no folder \"%1\"").arg(names.join(QLatin1Char('/'))));
+            return;
+        }
+    } else {
+        // up: the folder before is below path -> the other side leaves the same folders, deepest first, as
+        // long as its own have the same names (one it did not go into, because it has none, it does not leave)
+        QStringList left;   // the folders this side left, deepest first
+        p = before;
+        while (left.size() < 64 && !p.isEmpty() && !Platform::pathsEqual(p, path)) { left << Vfs::fileName(p); p = Vfs::parentOf(p); }
+        if (p.isEmpty() || left.isEmpty()) return;   // somewhere else: the other side stays
+        target = there;
+        for (const QString& n : std::as_const(left)) {
+            if (target.isEmpty() || !Platform::pathsEqual(Vfs::fileName(target), n)) break;
+            target = Vfs::parentOf(target);
+        }
+        if (target.isEmpty() || Platform::pathsEqual(target, there)) return;
+    }
+    m_syncExpect.insert(other, target);
+    other->pane()->goTo(target);
 }
 
 /// Makes side 0 or 1 the active one (SOURCE pane, coloured path field); 1 only in dual layout.
@@ -806,6 +1011,11 @@ void Window::adoptTab(FolderTab* t, int index, int side)
     });
     connect(t, &FolderTab::jobsEnqueued, this, &Window::showJobs);
     connect(t, &FolderTab::commandRequested, this, &Window::runCommand);
+    connect(t->pane(), &FilePane::pathChanged, this, [this, t](const QString& path) { followOtherSide(t, path); });
+    // fresh entries (not removed when a tab is deleted: at a window's end its members go before its tabs;
+    // a later tab at the same address starts here again)
+    m_seenPath.insert(t, t->pane()->path());
+    m_syncExpect.remove(t);
     area->setCurrentIndex(idx);
     updateActiveMarks();
     updateStatus();
@@ -849,7 +1059,7 @@ Window* Window::detachTab(FolderTab* t, const QPoint& globalPos)
     ToolbarBuilder::build(l);
     l->syncCheckedActions();
     QSettings s;
-    if (s.contains("window/state")) l->restoreState(s.value("window/state").toByteArray());
+    if (s.contains("window/state")) l->restoreWindowState(s.value("window/state").toByteArray());
     l->applyToolbarLock();
     ToolbarBuilder::applyVisibility(l);
     l->resize(size());
@@ -1018,7 +1228,7 @@ void Window::reloadToolbars()
     m_usedShortcuts.clear();
 
     ToolbarBuilder::build(this);
-    restoreState(state);
+    restoreWindowState(state);
     applyToolbarLock();
     ToolbarBuilder::applyVisibility(this);
     syncCheckedActions();

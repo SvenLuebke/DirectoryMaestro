@@ -12,7 +12,7 @@ namespace FileLog {
 
 struct Entry {
     QDateTime time;
-    QString action;   // "copy", "move", "delete", "trash", "rename", "newFolder"
+    QString action;   // "copy", "move", "delete", "trash", "rename", "newFolder", "pasteAsFile"
     QString source;
     QString dest;     // "" for delete
     QString result;   // "ok", "partial", "failed", "skipped", "cancelled"

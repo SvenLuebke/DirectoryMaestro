@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Switch Settings Set: two arrows the other way -->
+  <path d="M3.5 7.5 H15" fill="none" stroke="#24456B" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M19.2 7.5 L14.4 11.1 L14.4 3.9Z" fill="#24456B" stroke="#24456B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M20.5 16.5 H9" fill="none" stroke="#24456B" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M4.8 16.5 L9.6 12.9 L9.6 20.1Z" fill="#24456B" stroke="#24456B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M3.5 7.5 H15" fill="none" stroke="#1683ED" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M19.2 7.5 L14.4 11.1 L14.4 3.9Z" fill="#1683ED"/>
+  <path d="M20.5 16.5 H9" fill="none" stroke="#1683ED" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M4.8 16.5 L9.6 12.9 L9.6 20.1Z" fill="#1683ED"/>
+</svg>

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Show Hidden Files: an eye -->
+  <path d="M1.5 12 Q12 2 22.5 12 Q12 22 1.5 12Z" fill="#FFFFFF" stroke="#24456B" stroke-linejoin="round"/>
+  <circle cx="12" cy="12" r="4.2" fill="#1683ED" stroke="#24456B"/>
+  <circle cx="12" cy="12" r="1.8" fill="#24456B"/>
+  <circle cx="13.4" cy="10.6" r="0.9" fill="#FFFFFF"/>
+</svg>

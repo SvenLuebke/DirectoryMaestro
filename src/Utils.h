@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QImage>
 #include <QString>
 
 class QDateTime;
@@ -9,5 +10,6 @@ class QDateTime;
 namespace Utils {
 
 QString relativeTime(const QDateTime& t);
+QImage flipped(const QImage& img, Qt::Orientations how);
 
 }

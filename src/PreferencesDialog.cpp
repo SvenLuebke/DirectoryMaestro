@@ -57,6 +57,7 @@
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QStatusBar>
 #include <QTabWidget>
 #include <QTimer>
 #include <QToolButton>
@@ -173,6 +174,8 @@ PreferencesDialog::PreferencesDialog(QWidget* parent)
     addPage("undo", tr("Windows"), tr("Undo"), buildUndoPage(),
             {tr("undo"), tr("history"), tr("steps"), tr("Ctrl+Z"), tr("trash"), tr("recycle bin"), tr("overwrite"),
              tr("restore"), tr("revert")});
+    addPage("find", tr("Windows"), tr("Find"), buildFindPage(),
+            {tr("find"), tr("search"), tr("result"), tr("restart"), tr("Ctrl+F")});
     addPage("toolbars", tr("Toolbars"), tr("Customize"), buildToolbarsPage(),
             {tr("toolbar"), tr("menu"), tr("button"), tr("hotkey"), tr("shortcut"), tr("drives"), tr("hover"), tr("menu bar")});
     // Tabs > "Double-click closes a tab" and Mouse > Tab > Double-click are the same setting
@@ -593,7 +596,7 @@ QWidget* PreferencesDialog::buildColumnsPage()
     connect(m_displayed, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* it, int col) {
         if (col == 1) m_displayed->editItem(it, 1);
     });
-    connect(m_displayed, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* it, int col) {
+    connect(m_displayed, &QTreeWidget::itemChanged, this, [](QTreeWidgetItem* it, int col) {
         if (col != 1) return;
         const int w = it->text(1).trimmed().toInt();   // anything that is not a number means Auto
         const QString norm = w > 0 ? QString::number(qBound(16, w, 2000)) : tr("Auto");
@@ -977,7 +980,8 @@ QWidget* PreferencesDialog::buildIconsPage()
     form->addRow(tr("Preview"), m_iconPreview);
     auto* note = new QLabel(tr("<small>An icon theme is a folder of pictures (SVG, PNG or ICO) named after the icons "
                                "they replace, such as edit-copy.png; icons it has no picture for come from the system. "
-                               "Themes are the folders in %1 (and in the icons folder next to the program). "
+                               "Themes are the folders in %1 (and in the icons folder next to the program); "
+                               "\"Maestro\" is built into the program. "
                                "\"New Theme...\" makes one with a list of all icon names. "
                                "An icon chosen for a single button (Customize Toolbars > Icon) always wins.</small>")
                                 .arg(QDir::toNativeSeparators(Icons::userFolder()).toHtmlEscaped()));
@@ -985,8 +989,9 @@ QWidget* PreferencesDialog::buildIconsPage()
     form->addRow(note);
     connect(m_iconTheme, &QComboBox::currentIndexChanged, this, &PreferencesDialog::refreshIconPreview);
     connect(openFolder, &QPushButton::clicked, this, [this] {
-        const QString f = m_iconTheme->currentData().toString().isEmpty() ? Icons::userFolder()
-                                                                          : Icons::themeFolder(m_iconTheme->currentData().toString());
+        QString f = m_iconTheme->currentData().toString().isEmpty() ? Icons::userFolder()
+                                                                    : Icons::themeFolder(m_iconTheme->currentData().toString());
+        if (Icons::isBuiltIn(f)) f = Icons::userFolder();   // a theme inside the program: your folder, for your own
         QDir().mkpath(f.isEmpty() ? Icons::userFolder() : f);
         QDesktopServices::openUrl(QUrl::fromLocalFile(f.isEmpty() ? Icons::userFolder() : f));
     });
@@ -1322,6 +1327,29 @@ QWidget* PreferencesDialog::buildUndoPage()
     return w;
 }
 
+/// Windows > Find: how many find results are kept for after a restart (DisplayConfig::findResultsKept).
+QWidget* PreferencesDialog::buildFindPage()
+{
+    auto* w = new QWidget;
+    auto* outer = new QVBoxLayout(w);
+    outer->setContentsMargins(0, 0, 0, 0);
+    auto* form = new QFormLayout;
+    outer->addLayout(form);
+    outer->addStretch(1);
+    m_findKept = new QSpinBox;
+    m_findKept->setObjectName("findResultsKept");
+    m_findKept->setRange(0, 100);
+    m_findKept->setSpecialValueText(tr("None (only until Directory Maestro quits)"));
+    form->addRow(tr("Find results kept after quitting"), m_findKept);
+    auto* note = new QLabel(tr("<small>Each search (and each refinement) is kept in a file of its own: the list of "
+                               "the files found, not the files. The newest ones come back after a restart, in the "
+                               "tabs of the last session and of layouts; older ones are deleted. Files that are "
+                               "gone by then are left out.</small>"));
+    note->setWordWrap(true);
+    form->addRow(QString(), note);
+    return w;
+}
+
 QWidget* PreferencesDialog::buildTrayPage()
 {
     auto* w = new QWidget;
@@ -1519,6 +1547,11 @@ QWidget* PreferencesDialog::buildDualPage()
         pl->addWidget(m_pathPreview[i]);
     }
     outer->addWidget(previewBox);
+    m_pathButtonsInner = new QCheckBox(tr("Right side: the buttons beside the path field on its left, towards the left side"));
+    m_pathButtonsInner->setObjectName("pathButtonsInner");
+    m_pathButtonsInner->setToolTip(tr("\"Same Folder in the Other Pane\" and \"Swap Panes\" are on the right of every path "
+                                      "field; with this, the right side has them on the left, between the two sides."));
+    outer->addWidget(m_pathButtonsInner);
     outer->addStretch(1);
     return w;
 }
@@ -2018,14 +2051,12 @@ QWidget* PreferencesDialog::buildStatusBarPage()
     lay->addLayout(buttons);
 
     lay->addWidget(new QLabel(tr("Preview")));
-    auto* frame = new QFrame;
-    frame->setFrameShape(QFrame::StyledPanel);
-    auto* fl = new QVBoxLayout(frame);
-    fl->setContentsMargins(2, 2, 2, 2);
-    m_statusPreview = new StatusBarWidget(frame);
+    // the window's own status bar (StatusBarWidget::makeBar), as wide as a side of the window when it fits
+    QStatusBar* bar = StatusBarWidget::makeBar(w, &m_statusPreview);
     m_statusPreview->setObjectName("statusPreview");
-    fl->addWidget(m_statusPreview);
-    lay->addWidget(frame);
+    if (auto* l = qobject_cast<Window*>(parentWidget()); l && l->statusSections())
+        bar->setMaximumWidth(l->statusSections()->parentWidget()->width());
+    lay->addWidget(bar);   // no alignment: as wide as allowed, from the left
 
     connect(m_statusDef, &QPlainTextEdit::textChanged, this, &PreferencesDialog::refreshStatusPreview);
     connect(m_pages, &QStackedWidget::currentChanged, this, &PreferencesDialog::refreshStatusPreview);   // fresh values
@@ -2312,6 +2343,7 @@ void PreferencesDialog::load(const DisplayConfig& c)
     findChild<QToolButton*>("alternateColorAuto")->setEnabled(c.alternateRows);
     refreshAltColor();
     m_undoSteps->setValue(c.undoSteps);
+    m_findKept->setValue(c.findResultsKept);
     m_adminDurations->setText(AdminMode::formatDurations(c.adminDurations));
     m_undoTrash->setChecked(c.undoTrashOverwritten);
     m_language->setCurrentIndex(qMax(0, m_language->findData(c.language)));
@@ -2340,6 +2372,7 @@ void PreferencesDialog::load(const DisplayConfig& c)
     m_previewWrap->setChecked(c.previewWrap);
     m_previewLineNumbers->setChecked(c.previewLineNumbers);
     m_tabsCloseButtons->setChecked(c.tabsCloseButtons);
+    m_pathButtonsInner->setChecked(c.pathButtonsInner);
     m_tabDoubleClose->setChecked(c.mouseAction("tab", "double").command == QLatin1String(Cmd::TabClose));
     m_pathColorButtons.value("activeBorder")->setProperty("color", c.pathActiveBorder);
     m_pathColorButtons.value("activeBackground")->setProperty("color", c.pathActiveBack);
@@ -2406,6 +2439,7 @@ DisplayConfig PreferencesDialog::currentDisplay() const
     c.alternateRows = m_altRows->isChecked();
     c.alternateColor = m_altColor->property("color").toString();
     c.undoSteps = m_undoSteps->value();
+    c.findResultsKept = m_findKept->value();
     {
         const QList<int> d = AdminMode::parseDurations(m_adminDurations->text());
         c.adminDurations = d.isEmpty() ? DisplayConfig::defaults().adminDurations : d;
@@ -2427,6 +2461,7 @@ DisplayConfig PreferencesDialog::currentDisplay() const
     c.previewWrap = m_previewWrap->isChecked();
     c.previewLineNumbers = m_previewLineNumbers->isChecked();
     c.tabsCloseButtons = m_tabsCloseButtons->isChecked();
+    c.pathButtonsInner = m_pathButtonsInner->isChecked();
     c.pathActiveBorder = m_pathColorButtons.value("activeBorder")->property("color").toString();
     c.pathActiveBack = m_pathColorButtons.value("activeBackground")->property("color").toString();
     c.pathInactiveBorder = m_pathColorButtons.value("inactiveBorder")->property("color").toString();

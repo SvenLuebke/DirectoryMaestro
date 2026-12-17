@@ -15,9 +15,10 @@ class SyntaxHighlighter;
 class ImagePreview;
 
 // The preview pane (View > Preview Pane), docked to a window: shows the focused item of the
-// SOURCE pane. Pictures scaled to fit, text files as text, source code coloured (built-in
-// SyntaxHighlighter, no extra library), other files as a hex dump of their start, folders
-// with how many items they hold. Loading runs in the background; the newest request wins.
+// SOURCE pane. Pictures scaled to fit (and zoomed with the wheel), text files as text, source code
+// coloured (built-in SyntaxHighlighter, no extra library), other files as a hex dump of their start,
+// folders with how many items they hold. The mode buttons show a file another way (Text, Hex, and
+// Image for pictures) until the next item. Loading runs in the background; the newest request wins.
 struct DisplayConfig;
 
 class PreviewPane : public QWidget
@@ -30,6 +31,7 @@ public:
     void showPath(const QString& path);
     void showNow(const QString& path);   // without the pause
     QString path() const { return m_path; }
+    QString title() const { return m_titleText; }   // what the dock's title shows: the name, " *" while changed
 
     // What was found for a file (also used by the tests)
     struct Content {
@@ -44,8 +46,18 @@ public:
         QString encoding;
         bool crlf = false;
         QDateTime modified;
+        QStringList modes;   // how the file can be shown: "image" (pictures), "text", "hex"
+        QSize fullSize;      // image: its size in the file (`image` may be a smaller copy)
     };
-    static Content load(const QString& path, int maxTextBytes = 512 * 1024);
+    // mode: "" = as its content says; "image", "text" or "hex" to show it that way
+    static Content load(const QString& path, int maxTextBytes = 512 * 1024, const QString& mode = QString());
+    static QImage readPicture(const QString& path, int maxSide, QSize* full = nullptr);
+    // The mode buttons: how the item is shown now ("image", "text", "hex"; "" for folders and messages),
+    // the ones that apply to it, and another one (kept until the next item)
+    QString mode() const;
+    QStringList modes() const { return m_shown.modes; }
+    void setMode(const QString& mode);
+    double imageScale() const;   // a picture's scale on screen in its own pixels (1 = 100 %); 0 = no picture
     QString shownKind() const { return m_kind; }
     QString shownLanguage() const;
     QString shownText() const;
@@ -76,7 +88,7 @@ public:
     // the preview has the focus, or File Find is open and the focus is not in a file list (file.find decides).
     bool canFind() const;                     // text is shown
 
-    // The keys the preview keeps while its text has the focus, instead of the window's commands with the same
+    // The keys the preview keeps while its text or picture has the focus, instead of the window's commands with the same
     // key (Ctrl+C would copy the files, Ctrl+A select all of the list). The one list: add a key here.
     // While editing, the text box keeps its usual editing keys anyway. (Ctrl+F: file.find decides, see above.)
     static QList<QKeySequence::StandardKey> ownKeys();
@@ -86,6 +98,7 @@ public:
     void takeSearch(const QString& text, bool regex, bool caseSensitive);
     bool findIsRegex() const;
     bool findNext(bool backward = false);     // false: not found
+    void findFirst();
     bool findBarVisible() const;
     int findMatches() const { return int(m_matchStarts.size()); }
     int findCurrent() const;                  // 1-based number of the selected match, 0 = none
@@ -95,6 +108,7 @@ public:
 
 signals:
     void loaded(const QString& path);   // the content of `path` is on screen
+    void titleChanged(const QString& title);   // see title()
 
 protected:
     void contextMenuEvent(QContextMenuEvent* e) override;
@@ -103,6 +117,8 @@ protected:
 private:
     void present(const QString& path, const Content& c);
     void updateEditUi();
+    void updateZoomButton();
+    void updateModeIcons();
     void highlightMatches();   // all matches of the find text, and the count
     void hideFind();           // the bar goes away for now (no text shown); closeFind also ends a taken search
     QRegularExpression findRegex() const;
@@ -116,7 +132,8 @@ private:
     QLabel* m_findCount = nullptr;
     QList<int> m_matchStarts;
 
-    QLabel* m_title;
+    QString m_titleText;
+    void setTitle(const QString& text);
     QLabel* m_info;
     QStackedWidget* m_stack;
     QLabel* m_message;
@@ -138,6 +155,11 @@ private:
     QString m_shownPath;   // the item whose content is on screen (shown again: the same place in it)
     Content m_shown;     // what is on screen (for editing: encoding, line ends, the text as loaded)
     QWidget* m_editBar;
+    QToolButton* m_modeImage;
+    QToolButton* m_modeText;
+    QToolButton* m_modeHex;
+    QToolButton* m_zoom;   // the picture's zoom; a click: fitted / 100 %
+    QString m_mode;        // asked for with the mode buttons ("" = as the content says)
     QToolButton* m_edit;
     QToolButton* m_save;
     QToolButton* m_cancel;

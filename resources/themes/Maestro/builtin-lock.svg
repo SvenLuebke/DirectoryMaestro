@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Lock: a padlock -->
+  <path d="M7.5 10.5 V7.5 A4.5 4.5 0 0 1 16.5 7.5 V10.5" fill="none" stroke="#24456B" stroke-width="3.6"/>
+  <path d="M7.5 10.5 V7.5 A4.5 4.5 0 0 1 16.5 7.5 V10.5" fill="none" stroke="#AAB8C9" stroke-width="1.6"/>
+  <rect x="4.5" y="10.5" width="15" height="11" rx="1.5" fill="#1683ED" stroke="#24456B"/>
+  <circle cx="12" cy="15" r="1.6" fill="#FFFFFF"/>
+  <rect x="11.3" y="15" width="1.4" height="3.5" rx="0.6" fill="#FFFFFF"/>
+</svg>

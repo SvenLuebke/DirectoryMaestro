@@ -3,12 +3,15 @@
 #include <QObject>
 #include <QString>
 
-// Subversion information for the file display's SVN columns. Windows has no shell columns for SVN
-// (TortoiseSVN dropped them; the "Last change ..." columns of Windows 11 are for Git only), so it
-// comes from svn itself: one "svn status --xml -v --depth immediates <folder>" per folder, run in the
-// background (no console window), the result kept for a few seconds. Only folders inside a working
-// copy (a ".svn" folder in them or above) are asked; svn.exe is looked for on the PATH and in the
-// usual TortoiseSVN folders. Without it the columns stay empty.
+// Subversion information for the file display's SVN columns, asked per folder in the background and
+// kept for a few seconds. Only folders inside a working copy (a ".svn" folder in them or above) are asked.
+// - Windows: from TortoiseSVN's column provider (its "SVN ..." shell columns, answered from its status
+//   cache): status, revision of the last change, author. It loads outside Explorer only while TortoiseSVN's
+//   setting "Show overlays and context menu only in explorer" is off.
+// - Otherwise (Linux, macOS, and Windows without TortoiseSVN or with that setting on): from svn itself,
+//   one "svn status --xml -v --depth immediates <folder>" per folder (no console window); also the
+//   working copy's revision and the date. svn is looked for on the PATH and in the usual TortoiseSVN
+//   folders. Without it the columns stay empty.
 namespace SvnStatus {
 
 struct Entry {
@@ -27,6 +30,8 @@ QString statusText(const Entry& e);   // "Normal", "Modified", "Unversioned", ..
 QString program();                    // svn.exe in use ("" if there is none)
 void setProgram(const QString& exe);  // tests: another svn (empty: look for it again)
 void clear();                         // forget every result (they are asked for again)
+QString source();                     // "TortoiseSVN", "svn" or "" (none)
+void setShellAllowed(bool on);        // tests: false = svn only (also on Windows)
 
 class Notifier : public QObject
 {

@@ -28,10 +28,10 @@ const QString kDefault = QStringLiteral("Default");
 const QHash<QString, QStringList>& displayKeys()
 {
     static const QHash<QString, QStringList> k{
-        {"filedisplay", {"columns", "sort", "foldersFirst", "view", "recursive", "filterBar", "showHidden", "drag", "rename"}},
+        {"filedisplay", {"columns", "resultsColumns", "sort", "foldersFirst", "view", "recursive", "filterBar", "showHidden", "drag", "rename"}},
         {"mouse", {"mouse", "fileTypes", "selectBy"}},
         {"tabs", {"tabs", "pathColors"}},
-        {"windows", {"windowTitle", "statusBar", "jobs", "undo", "openMenusOnHover", "lockToolbars"}},
+        {"windows", {"windowTitle", "statusBar", "jobs", "undo", "findResults", "openMenusOnHover", "lockToolbars"}},
         {"aliases", {"aliases"}},
         {"general", {"language", "icons", "archives"}},
     };
@@ -352,6 +352,38 @@ bool resetAll(QString* error)
     const bool ok = QDir(configDir()).removeRecursively();
     if (!ok && error) *error = QCoreApplication::translate("SettingsSets", "Some files in %1 could not be removed").arg(QDir::toNativeSeparators(configDir()));
     return ok;
+}
+
+/// Screenshot mode (main, `--screenshot`, before anything reads a setting): copies the settings folders
+/// (AppConfigLocation: layouts, session, scripts, icons; AppDataLocation: the file action log) and the
+/// remembered state (QSettings: the registry on Windows) into Qt's test-mode folders and switches test mode
+/// on. Every path the program uses then points into that copy: whatever it writes, moves or deletes there
+/// (a migration, a repair, the session, a command run with `--command`) leaves your own settings as they
+/// are. The copy is made fresh at each start. Returns the sandbox's config folder.
+QString enterSandbox()
+{
+    using SP = QStandardPaths;
+    const QList<SP::StandardLocation> kinds{SP::AppConfigLocation, SP::AppDataLocation};
+    QStringList real;
+    for (SP::StandardLocation k : kinds) real << SP::writableLocation(k);
+    QVariantMap state;   // read with the native format, before it is switched
+    {
+        const QSettings native;
+        for (const QString& key : native.allKeys()) state.insert(key, native.value(key));
+    }
+    SP::setTestModeEnabled(true);
+    for (int i = 0; i < kinds.size(); ++i) {
+        const QString box = SP::writableLocation(kinds[i]);
+        if (box != real[i] && !real[i].isEmpty()) copyDir(real[i], box);   // copyDir empties box first; never the real one
+    }
+    // the remembered state: an INI file in the sandbox from now on (QSettings() uses the default format)
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, SP::writableLocation(SP::GenericConfigLocation));
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings box;
+    box.clear();
+    for (auto it = state.cbegin(); it != state.cend(); ++it) box.setValue(it.key(), it.value());
+    box.sync();
+    return SP::writableLocation(SP::AppConfigLocation);
 }
 
 void applyToRunning()
