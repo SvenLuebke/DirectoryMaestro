@@ -26,10 +26,10 @@ jobs:
     env:
       VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\vcpkg-cache
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # Qt with aqtinstall run directly (install-qt-action hid its error message), cached in C:\Qt
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.14"   # aqtinstall recommends 3.14+ (zip handling)
       - name: Qt version
@@ -43,7 +43,7 @@ jobs:
           "version=$v" >> $env:GITHUB_OUTPUT
       - name: Qt (cache)
         id: qtcache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: C:\Qt
           key: qt-${{ steps.qtver.outputs.version }}-win64_msvc2022_64-v1
@@ -62,7 +62,7 @@ jobs:
 
       # libssh for sftp:// folders, built once by vcpkg and then taken from the cache
       - name: libssh (cache)
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: vcpkg-cache
           key: vcpkg-libssh-x64-windows-v1
@@ -74,7 +74,7 @@ jobs:
           "VCPKG_ROOT_X64=$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows" >> $env:GITHUB_ENV
 
       - name: 7-Zip source (cache)
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: build/_deps
           key: 7zip-src-${{ hashFiles('CMakeLists.txt') }}
@@ -127,7 +127,7 @@ jobs:
           "{0:N1} MB in {1} files" -f ((Get-ChildItem $out -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), (Get-ChildItem $out -Recurse -File).Count
           Compress-Archive -Path "$out\*" -DestinationPath "$out.zip"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: DirectoryMaestro-windows-x64
           path: DirectoryMaestro-windows-x64.zip
@@ -147,7 +147,7 @@ jobs:
             qt6-base-dev qt6-declarative-dev qt6-tools-dev qt6-l10n-tools qt6-tools-dev-tools \
             libssh-dev qt6-svg-plugins 7zip fonts-dejavu-core
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Build
         run: |
@@ -165,7 +165,7 @@ jobs:
           DIRMAESTRO_7ZIP_SOURCE: ${{ github.workspace }}/build/_deps/7zip-src
         run: bash packaging/build-deb.sh   # with bash: git from Windows keeps no "executable" flag
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: DirectoryMaestro-linux-deb
           path: packages/*.deb
@@ -179,7 +179,7 @@ jobs:
   macos:
     runs-on: macos-15   # arm64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Packages
         run: brew install cmake ninja qt libssh
@@ -216,7 +216,7 @@ jobs:
           (cd build && cpack -G DragNDrop)
           du -sh build/DirectoryMaestro.app build/*.dmg
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: DirectoryMaestro-macos-arm64
           path: build/*.dmg
@@ -229,11 +229,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           path: dist
           merge-multiple: true
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           prerelease: true
           generate_release_notes: true
