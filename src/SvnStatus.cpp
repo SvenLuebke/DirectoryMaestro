@@ -254,9 +254,11 @@ void startNext()
                     return;
                 }
                 g_shell = ShellYes;
-                // nothing known about any item of a working copy folder: TortoiseSVN's status cache is off or
-                // not running (e.g. in a service session), so svn answers for this folder
-                if (r.entries.isEmpty() && r.items > 0) { runSvn(folder); return; }
+                // no item of a working copy folder known as versioned: TortoiseSVN's status cache is off or not
+                // running (e.g. in a service session; it then calls everything unversioned), so svn answers
+                bool known = false;
+                for (const Entry& e : std::as_const(r.entries)) known = known || e.item != QLatin1String("unversioned");
+                if (!known && r.items > 0) { runSvn(folder); return; }
                 finished(folder, r.entries);
             });
             continue;

@@ -7041,6 +7041,11 @@ int main(int argc, char** argv)
                 std::printf("  (TortoiseSVN's columns are not available here: svn is used)\n");
             } else {   // its cache may need a moment for a new working copy
                 CHECK(waitFor([&] { return cell("changed.txt", DisplayConfig::SvnStatus) == "Modified"; }, 30000));
+                if (cell("changed.txt", DisplayConfig::SvnStatus) != "Modified")   // what TortoiseSVN said, for the log
+                    for (const char* n : {"kept.txt", "changed.txt", "new.txt", "sub"})
+                        std::printf("  TortoiseSVN: %s: status \"%s\", last rev \"%s\", author \"%s\", date \"%s\"\n", n,
+                                    qPrintable(cell(n, DisplayConfig::SvnStatus)), qPrintable(cell(n, DisplayConfig::SvnLastRev)),
+                                    qPrintable(cell(n, DisplayConfig::SvnAuthor)), qPrintable(cell(n, DisplayConfig::SvnDate)));
                 CHECK(cell("kept.txt", DisplayConfig::SvnStatus) == "Normal" && cell("new.txt", DisplayConfig::SvnStatus) == "Unversioned");
                 CHECK(cell("kept.txt", DisplayConfig::SvnLastRev) == "1" && cell("kept.txt", DisplayConfig::SvnAuthor) == "tester");
                 // TortoiseSVN gives no date; svn does, when TortoiseSVN's status cache knew nothing (it is off, or
