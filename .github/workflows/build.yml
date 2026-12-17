@@ -1,7 +1,7 @@
-# Builds and tests Directory Maestro on Windows and Linux at every push and pull request.
-# Downloads (Actions > a run > Artifacts): a Windows zip (program + Qt + libssh + 7z.dll) and the Linux .deb.
-# A tag "v<version>" (git tag v0.2.0 && git push origin v0.2.0) also makes a GitHub release (pre-release)
-# with both attached.
+# Builds and tests Directory Maestro on Windows, Linux and macOS at every push and pull request.
+# Downloads (Actions > a run > Artifacts): a Windows zip (program + Qt + libssh + 7z.dll), the Linux .deb and a
+# macOS .dmg (Apple Silicon). A tag "v<version>" (git tag v0.2.0 && git push origin v0.2.0) also makes a GitHub
+# release (pre-release) with all three attached.
 name: Build
 
 on:
@@ -170,10 +170,61 @@ jobs:
           name: DirectoryMaestro-linux-deb
           path: packages/*.deb
 
-  # only for a tag v*: a GitHub release (pre-release) with the zip and the .deb
+  # macOS on Apple Silicon (arm64), as in README.md "Build on macOS": Qt and libssh from Homebrew, an app
+  # bundle that macdeployqt fills (Qt, libssh and what they need; CMakeLists.txt runs it after the build),
+  # a .dmg from CPack. Not signed with a developer certificate: on first start macOS asks (right-click >
+  # Open, or: xattr -dr com.apple.quarantine "/Applications/Directory Maestro.app").
+  # 7-Zip and UnRAR are not in the bundle: archives as folders need "brew install sevenzip" (Archive.cpp
+  # looks in /opt/homebrew/lib).
+  macos:
+    runs-on: macos-15   # arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Packages
+        run: brew install cmake ninja qt libssh
+
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix qt)" \
+            -Dlibssh_DIR="$(brew --prefix libssh)/lib/cmake/libssh" \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
+            -DDIRMAESTRO_DIST_DIR=
+          cmake --build build --parallel
+
+      # the tests were written on Windows and Linux; until they are known to pass on macOS a failure is
+      # reported (a red step) but still gives the .dmg
+      - name: Test
+        continue-on-error: true
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --test-dir build --output-on-failure --timeout 300
+
+      - name: Package (.dmg)
+        run: |
+          # macdeployqt changed the libraries' paths: sign the bundle again (ad hoc) so Apple Silicon runs it
+          codesign --force --deep --sign - build/DirectoryMaestro.app
+          codesign --verify --deep --strict build/DirectoryMaestro.app
+          # it starts with only what is in the bundle: a missing library fails here
+          build/DirectoryMaestro.app/Contents/MacOS/DirectoryMaestro "$HOME" --screenshot "$PWD/smoke.png" &
+          pid=$!
+          for i in $(seq 60); do [ -f smoke.png ] && break; kill -0 $pid 2>/dev/null || break; sleep 1; done
+          kill $pid 2>/dev/null || true
+          [ -f smoke.png ] || { echo "the bundled program does not start"; exit 1; }
+          rm smoke.png
+          (cd build && cpack -G DragNDrop)
+          du -sh build/DirectoryMaestro.app build/*.dmg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DirectoryMaestro-macos-arm64
+          path: build/*.dmg
+
+  # only for a tag v*: a GitHub release (pre-release) with the zip, the .deb and the .dmg
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, linux]
+    needs: [windows, linux, macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -189,3 +240,4 @@ jobs:
           files: |
             dist/*.zip
             dist/*.deb
+            dist/*.dmg
