@@ -1,4 +1,5 @@
 #include "SyntaxHighlighter.h"
+#include "ButtonStyle.h"
 #include <QApplication>
 #include <QFileInfo>
 #include <QHash>
@@ -256,7 +257,7 @@ QHash<QString, Def> definitions()
 
 SyntaxHighlighter::SyntaxHighlighter(QTextDocument* doc) : QSyntaxHighlighter(doc)
 {
-    const bool dark = QApplication::palette().color(QPalette::Base).lightness() < 128;
+    const bool dark = ButtonStyle::isDark();
     auto fmt = [](const QString& color, bool bold = false, bool italic = false) {
         QTextCharFormat f;
         f.setForeground(QColor(color));

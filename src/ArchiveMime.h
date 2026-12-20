@@ -3,7 +3,8 @@
 //
 // Directory Maestro's own panes read the archive paths from a private format and copy them out with a job.
 // Every other program (Explorer, the desktop, a file manager, an editor) asks for "text/uri-list":
-// only then are the items extracted to a temporary folder, and the URLs of those files are handed over.
+// only then are the items extracted to a temporary folder (Archive::unpack), and the URLs of those files are
+// handed over.
 #include <QMimeData>
 #include <QStringList>
 #include <QUrl>
@@ -26,8 +27,6 @@ public:
 
     // the archive paths carried by any drag (also one from another Directory Maestro process); empty if none
     static QStringList pathsIn(const QMimeData* mime);
-    // where dragged items are unpacked; folders older than a day are removed on the next drag
-    static QString tempRoot();
 
 protected:
     QVariant retrieveData(const QString& mimeType, QMetaType type) const override;

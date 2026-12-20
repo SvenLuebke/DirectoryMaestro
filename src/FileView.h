@@ -40,7 +40,8 @@ public:
     void applyRowColors();
 
 signals:
-    void filesDropped(const QStringList& sources, const QString& targetDir, Qt::DropAction action);
+    // ask: dragged with the right button; the pane asks what to do (Copy here / Move here), action proposed
+    void filesDropped(const QStringList& sources, const QString& targetDir, Qt::DropAction action, bool ask);
     void emptyDoubleClicked();   // double-click below / beside the rows
     void fontSizeStep(int steps);   // Ctrl+wheel: larger (+) or smaller (-) text
 
@@ -70,7 +71,7 @@ public:
     // Ctrl+wheel (each function is described at its definition in FileView.cpp)
     static void dragEntered(QDragEnterEvent* e, const QString& currentDir);
     static Qt::DropAction dragMoved(QDragMoveEvent* e, const QStringList& src, const QString& target, QWidget* viewport);
-    static Qt::DropAction dropped(QDropEvent* e, const QStringList& src, const QString& target);
+    static Qt::DropAction dropped(QDropEvent* e, const QStringList& src, const QString& target, bool* ask);
     static void showHit(QPersistentModelIndex& hit, const QModelIndex& now, QWidget* viewport);
     static void dragEnded(QPersistentModelIndex& hit, QWidget* viewport);
     static void paintBackdrop(QWidget* viewport);

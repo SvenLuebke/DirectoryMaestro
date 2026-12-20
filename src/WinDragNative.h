@@ -22,4 +22,6 @@ struct WinDragResult {
 };
 
 // paths: absolute local paths (either slash); allowedEffects: DROPEFFECT_* mask; image may be null.
-WinDragResult winDragFiles(const std::vector<std::wstring>& paths, unsigned allowedEffects, const WinDragImage* image);
+// rightButton: dragged with the right button (it drops when that one is let go; the target may ask).
+WinDragResult winDragFiles(const std::vector<std::wstring>& paths, unsigned allowedEffects, const WinDragImage* image,
+                           bool rightButton = false);

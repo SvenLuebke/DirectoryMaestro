@@ -49,6 +49,7 @@ add_library(maestro_core OBJECT
     src/Platform.cpp
     src/JobQueue.cpp
     src/JobPanel.cpp
+    src/ElidedLabel.cpp
     src/FileCommands.cpp
     src/FileView.cpp
     src/FileIconView.cpp

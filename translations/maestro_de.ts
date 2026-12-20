@@ -238,6 +238,14 @@
         <translation>„%1“ nicht gefunden in %2</translation>
     </message>
     <message>
+        <source>Cannot create %1</source>
+        <translation>%1 kann nicht angelegt werden</translation>
+    </message>
+    <message>
+        <source>Not inside an archive: %1</source>
+        <translation>Nicht in einem Archiv: %1</translation>
+    </message>
+    <message>
         <source>Archives are read-only in Directory Maestro. Copy the items out of the archive to change them.</source>
         <translation>Archive sind in Directory Maestro schreibgeschützt. Kopieren Sie die Elemente aus dem Archiv heraus, um sie zu ändern.</translation>
     </message>
@@ -478,7 +486,8 @@ Several lines run one after the other; the action takes its name and icon from t
 (at the start of a line or after a blank, not inside quotes).
 A program with its arguments also works: echo.exe {F!}  (on the PATH, or its full path).
 Codes for the selection: {f} the first file, {F} all files, {d} {D} folders, {o} {O} both;
-{f!} needs one (else nothing runs), {f?} may be missing.</source>
+{f!} needs one (else nothing runs), {f?} may be missing;
+{fd!} the same in the destination (the other side), {fs!} in the source.</source>
         <translation>Ein Befehl, mit seinem Wert dahinter: nav.goto D:\Projects, item.run notepad.exe {path},
 view.sortBy size order=descending, oder ein einzeiliger Befehl (Copy D:\Backup MOVE).
 Mehrere Zeilen laufen nacheinander; die Aktion nimmt Name und Symbol von der ersten.
@@ -486,11 +495,18 @@ Mehrere Zeilen laufen nacheinander; die Aktion nimmt Name und Symbol von der ers
 (am Zeilenanfang oder nach einem Leerzeichen, nicht in Anführungszeichen).
 Auch ein Programm mit seinen Argumenten geht: echo.exe {F!}  (im PATH oder mit vollem Pfad).
 Codes für die Auswahl: {f} die erste Datei, {F} alle Dateien, {d} {D} Ordner, {o} {O} beides;
-{f!} braucht eine (sonst läuft nichts), {f?} darf fehlen.</translation>
+{f!} braucht eine (sonst läuft nichts), {f?} darf fehlen;
+{fd!} dasselbe im Ziel (der anderen Seite), {fs!} in der Quelle.</translation>
     </message>
     <message>
         <source>Choose a folder: written after the command (Go To when there is none)</source>
         <translation>Einen Ordner wählen: wird hinter den Befehl geschrieben (Gehe zu, wenn keiner da ist)</translation>
+    </message>
+    <message>
+        <source>Open the scripts folder: each JavaScript file (*.js) there is a command of its own
+(after Settings &gt; Reload Scripts)</source>
+        <translation>Den Skriptordner öffnen: jede JavaScript-Datei (*.js) darin ist ein eigener Befehl
+(nach Einstellungen &gt; Skripte neu laden)</translation>
     </message>
     <message>
         <source>Command</source>
@@ -882,6 +898,10 @@ Codes für die Auswahl: {f} die erste Datei, {F} alle Dateien, {d} {D} Ordner, {
         <translation>Skript ausführen...</translation>
     </message>
     <message>
+        <source>Stop Scripts</source>
+        <translation>Skripte anhalten</translation>
+    </message>
+    <message>
         <source>Reload Scripts</source>
         <translation>Skripte neu laden</translation>
     </message>
@@ -896,6 +916,10 @@ Codes für die Auswahl: {f} die erste Datei, {F} alle Dateien, {d} {D} Ordner, {
     <message>
         <source>SFTP Bookmarks</source>
         <translation>SFTP-Lesezeichen</translation>
+    </message>
+    <message>
+        <source>Disconnect</source>
+        <translation>Trennen</translation>
     </message>
     <message>
         <source>Copy Files</source>
@@ -1937,6 +1961,10 @@ Mehrere Zeilen laufen nacheinander; die Aktion nimmt Name und Symbol von der ers
         <translation>Zuletzt besuchte Ordner (Alt+Unten)</translation>
     </message>
     <message>
+        <source>Copy</source>
+        <translation>Kopieren</translation>
+    </message>
+    <message>
         <source>Close this message</source>
         <translation>Diese Meldung schließen</translation>
     </message>
@@ -1959,6 +1987,14 @@ Mehrere Zeilen laufen nacheinander; die Aktion nimmt Name und Symbol von der ers
     <message>
         <source>Show all files for now, without losing the filter text</source>
         <translation>Vorerst alle Dateien anzeigen, ohne den Filtertext zu verlieren</translation>
+    </message>
+    <message>
+        <source>Disconnected from %1.</source>
+        <translation>Verbindung zu %1 getrennt.</translation>
+    </message>
+    <message>
+        <source>Reconnect</source>
+        <translation>Neu verbinden</translation>
     </message>
     <message>
         <source>(no folders yet)</source>
@@ -2019,6 +2055,18 @@ Mehrere Zeilen laufen nacheinander; die Aktion nimmt Name und Symbol von der ers
     <message>
         <source>%1 cannot be reached</source>
         <translation>%1 ist nicht erreichbar</translation>
+    </message>
+    <message>
+        <source>&amp;Copy here</source>
+        <translation>&amp;Hierher kopieren</translation>
+    </message>
+    <message>
+        <source>&amp;Move here</source>
+        <translation>Hierher &amp;verschieben</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Abbrechen</translation>
     </message>
     <message>
         <source>Downloading %1…</source>
@@ -2360,6 +2408,22 @@ Die Symbolnamen, die Directory Maestro verwendet:
         <translation>%1 löschen</translation>
     </message>
     <message>
+        <source>Copy</source>
+        <translation>Kopieren</translation>
+    </message>
+    <message>
+        <source>Move</source>
+        <translation>Verschieben</translation>
+    </message>
+    <message>
+        <source>Trash</source>
+        <translation>Papierkorb</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Löschen</translation>
+    </message>
+    <message>
         <source>cannot replace existing item</source>
         <translation>vorhandenes Element kann nicht ersetzt werden</translation>
     </message>
@@ -2445,10 +2509,6 @@ Die Symbolnamen, die Directory Maestro verwendet:
 <context>
     <name>JobRow</name>
     <message>
-        <source>The file being copied</source>
-        <translation>Die Datei, die gerade kopiert wird</translation>
-    </message>
-    <message>
         <source>Details</source>
         <translation>Details</translation>
     </message>
@@ -2472,24 +2532,24 @@ Die Symbolnamen, die Directory Maestro verwendet:
         <source>Done</source>
         <translation>Fertig</translation>
     </message>
-    <message numerus="yes">
-        <source>Finished with %n error(s)</source>
-        <translation>
-            <numerusform>Mit %n Fehler beendet</numerusform>
-            <numerusform>Mit %n Fehlern beendet</numerusform>
-        </translation>
-    </message>
     <message>
         <source>Cancelled</source>
         <translation>Abgebrochen</translation>
     </message>
     <message>
-        <source>All %p%</source>
-        <translation>Gesamt %p%</translation>
+        <source>Top: the file being copied; bottom: the whole job</source>
+        <translation>Oben: die Datei, die gerade kopiert wird; unten: der ganze Auftrag</translation>
     </message>
     <message>
-        <source>The whole job</source>
-        <translation>Der ganze Auftrag</translation>
+        <source>Running</source>
+        <translation>Läuft</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n error(s)</source>
+        <translation>
+            <numerusform>%n Fehler</numerusform>
+            <numerusform>%n Fehler</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -2980,6 +3040,30 @@ Die Symbolnamen, die Directory Maestro verwendet:
         <translation>Aussehen</translation>
     </message>
     <message>
+        <source>dark</source>
+        <translation>dunkel</translation>
+    </message>
+    <message>
+        <source>dark mode</source>
+        <translation>dunkler modus</translation>
+    </message>
+    <message>
+        <source>light</source>
+        <translation>hell</translation>
+    </message>
+    <message>
+        <source>colours</source>
+        <translation>farben</translation>
+    </message>
+    <message>
+        <source>colors</source>
+        <translation>farben</translation>
+    </message>
+    <message>
+        <source>night</source>
+        <translation>nacht</translation>
+    </message>
+    <message>
         <source>Tray Icon</source>
         <translation>Infobereich-Symbol</translation>
     </message>
@@ -3082,6 +3166,22 @@ Die Symbolnamen, die Directory Maestro verwendet:
     <message>
         <source>long lines</source>
         <translation>lange Zeilen</translation>
+    </message>
+    <message>
+        <source>paste</source>
+        <translation>einfügen</translation>
+    </message>
+    <message>
+        <source>name of a copy</source>
+        <translation>name einer kopie</translation>
+    </message>
+    <message>
+        <source>keep both</source>
+        <translation>beide behalten</translation>
+    </message>
+    <message>
+        <source>same folder</source>
+        <translation>selber ordner</translation>
     </message>
     <message>
         <source>Find</source>
@@ -3297,6 +3397,10 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
         <translation>Ein leichter Ton des Hintergrunds, passend für helle und dunkle Designs</translation>
     </message>
     <message>
+        <source>Your own colour for every second row. It is used while it suits the background: a light colour in light mode, a dark one in dark mode; otherwise the automatic shade</source>
+        <translation>Eigene Farbe für jede zweite Zeile. Sie gilt, solange sie zum Hintergrund passt: eine helle Farbe im hellen Modus, eine dunkle im dunklen; sonst die automatische Tönung</translation>
+    </message>
+    <message>
         <source>Rows</source>
         <translation>Zeilen</translation>
     </message>
@@ -3361,6 +3465,30 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
         <translation>&lt;small&gt;7-Zip: 7z.dll eines installierten 7-Zip (Windows) oder 7z.so aus dem Paket 7zip (Linux), Version 23 oder neuer. UnRAR: UnRAR64.dll von rarlab.com (UnRAR.dll für 32-Bit-Windows) neben DirectoryMaestro.exe oder in dessen Ordner UnrarDLL; libunrar.so unter Linux.&lt;/small&gt;</translation>
     </message>
     <message>
+        <source>As the system</source>
+        <translation>Wie das System</translation>
+    </message>
+    <message>
+        <source>Light</source>
+        <translation>Hell</translation>
+    </message>
+    <message>
+        <source>Dark</source>
+        <translation>Dunkel</translation>
+    </message>
+    <message>
+        <source>Light or dark windows, menus and file lists; &quot;As the system&quot; follows the system&apos;s setting</source>
+        <translation>Helle oder dunkle Fenster, Menüs und Dateilisten; „Wie das System“ folgt der Einstellung des Systems</translation>
+    </message>
+    <message>
+        <source>This build&apos;s Qt is older than 6.8: light or dark follows the system</source>
+        <translation>Das Qt dieses Builds ist älter als 6.8: hell oder dunkel folgt dem System</translation>
+    </message>
+    <message>
+        <source>Colours</source>
+        <translation>Farben</translation>
+    </message>
+    <message>
         <source>as the style draws them</source>
         <translation>wie der Stil sie zeichnet</translation>
     </message>
@@ -3421,6 +3549,15 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
         <translation>Protokoll öffnen</translation>
     </message>
     <message>
+        <source>Name of a copy</source>
+        <translation>Name einer Kopie</translation>
+    </message>
+    <message>
+        <source>Report.txt</source>
+        <extracomment>An example file name, under &quot;Name of a copy&quot; in Preferences &gt; Jobs and Log</extracomment>
+        <translation>Bericht.txt</translation>
+    </message>
+    <message>
         <source>Wrap long lines at the width of the preview</source>
         <translation>Lange Zeilen an der Breite der Vorschau umbrechen</translation>
     </message>
@@ -3431,10 +3568,6 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
     <message>
         <source>Show line numbers</source>
         <translation>Zeilennummern zeigen</translation>
-    </message>
-    <message>
-        <source>&lt;small&gt;Both can also be switched with a right-click in the preview&apos;s text.&lt;/small&gt;</source>
-        <translation>&lt;small&gt;Beides lässt sich auch mit einem Rechtsklick in den Text der Vorschau umschalten.&lt;/small&gt;</translation>
     </message>
     <message>
         <source>None (only until Directory Maestro quits)</source>
@@ -3522,6 +3655,7 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
     </message>
     <message>
         <source>Pictures</source>
+        <extracomment>An example folder name, under &quot;Name of a copy&quot; in Preferences &gt; Jobs and Log</extracomment>
         <translation>Bilder</translation>
     </message>
     <message>
@@ -4389,6 +4523,10 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
         <translation>zurücknehmen</translation>
     </message>
     <message>
+        <source>&lt;small&gt;Used when the name is taken: Copy and Paste in the same folder, or &quot;Keep Both&quot; when a copy meets an item of the same name. {name} is the name without its extension (the extension comes last by itself), {n} the number, and a part in [ ] is left out for the first copy. Example: {name} - Copy[ ({n})]&lt;/small&gt;</source>
+        <translation>&lt;small&gt;Gilt, wenn der Name schon vergeben ist: Kopieren und Einfügen im selben Ordner, oder „Beide behalten“, wenn eine Kopie auf ein Element gleichen Namens trifft. {name} ist der Name ohne Endung (die Endung folgt von selbst am Schluss), {n} die Nummer, und ein Teil in [ ] entfällt bei der ersten Kopie. Beispiel: {name} - Kopie[ ({n})]&lt;/small&gt;</translation>
+    </message>
+    <message>
         <source>Every group of settings keeps named sets in a folder of its own (&lt;config&gt;/sets/&lt;group&gt;/&lt;set&gt;). Choose the set a group uses: the one in use is saved, the chosen one takes its place at once (changes not yet applied on the other pages are dropped). A toolbar button can switch too: command settings.switchSet with {&quot;group&quot;: &quot;toolbars&quot;, &quot;set&quot;: &quot;Minimal&quot;}.</source>
         <translation>Jede Gruppe von Einstellungen hat benannte Sätze in einem eigenen Ordner (&lt;config&gt;/sets/&lt;group&gt;/&lt;set&gt;). Wählen Sie den Satz, den eine Gruppe verwendet: Der bisherige wird gespeichert, der gewählte tritt sofort an seine Stelle (noch nicht übernommene Änderungen auf den anderen Seiten gehen verloren). Auch eine Symbolleisten-Schaltfläche kann wechseln: Befehl settings.switchSet mit {&quot;group&quot;: &quot;toolbars&quot;, &quot;set&quot;: &quot;Minimal&quot;}.</translation>
     </message>
@@ -4485,6 +4623,22 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
         <translation>Konfiguration zurücksetzen...</translation>
     </message>
     <message>
+        <source> characters</source>
+        <translation> Zeichen</translation>
+    </message>
+    <message>
+        <source>How wide a tab is in the preview&apos;s text, counted in characters of its font</source>
+        <translation>Wie breit ein Tabulator im Text der Vorschau ist, in Zeichen ihrer Schrift</translation>
+    </message>
+    <message>
+        <source>Tab width</source>
+        <translation>Tabulatorbreite</translation>
+    </message>
+    <message>
+        <source>&lt;small&gt;Wrapping and line numbers can also be switched with a right-click in the preview&apos;s text.&lt;/small&gt;</source>
+        <translation>&lt;small&gt;Umbruch und Zeilennummern lassen sich auch mit einem Rechtsklick in den Text der Vorschau umschalten.&lt;/small&gt;</translation>
+    </message>
+    <message>
         <source>Off (no undo)</source>
         <translation>Aus (kein Rückgängig)</translation>
     </message>
@@ -4499,6 +4653,14 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
     <message>
         <source>&lt;small&gt;Edit &gt; Undo (Ctrl+Z) takes back the last file action, Edit &gt; Undo History... any of the last ones (and every newer one): renames, new folders, copies (the copies go to the trash), moves (moved back) and deletes to the trash (back from the trash). Not possible: permanent deletes (Shift+Del), actions on SFTP servers or inside archives, and overwritten files unless the option above is on. The history is kept until Directory Maestro quits.&lt;/small&gt;</source>
         <translation>&lt;small&gt;Bearbeiten &gt; Rückgängig (Strg+Z) nimmt die letzte Dateiaktion zurück, Bearbeiten &gt; Rückgängig-Verlauf... jede der letzten (und alle neueren): Umbenennen, neue Ordner, Kopieren (die Kopien kommen in den Papierkorb), Verschieben (zurückverschoben) und Löschen in den Papierkorb (zurück aus dem Papierkorb). Nicht möglich: endgültiges Löschen (Umschalt+Entf), Aktionen auf SFTP-Servern oder in Archiven und überschriebene Dateien, außer die Option oben ist an. Der Verlauf bleibt, bis Directory Maestro beendet wird.&lt;/small&gt;</translation>
+    </message>
+    <message>
+        <source>Clear the filter when a file or folder is opened</source>
+        <translation>Filter aufheben, wenn eine Datei oder ein Ordner geöffnet wird</translation>
+    </message>
+    <message>
+        <source>After the action of a file or folder (double-click, Enter, middle button, ...) the filter bar closes and the list shows everything again</source>
+        <translation>Nach der Aktion einer Datei oder eines Ordners (Doppelklick, Eingabe, mittlere Maustaste, ...) schließt sich die Filterleiste, und die Liste zeigt wieder alles</translation>
     </message>
     <message>
         <source>Uncheck to switch the type off without deleting it</source>
@@ -4685,10 +4847,6 @@ ein Programm und seine Argumente für Programm ausführen (notepad.exe {path}), 
         <source>Zoom of the picture: the mouse wheel zooms, a drag moves it, a double-click or a click here switches between fitted and 100 % (Ctrl+Plus, Ctrl+Minus)</source>
         <translation>Zoom des Bildes: das Mausrad zoomt, Ziehen verschiebt es, ein Doppelklick oder ein Klick hier wechselt zwischen eingepasst und 100 % (Strg+Plus, Strg+Minus)</translation>
     </message>
-    <message>
-        <source>No preview for items inside archives or on servers</source>
-        <translation>Keine Vorschau für Einträge in Archiven oder auf Servern</translation>
-    </message>
     <message numerus="yes">
         <source>%n folder(s)</source>
         <translation>
@@ -4706,6 +4864,18 @@ ein Programm und seine Argumente für Programm ausführen (notepad.exe {path}), 
     <message>
         <source>Not found</source>
         <translation>Nicht gefunden</translation>
+    </message>
+    <message>
+        <source>Too large to unpack for the preview</source>
+        <translation>Zu groß, um es für die Vorschau zu entpacken</translation>
+    </message>
+    <message>
+        <source>No preview for items on servers</source>
+        <translation>Keine Vorschau für Einträge auf Servern</translation>
+    </message>
+    <message>
+        <source>No preview for this item</source>
+        <translation>Keine Vorschau für diesen Eintrag</translation>
     </message>
     <message>
         <source>Cannot be read: %1</source>
@@ -5129,6 +5299,26 @@ ein Programm und seine Argumente für Programm ausführen (notepad.exe {path}), 
         <translation>Kein Befehl</translation>
     </message>
     <message>
+        <source>Could not unpack %1: %2</source>
+        <translation>%1 konnte nicht entpackt werden: %2</translation>
+    </message>
+    <message>
+        <source>Unpacked to %1: changes there are not saved into the archive</source>
+        <translation>Entpackt nach %1: Änderungen dort werden nicht ins Archiv übernommen</translation>
+    </message>
+    <message>
+        <source>Select a file in the destination first: the command needs one (%1).</source>
+        <translation>Erst im Ziel eine Datei auswählen: der Befehl braucht eine (%1).</translation>
+    </message>
+    <message>
+        <source>Select a folder in the destination first: the command needs one (%1).</source>
+        <translation>Erst im Ziel einen Ordner auswählen: der Befehl braucht einen (%1).</translation>
+    </message>
+    <message>
+        <source>Select a file or folder in the destination first: the command needs one (%1).</source>
+        <translation>Erst im Ziel eine Datei oder einen Ordner auswählen: der Befehl braucht eins davon (%1).</translation>
+    </message>
+    <message>
         <source>Select a file first: the command needs one (%1).</source>
         <translation>Erst eine Datei auswählen: der Befehl braucht eine (%1).</translation>
     </message>
@@ -5351,6 +5541,17 @@ ein Programm und seine Argumente für Programm ausführen (notepad.exe {path}), 
         <translation>script.run braucht {&quot;file&quot;: &quot;name.js&quot;}</translation>
     </message>
     <message numerus="yes">
+        <source>%n script(s) stopped</source>
+        <translation>
+            <numerusform>%n Skript angehalten</numerusform>
+            <numerusform>%n Skripte angehalten</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>No script is running</source>
+        <translation>Kein Skript läuft</translation>
+    </message>
+    <message numerus="yes">
         <source>%n script(s) loaded</source>
         <translation>
             <numerusform>%n Skript geladen</numerusform>
@@ -5374,12 +5575,20 @@ ein Programm und seine Argumente für Programm ausführen (notepad.exe {path}), 
         <translation>%1, Zeile %2</translation>
     </message>
     <message>
+        <source>%1: started</source>
+        <translation>%1: gestartet</translation>
+    </message>
+    <message>
         <source>%1: stopped after %2 s</source>
         <translation>%1: nach %2 s angehalten</translation>
     </message>
     <message>
         <source>%1, line %2: %3</source>
         <translation>%1, Zeile %2: %3</translation>
+    </message>
+    <message>
+        <source>%1: finished after %2 s</source>
+        <translation>%1: nach %2 s fertig</translation>
     </message>
     <message>
         <source>This build of Directory Maestro has no scripting (the Qt Qml module was not found)</source>
@@ -6120,6 +6329,54 @@ Vergleichen Sie ihn mit dem, den Ihnen der Administrator des Servers gegeben hat
         <source>All selected files and folders, if there are any</source>
         <translation>Alle ausgewählten Dateien und Ordner, falls vorhanden</translation>
     </message>
+    <message>
+        <source>The first selected file in the destination</source>
+        <translation>Die erste ausgewählte Datei im Ziel</translation>
+    </message>
+    <message>
+        <source>All selected files in the destination</source>
+        <translation>Alle ausgewählten Dateien im Ziel</translation>
+    </message>
+    <message>
+        <source>The first selected folder in the destination</source>
+        <translation>Der erste ausgewählte Ordner im Ziel</translation>
+    </message>
+    <message>
+        <source>All selected folders in the destination</source>
+        <translation>Alle ausgewählten Ordner im Ziel</translation>
+    </message>
+    <message>
+        <source>The first selected file or folder in the destination</source>
+        <translation>Die erste ausgewählte Datei oder der erste Ordner im Ziel</translation>
+    </message>
+    <message>
+        <source>All selected files and folders in the destination</source>
+        <translation>Alle ausgewählten Dateien und Ordner im Ziel</translation>
+    </message>
+    <message>
+        <source>The first selected file in the destination, if there is one</source>
+        <translation>Die erste ausgewählte Datei im Ziel, falls vorhanden</translation>
+    </message>
+    <message>
+        <source>All selected files in the destination, if there are any</source>
+        <translation>Alle ausgewählten Dateien im Ziel, falls vorhanden</translation>
+    </message>
+    <message>
+        <source>The first selected folder in the destination, if there is one</source>
+        <translation>Der erste ausgewählte Ordner im Ziel, falls vorhanden</translation>
+    </message>
+    <message>
+        <source>All selected folders in the destination, if there are any</source>
+        <translation>Alle ausgewählten Ordner im Ziel, falls vorhanden</translation>
+    </message>
+    <message>
+        <source>The first selected file or folder in the destination, if there is one</source>
+        <translation>Die erste ausgewählte Datei oder der erste Ordner im Ziel, falls vorhanden</translation>
+    </message>
+    <message>
+        <source>All selected files and folders in the destination, if there are any</source>
+        <translation>Alle ausgewählten Dateien und Ordner im Ziel, falls vorhanden</translation>
+    </message>
 </context>
 <context>
     <name>SetAttrDialog</name>
@@ -6307,6 +6564,10 @@ Vergleichen Sie ihn mit dem, den Ihnen der Administrator des Servers gegeben hat
     <message>
         <source>out of memory</source>
         <translation>kein Speicher mehr</translation>
+    </message>
+    <message>
+        <source>The OpenSSL library in use cannot do the ML-KEM key exchange (OpenSSL older than 3.5); other key exchanges are used instead.</source>
+        <translation>Die verwendete OpenSSL-Bibliothek beherrscht den ML-KEM-Schlüsselaustausch nicht (OpenSSL älter als 3.5); stattdessen werden andere Schlüsselaustauschverfahren verwendet.</translation>
     </message>
     <message>
         <source>Cannot connect to %1: %2</source>

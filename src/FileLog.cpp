@@ -8,6 +8,7 @@
 #include <QMetaObject>
 #include <QTextStream>
 #include <QThread>
+#include <atomic>
 
 namespace FileLog {
 
@@ -57,10 +58,18 @@ void rewriteLocked()   // the file holds just what is in memory
     for (const Entry& e : std::as_const(g_entries)) out << line(e) << '\n';
 }
 
+std::atomic<bool> g_notifyPending{false};
+
+/// Tells the GUI thread (Notifier::changed) that the entries changed. While one notice is still waiting, more
+/// changes join it: a job deleting 4000 files adds 4000 entries, and Tools > Log reloaded its table for each.
 void notify()
 {
+    if (g_notifyPending.exchange(true)) return;
     Notifier* n = Notifier::instance();
-    QMetaObject::invokeMethod(n, [n] { emit n->changed(); }, Qt::QueuedConnection);
+    QMetaObject::invokeMethod(n, [n] {
+        g_notifyPending = false;   // first: a change made while the listeners run sends a new notice
+        emit n->changed();
+    }, Qt::QueuedConnection);
 }
 }   // namespace
 

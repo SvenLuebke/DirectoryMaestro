@@ -1,3 +1,4 @@
+#include "Job.h"
 #include "AdminMode.h"
 #include "PreferencesDialog.h"
 #include "ButtonStyle.h"
@@ -115,7 +116,8 @@ PreferencesDialog::PreferencesDialog(QWidget* parent)
     addPage("language", tr("General"), tr("Language"), buildLanguagePage(),
             {tr("language"), tr("translation"), tr("english"), tr("german"), tr("deutsch"), tr("locale")});
     addPage("appearance", tr("General"), tr("Appearance"), buildAppearancePage(),
-            {tr("button"), tr("buttons"), tr("round"), tr("rounded"), tr("corner"), tr("radius"), tr("look")});
+            {tr("button"), tr("buttons"), tr("round"), tr("rounded"), tr("corner"), tr("radius"), tr("look"),
+             tr("dark"), tr("dark mode"), tr("light"), tr("colours"), tr("colors"), tr("theme"), tr("night")});
     addPage("icons", tr("General"), tr("Icons"), buildIconsPage(),
             {tr("icon"), tr("icons"), tr("theme"), tr("png"), tr("ico"), tr("svg"), tr("picture"), tr("button")});
     addPage("aliases", tr("General"), tr("Path Aliases"), buildAliasesPage(),
@@ -170,7 +172,8 @@ PreferencesDialog::PreferencesDialog(QWidget* parent)
     addPage("preview", tr("Windows"), tr("Preview"), buildPreviewPage(),
             {tr("preview"), tr("text"), tr("wrap"), tr("word wrap"), tr("line numbers"), tr("long lines")});
     addPage("jobs", tr("Windows"), tr("Jobs and Log"), buildJobsPage(),
-            {tr("job"), tr("queue"), tr("log"), tr("history"), tr("copy"), tr("move"), tr("delete"), tr("result")});
+            {tr("job"), tr("queue"), tr("log"), tr("history"), tr("copy"), tr("move"), tr("delete"), tr("result"),
+             tr("paste"), tr("name of a copy"), tr("keep both"), tr("same folder")});
     addPage("undo", tr("Windows"), tr("Undo"), buildUndoPage(),
             {tr("undo"), tr("history"), tr("steps"), tr("Ctrl+Z"), tr("trash"), tr("recycle bin"), tr("overwrite"),
              tr("restore"), tr("revert")});
@@ -765,6 +768,8 @@ QWidget* PreferencesDialog::buildViewsPage()
     altAuto->setObjectName("alternateColorAuto");
     altAuto->setText(tr("Automatic"));
     altAuto->setToolTip(tr("A faint shade of the background that suits light and dark themes"));
+    m_altColor->setToolTip(tr("Your own colour for every second row. It is used while it suits the background: "
+                              "a light colour in light mode, a dark one in dark mode; otherwise the automatic shade"));
     auto* altRow = new QHBoxLayout;
     altRow->addWidget(m_altRows);
     altRow->addWidget(m_altColor);
@@ -912,6 +917,16 @@ QWidget* PreferencesDialog::buildAppearancePage()
     auto* form = new QFormLayout;
     outer->addLayout(form);
     outer->addStretch(1);
+    m_colorScheme = new QComboBox;
+    m_colorScheme->setObjectName("colorScheme");
+    m_colorScheme->addItem(tr("As the system"), QStringLiteral("system"));
+    m_colorScheme->addItem(tr("Light"), QStringLiteral("light"));
+    m_colorScheme->addItem(tr("Dark"), QStringLiteral("dark"));
+    m_colorScheme->setEnabled(ButtonStyle::colorSchemeSupported());
+    m_colorScheme->setToolTip(ButtonStyle::colorSchemeSupported()
+                                  ? tr("Light or dark windows, menus and file lists; \"As the system\" follows the system's setting")
+                                  : tr("This build's Qt is older than 6.8: light or dark follows the system"));
+    form->addRow(tr("Colours"), m_colorScheme);
     m_buttonRadius = new QSpinBox;
     m_buttonRadius->setObjectName("buttonRadius");
     m_buttonRadius->setRange(0, ButtonStyle::kMaxRadius);
@@ -1131,6 +1146,32 @@ QWidget* PreferencesDialog::buildJobsPage()
     open->setObjectName("openFileLog");
     connect(open, &QPushButton::clicked, this, [] { FileLogWindow::showWindow(); });
     form->addRow(QString(), open);
+
+    // The name of a copy that cannot keep its name: pasted into its own folder, or "Keep both"
+    m_copyName = new QLineEdit;
+    m_copyName->setObjectName("copyName");
+    m_copyName->setPlaceholderText(Job::defaultCopyPattern());
+    form->addRow(tr("Name of a copy"), m_copyName);
+    m_copyNamePreview = new QLabel;
+    m_copyNamePreview->setObjectName("copyNamePreview");
+    m_copyNamePreview->setTextFormat(Qt::PlainText);
+    form->addRow(QString(), m_copyNamePreview);
+    auto* note3 = new QLabel(tr("<small>Used when the name is taken: Copy and Paste in the same folder, or \"Keep Both\" "
+                                "when a copy meets an item of the same name. {name} is the name without its extension "
+                                "(the extension comes last by itself), {n} the number, and a part in [ ] is left out "
+                                "for the first copy. Example: {name} - Copy[ ({n})]</small>"));
+    note3->setWordWrap(true);
+    form->addRow(QString(), note3);
+    connect(m_copyName, &QLineEdit::textChanged, this, [this] {
+        const QString p = m_copyName->text().isEmpty() ? Job::defaultCopyPattern() : m_copyName->text();
+        //: An example file name, under "Name of a copy" in Preferences > Jobs and Log
+        const QString file = tr("Report.txt");
+        //: An example folder name, under "Name of a copy" in Preferences > Jobs and Log
+        const QString folder = tr("Pictures");
+        m_copyNamePreview->setText(QStringLiteral("%1 \u2192 %2, %3, ...\n%4 \u2192 %5, %6, ...")
+            .arg(file, Job::copyName(p, file, false, 1), Job::copyName(p, file, false, 2),
+                 folder, Job::copyName(p, folder, true, 1), Job::copyName(p, folder, true, 2)));
+    });
     return w;
 }
 
@@ -1279,7 +1320,8 @@ void PreferencesDialog::refreshSets()
     m_setsTable->setCurrentCell(qBound(0, keep, m_setsTable->rowCount() - 1), 0);
 }
 
-/// Preferences > Windows > Preview: how text files are shown in the preview (wrapping, line numbers).
+/// Preferences > Windows > Preview: how text files are shown in the preview (wrapping, line numbers, the
+/// width of a tab).
 QWidget* PreferencesDialog::buildPreviewPage()
 {
     auto* w = new QWidget;
@@ -1294,7 +1336,13 @@ QWidget* PreferencesDialog::buildPreviewPage()
     m_previewLineNumbers = new QCheckBox(tr("Show line numbers"));
     m_previewLineNumbers->setObjectName("previewLineNumbers");
     form->addRow(QString(), m_previewLineNumbers);
-    auto* note = new QLabel(tr("<small>Both can also be switched with a right-click in the preview's text.</small>"));
+    m_previewTabWidth = new QSpinBox;
+    m_previewTabWidth->setObjectName("previewTabWidth");
+    m_previewTabWidth->setRange(1, 16);
+    m_previewTabWidth->setSuffix(tr(" characters"));
+    m_previewTabWidth->setToolTip(tr("How wide a tab is in the preview's text, counted in characters of its font"));
+    form->addRow(tr("Tab width"), m_previewTabWidth);
+    auto* note = new QLabel(tr("<small>Wrapping and line numbers can also be switched with a right-click in the preview's text.</small>"));
     note->setWordWrap(true);
     form->addRow(QString(), note);
     return w;
@@ -1957,6 +2005,11 @@ QWidget* PreferencesDialog::buildFilterPage()
     m_filterFolders = new QCheckBox(tr("Hide folders whose names do not match"));
     m_filterFolders->setObjectName("filterFolders");
     form->addRow(QString(), m_filterFolders);
+    m_filterCloseOnAction = new QCheckBox(tr("Clear the filter when a file or folder is opened"));
+    m_filterCloseOnAction->setObjectName("filterCloseOnAction");
+    m_filterCloseOnAction->setToolTip(tr("After the action of a file or folder (double-click, Enter, middle button, ...) "
+                                         "the filter bar closes and the list shows everything again"));
+    form->addRow(QString(), m_filterCloseOnAction);
     lay->addWidget(bar);
     lay->addStretch(1);
     return w;
@@ -2322,6 +2375,7 @@ void PreferencesDialog::load(const DisplayConfig& c)
     }
     if (!m_types.isEmpty()) m_typeList->setCurrentRow(0); else showFileType(-1);
     m_filterFolders->setChecked(c.filterFolders);
+    m_filterCloseOnAction->setChecked(c.filterCloseOnAction);
     m_showHidden->setChecked(c.showHidden);
     m_recursive->setChecked(c.recursive);
     m_depth->setValue(c.recursiveDepth);
@@ -2352,6 +2406,7 @@ void PreferencesDialog::load(const DisplayConfig& c)
     m_buttonRadius->setValue(c.buttonRadius);
     m_tooltipDelay->setValue(c.tooltipDelay);
     { QSignalBlocker block(m_expertMode); m_expertMode->setChecked(c.expertMode); }
+    m_colorScheme->setCurrentIndex(qMax(0, m_colorScheme->findData(c.colorScheme)));
     showSwitches();   // the file types above; the path aliases below follow it
     for (QPushButton* b : std::as_const(m_buttonSamples)) b->setProperty("maestroButtonRadius", c.buttonRadius);
     m_trayIcon->setChecked(c.trayIcon);
@@ -2371,6 +2426,7 @@ void PreferencesDialog::load(const DisplayConfig& c)
     m_tabsHideSingle->setChecked(c.tabsHideSingle);
     m_previewWrap->setChecked(c.previewWrap);
     m_previewLineNumbers->setChecked(c.previewLineNumbers);
+    m_previewTabWidth->setValue(c.previewTabWidth);
     m_tabsCloseButtons->setChecked(c.tabsCloseButtons);
     m_pathButtonsInner->setChecked(c.pathButtonsInner);
     m_tabDoubleClose->setChecked(c.mouseAction("tab", "double").command == QLatin1String(Cmd::TabClose));
@@ -2387,6 +2443,7 @@ void PreferencesDialog::load(const DisplayConfig& c)
     fillIconThemes(c.iconTheme);
     m_jobsShown->setValue(c.jobsShown);
     m_logEntries->setValue(c.logEntries);
+    m_copyName->setText(c.copyName.isEmpty() ? Job::defaultCopyPattern() : Job::normalizeCopyPattern(c.copyName));
     m_renameSelect->setCurrentIndex(qMax(0, m_renameSelect->findData(c.renameSelect)));
     m_aliasTable->setRowCount(0);
     for (const C::PathAlias& p : c.pathAliases) addAliasRow(p.name, p.path, p.enabled);
@@ -2421,6 +2478,7 @@ DisplayConfig PreferencesDialog::currentDisplay() const
     c.statusBar = m_statusDef->toPlainText().trimmed().isEmpty() ? StatusCodes::defaultDefinition()
                                                                   : m_statusDef->toPlainText();
     c.filterFolders = m_filterFolders->isChecked();
+    c.filterCloseOnAction = m_filterCloseOnAction->isChecked();
     c.showHidden = m_showHidden->isChecked();
     c.fileTypes = m_types;
     c.recursive = m_recursive->isChecked();
@@ -2451,6 +2509,7 @@ DisplayConfig PreferencesDialog::currentDisplay() const
     c.buttonRadius = m_buttonRadius->value();
     c.tooltipDelay = m_tooltipDelay->value();
     c.expertMode = m_expertMode->isChecked();
+    c.colorScheme = m_colorScheme->currentData().toString();
     c.fileBackdrop = backdropFromUi(0);
     c.trayIcon = m_trayIcon->isChecked();
     c.trayKeepRunning = m_trayKeepRunning->isChecked();
@@ -2460,6 +2519,7 @@ DisplayConfig PreferencesDialog::currentDisplay() const
     c.tabsHideSingle = m_tabsHideSingle->isChecked();
     c.previewWrap = m_previewWrap->isChecked();
     c.previewLineNumbers = m_previewLineNumbers->isChecked();
+    c.previewTabWidth = m_previewTabWidth->value();
     c.tabsCloseButtons = m_tabsCloseButtons->isChecked();
     c.pathButtonsInner = m_pathButtonsInner->isChecked();
     c.pathActiveBorder = m_pathColorButtons.value("activeBorder")->property("color").toString();
@@ -2471,6 +2531,9 @@ DisplayConfig PreferencesDialog::currentDisplay() const
     c.iconTheme = m_iconTheme->currentData().toString();
     c.jobsShown = m_jobsShown->value();
     c.logEntries = m_logEntries->value();
+    // stored made safe (normalizeCopyPattern); the built-in one as "", so it follows a later change of it
+    c.copyName = Job::normalizeCopyPattern(m_copyName->text()) == Job::defaultCopyPattern() ? QString()
+                                                                                     : Job::normalizeCopyPattern(m_copyName->text());
     c.renameSelect = m_renameSelect->currentData().toString();
     c.pathAliases.clear();
     for (int r = 0; r < m_aliasTable->rowCount(); ++r) {

@@ -246,6 +246,8 @@ CMD(WindowLayouts, "window.layouts", QT_TRANSLATE_NOOP("Commands", "Layouts...")
 // ---- handlers in Scripting.cpp
 CMD(ScriptRun, "script.run", QT_TRANSLATE_NOOP("Commands", "Run Script..."), "system-run", Plain,
     NOARGS)
+CMD(ScriptStop, "script.stop", QT_TRANSLATE_NOOP("Commands", "Stop Scripts"), "process-stop", Plain,
+    NOARGS)
 CMD(SettingsReloadScripts, "settings.reloadScripts", QT_TRANSLATE_NOOP("Commands", "Reload Scripts"), "view-refresh", Plain,
     NOARGS)
 CMD(SettingsOpenScripts, "settings.openScripts", QT_TRANSLATE_NOOP("Commands", "Open Scripts Folder..."), "folder-open", Plain,
@@ -256,3 +258,5 @@ CMD(NavConnect, "nav.connect", QT_TRANSLATE_NOOP("Commands", "Connect to Server.
     NOARGS)
 CMD(NavServerBookmarks, "nav.serverBookmarks", QT_TRANSLATE_NOOP("Commands", "SFTP Bookmarks"), "folder-remote", Plain,
     NOARGS)
+CMD(NavDisconnect, "nav.disconnect", QT_TRANSLATE_NOOP("Commands", "Disconnect"), "network-disconnect", Plain,
+    ARGS("path", "", "", "", "sftp://user@server"))

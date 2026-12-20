@@ -11,7 +11,8 @@ class QToolButton;
 // Explorer-style path display above a file list: one button per folder of the path, each followed by
 // an arrow. The arrow opens a menu of that folder's subfolders (read on a worker thread); a folder
 // button goes there. Clicking the free space to the right asks for the text field (editRequested).
-// Paths that do not fit lose their leftmost folders into a "«" menu.
+// Paths that do not fit lose their leftmost folders into a "«" menu. Files dragged onto a folder button go
+// into that folder (filesDropped), as on the file list.
 class PathBar : public QFrame
 {
     Q_OBJECT
@@ -34,14 +35,22 @@ signals:
     void editRequested();
     void historyRequested();       // the arrow at the right end: the folders visited lately
     void menuShown(QMenu* menu);   // an arrow menu opened (after its folder was read)
+    // files dropped on a folder button (as FileView::filesDropped: ask = dragged with the right button)
+    void filesDropped(const QStringList& sources, const QString& targetDir, Qt::DropAction action, bool ask);
 
 protected:
     void mousePressEvent(QMouseEvent* e) override;
     void resizeEvent(QResizeEvent* e) override;
+    void dragEnterEvent(QDragEnterEvent* e) override;
+    void dragMoveEvent(QDragMoveEvent* e) override;
+    void dragLeaveEvent(QDragLeaveEvent* e) override;
+    void dropEvent(QDropEvent* e) override;
 
 private:
     void rebuild();
     void fitWidth();
+    QToolButton* folderAt(const QPoint& pos) const;
+    void showDropFolder(QToolButton* folder);
 
     QString m_path;
     bool m_showHidden = false;
@@ -51,5 +60,6 @@ private:
     QList<QPair<QToolButton*, QToolButton*>> m_crumbs;   // (folder, arrow) per segment
     QList<Segment> m_segments;
     QPointer<QMenu> m_menu;
+    QPointer<QToolButton> m_dropFolder;   // the folder button under a drag, shown pressed
     int m_menuGen = 0;
 };

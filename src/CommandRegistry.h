@@ -65,17 +65,20 @@ public:
 
     // External programs: a line that is no command (neither an id nor a one-line command) but starts with a
     // program - found on the PATH (with .exe, .bat, ... on Windows) or an existing file, quoted when it has
-    // blanks - runs that program with the rest of the line as its arguments, in the source folder.
+    // blanks - runs that program with the rest of the line as its arguments, in the source folder. Items inside
+    // an archive that its selection codes stand for are unpacked into a temp folder first; it runs there.
 
     static bool isExternalLine(const QString& line, QString* program = nullptr);
     static QString externalProgram(const QString& text);
-    static void runExternal(Window* l, const QString& line);
+    static void runExternal(Window* l, const QString& line, const QString& workdir = {});
     static void setExternalHook(std::function<void(const QString& program, const QStringList& args, const QString& dir)> hook);
 
     // Selection codes in a command (a line, a function or argument values), filled when it runs:
     //   {f} the first selected file      {F} all selected files
     //   {d} the first selected folder    {D} all selected folders
     //   {o} the first selected item      {O} all selected items (files and folders)
+    // A pane letter after the code's letter picks the side: s the source pane ({fs!}, the same as {f!}),
+    // d the destination ({fd!}: the other side in dual-pane, else the last used other window).
     // "First" is the focused item when it is of that kind. A ! after the letter ({f!}) means required
     // (also without a sign): with nothing to stand for, the whole command does not run. A ? ({F?})
     // means optional: then it stands for nothing. In a command line paths with blanks get quotes; an
@@ -85,8 +88,10 @@ public:
     /// the one list the editors' {…} menu and the proposals while typing are made from
     struct SelectionCode { QString code, description; };
     static QList<SelectionCode> selectionCodes();
-    /// What the codes stand for: the selected paths (each with whether it is a folder) and the focused one
-    struct Picked { QStringList paths; QList<bool> folders; QString focused; };
+    /// What the codes stand for, for each pane: the selected paths (each with whether it is a folder) and the
+    /// focused one
+    struct Side { QStringList paths; QList<bool> folders; QString focused; };
+    struct Picked { Side source, dest; };
     static Picked picked(Window* l);
     static bool hasSelectionCodes(const QString& text);
     static bool hasSelectionCodes(const QVariantMap& args);

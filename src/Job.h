@@ -34,6 +34,10 @@ public:
     State state() const { return State(m_state.load()); }
     bool isFinished() const { return state() >= Done; }
     QString title() const;
+    QString verb() const;    // "Copy", "Move", "Trash" or "Delete"
+    static QString verb(Type type, bool trash);
+    QString route() const;   // what is worked on now, and where to: "Photos/2024/img.jpg -> D:/Backup"
+    QString currentShort() const;   // the file being worked on, without what title() says already
     qint64 done() const { return m_done.load(); }
     qint64 total() const { return m_total.load(); }
     // the file being copied now: bytes done of its size (size 0: no file of its own, e.g. unpacking an
@@ -48,6 +52,13 @@ public:
     // Undo (Preferences): files about to be overwritten go to the trash first
     static void setTrashOverwritten(bool on);
     static bool trashOverwritten();
+    // The name of a copy that cannot keep its name (pasted into its own folder, "Keep both"):
+    // Preferences > Jobs and Log. Each function is described at its definition in Job.cpp.
+    static QString defaultCopyPattern();
+    static QString normalizeCopyPattern(const QString& pattern);
+    static void setCopyPattern(const QString& pattern);
+    static QString copyPattern();
+    static QString copyName(const QString& pattern, const QString& name, bool isDir, int n);
     QList<QPair<QString, QString>> trashedItems() const;        // Delete to the trash: (path, path in trash)
     QList<QPair<QString, QString>> overwrittenToTrash() const;  // overwritten targets: (path, path in trash)
 
@@ -65,7 +76,7 @@ private:
     Res copyEntry(const QString& src, const QString& dst);
     Res copyFile(const QString& src, QString dst);
     Res copySymlink(const QString& src, QString dst);
-    Res copyDir(const QString& src, const QString& dst);
+    Res copyDir(const QString& src, QString dst);
     Res moveEntry(const QString& src, const QString& dst);
     void deleteEntry(const QString& path);
     // Out of an archive (read-only: nothing goes in, nothing is deleted)
@@ -77,7 +88,7 @@ private:
     QStringList children(const QString& dir, QString* err);
     bool makeDir(const QString& path, QString* err);
     Remote::Connection* conn(const QString& url, QString* err);
-    Res rCopyEntry(const QString& src, const QString& dst, int depth = 0);
+    Res rCopyEntry(const QString& src, QString dst, int depth = 0);
     Res rCopyFile(const QString& src, QString dst, const Node& sn);
     Res rMoveEntry(const QString& src, const QString& dst);
     bool rRemoveTree(const QString& path, int depth = 0);
@@ -87,14 +98,18 @@ private:
 
     Act handleConflict(const QString& src, QString& dst);
     Act decideConflict(const QString& src, QString& dst);
-    Act resolveConflict(const QString& src, QString& dst, bool remote);
+    Act resolveConflict(const QString& src, QString& dst);
     QDateTime modifiedOf(const QString& path);   // local, sftp:// or inside an archive
     void logItem(const QString& action, const QString& src, const QString& dst, Res r, int errorsBefore);
     qint64 entrySize(const QString& path) const;
     qint64 entryCount(const QString& path) const;
+    void collectTree(const QString& path, QStringList* leaves, QStringList* folders) const;
     bool removeTree(const QString& path);
     void fail(const QString& path, const QString& msg);
     void setCurrent(const QString& p);
+    QString itemsText() const;
+    QString destText() const;
+    bool trashes() const;
     void setState(State s) { m_state = s; touch(true); }
     void addDone(qint64 n) { m_done += n; touch(); }
     void beginFile(qint64 size);   // a file starts: its progress counts from here

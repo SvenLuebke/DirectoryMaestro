@@ -64,7 +64,7 @@ public:
     bool isFolder(const QModelIndex& idx) const { return m_isDir && m_isDir(idx); }
 
 signals:
-    void filesDropped(const QStringList& sources, const QString& targetDir, Qt::DropAction action);
+    void filesDropped(const QStringList& sources, const QString& targetDir, Qt::DropAction action, bool ask);
     void emptyDoubleClicked();
     void thumbnailSizeRequested(int px);   // Ctrl+wheel in thumbnails
     void fontSizeStep(int steps);           // Ctrl+wheel in list and icons: larger (+) or smaller (-) text

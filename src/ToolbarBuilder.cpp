@@ -255,7 +255,7 @@ QString ensureUserConfig()
     return settingsDir();
 }
 
-static constexpr int kConfigVersion = 47;      // raised for each change that saved configurations need too
+static constexpr int kConfigVersion = 49;      // raised for each change that saved configurations need too
 static constexpr int kMinConfigVersion = 35;   // older ones get the default toolbars (no step-by-step upgrade)
 
 /// Whether items, or a menu inside them, has an entry running cmd. Used by the migration steps.
@@ -555,6 +555,16 @@ static void newFolderKeys(QJsonObject& cfg)
     cfg["hotkeys"] = hotkeys;
 }
 
+/// The entry with the id entryId in the shipped context menu menuId ("files", "background", ...); {} if it has
+/// none. Used by migration steps that give saved menus a new entry. Example: defaultMenuEntry("tab", "disconnect")
+static QJsonObject defaultMenuEntry(const QString& menuId, const QString& entryId)
+{
+    const QJsonObject def = defaultConfig().value("contextMenus").toObject();
+    for (const QJsonValue& v : def.value(menuId).toObject().value("items").toArray())
+        if (v.toObject().value("id").toString() == entryId) return v.toObject();
+    return {};
+}
+
 /// Version 41: "Open Location" for find results (nav.goto {targetDir} SELECT={target}) in the files'
 /// menus, the own one after the Open entries, the Explorer additions at the top, locked. A saved menu
 /// that has no entry with that id gets it, one that has it gets it locked (version 40 added it without
@@ -562,13 +572,10 @@ static void newFolderKeys(QJsonObject& cfg)
 static void openLocation(QJsonObject& cfg)
 {
     if (!cfg.contains("contextMenus")) return;
-    const QJsonObject def = defaultConfig().value("contextMenus").toObject();
     QJsonObject menus = cfg.value("contextMenus").toObject();
     for (const QString& id : {QStringLiteral("files"), QStringLiteral("windowsFiles")}) {
         if (!menus.contains(id)) continue;
-        QJsonObject entry;
-        for (const QJsonValue& v : def.value(id).toObject().value("items").toArray())
-            if (v.toObject().value("id").toString() == QLatin1String("openLocation")) entry = v.toObject();
+        const QJsonObject entry = defaultMenuEntry(id, QStringLiteral("openLocation"));
         if (entry.isEmpty()) continue;
         QJsonObject m = menus.value(id).toObject();
         QJsonArray items = m.value("items").toArray();
@@ -722,6 +729,32 @@ static void navigationBar(QJsonObject& cfg)
     cfg["toolbars"] = bars;
 }
 
+/// Version 49: Disconnect (nav.disconnect, shown only while the server has an open connection) at the end of the
+/// saved menus for files, empty space and tabs, after a separator. A menu that runs it somewhere already keeps
+/// it as it is; menus not saved come from the defaults anyway.
+static void disconnectEntry(QJsonObject& cfg)
+{
+    if (!cfg.contains("contextMenus")) return;
+    QJsonObject menus = cfg.value("contextMenus").toObject();
+    for (const QString& id : {QStringLiteral("files"), QStringLiteral("background"), QStringLiteral("tab")}) {
+        if (!menus.contains(id)) continue;
+        const QJsonObject entry = defaultMenuEntry(id, QStringLiteral("disconnect"));
+        if (entry.isEmpty()) continue;
+        QJsonObject m = menus.value(id).toObject();
+        QJsonArray items = m.value("items").toArray();
+        bool has = false;
+        for (const QJsonValue& v : std::as_const(items))
+            has = has || v.toObject().value("command").toString() == QLatin1String(Cmd::NavDisconnect);
+        if (has) continue;
+        if (!items.isEmpty() && items.last().toObject().value("type").toString() != QLatin1String("separator"))
+            items << QJsonObject{{"type", "separator"}};
+        items << entry;
+        m["items"] = items;
+        menus[id] = m;
+    }
+    cfg["contextMenus"] = menus;
+}
+
 /// Brings a config written by an older version up to date (new menu entries, keys; one older than the
 /// oldest supported version gets the default toolbars). Returns true if it changed anything.
 /// Used by loadConfig.
@@ -751,6 +784,9 @@ bool migrateConfig(QJsonObject& cfg)
     if (version < 45) syncButton(cfg);      // Synchronized Navigation on the button bar
     if (version < 46) pathToolbar(cfg);     // the bar beside the path fields
     if (version < 47) navigationBar(cfg);   // Back, Forward, Up, Home, Refresh: a bar of their own
+    if (version < 48) addToMenu(cfg, QStringLiteral("Settings"), QLatin1String(Cmd::SettingsReloadScripts),
+                                QLatin1String(Cmd::ScriptStop), QLatin1String(Cmd::SettingsReloadScripts));   // Settings > Stop Scripts
+    if (version < 49) disconnectEntry(cfg);  // Disconnect in the right-click menus of SFTP folders and tabs
     cfg["configVersion"] = kConfigVersion;
     return true;
 }

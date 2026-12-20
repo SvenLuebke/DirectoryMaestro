@@ -16,6 +16,7 @@
 #include "../src/ButtonStyle.h"
 #include "../src/CommandRegistry.h"
 #include "../src/ContextMenu.h"
+#include "../src/DragImage.h"
 #include "../src/DisplayConfig.h"
 #include "../src/FilePane.h"
 #include "../src/FileView.h"
@@ -57,11 +58,15 @@
 #include "../src/ToolbarBuilder.h"
 #include "../src/Messages.h"
 #include "../src/FileLogWindow.h"
+#include "../src/FileLog.h"
 #include <QTabWidget>
 #include "../src/ToolbarEditor.h"
 
 #include <QAction>
 #include <QApplication>
+#include <QSet>
+#include <QAbstractProxyModel>
+#include <QAbstractFileIconProvider>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QRegularExpression>
@@ -419,6 +424,17 @@ int main(int argc, char** argv)
         const DisplayConfig now = pane.display();
         CHECK(now.columns.size() == 4 && now.columns[1].id == "size" && now.columns[2].id == "ext");
         CHECK(now.sortColumn == "name" && now.sortDescending);
+
+        // a second click soon after the first comes as a double-click: it sorts too (Qt's header does not)
+        {
+            QHeaderView* h = v->header();
+            const QPointF mid(h->sectionViewportPosition(DisplayConfig::Name) + h->sectionSize(DisplayConfig::Name) / 2.0,
+                              h->height() / 2.0);
+            QMouseEvent dbl(QEvent::MouseButtonDblClick, mid, h->viewport()->mapToGlobal(mid), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(h->viewport(), &dbl);
+            CHECK(h->sortIndicatorSection() == DisplayConfig::Name && h->sortIndicatorOrder() == Qt::AscendingOrder);
+            CHECK(rowNames(v, v->rootIndex()).first() == "a.zip");
+        }
     }
 
     // ------------------------------------------------------------ 3. saving keeps the toolbars, the toolbar editor keeps the display
@@ -525,10 +541,10 @@ int main(int argc, char** argv)
         ancient["configVersion"] = 17;
         CHECK(ToolbarBuilder::saveConfigTo(dir, ancient));
         const QJsonObject reset = ToolbarBuilder::loadConfig();
-        CHECK(reset["configVersion"].toInt() == 47 && reset["toolbars"] == ToolbarBuilder::defaultConfig()["toolbars"]);
+        CHECK(reset["configVersion"].toInt() == 49 && reset["toolbars"] == ToolbarBuilder::defaultConfig()["toolbars"]);
         CHECK(QFile::exists(dir + "/setup.json.v17.bak") && QFile::exists(dir + "/toolbar_buttons.json.v17.bak"));
         CHECK(readObj(dir + "/toolbar_buttons.json.v17.bak")["title"] == "My Buttons");
-        CHECK(readObj(dir + "/setup.json")["configVersion"].toInt() == 47);   // saved: only once
+        CHECK(readObj(dir + "/setup.json")["configVersion"].toInt() == 49);   // saved: only once
         CHECK(ToolbarBuilder::saveConfigTo(dir, m));
         CHECK(ToolbarBuilder::loadConfig()["toolbars"] == m["toolbars"]);
         CHECK(readObj(dir + "/toolbar_buttons.json")["title"] == "My Buttons");
@@ -631,7 +647,7 @@ int main(int argc, char** argv)
 
         // the text expansion: first = the focused one of that kind; all; quotes for blanks
         const CommandRegistry::Picked pk = CommandRegistry::picked(l);
-        CHECK(pk.paths.size() == 3 && pk.folders.count(true) == 1);
+        CHECK(pk.source.paths.size() == 3 && pk.source.folders.count(true) == 1);
         QString t = "x {f!} {F} {d} {D?} {o?}", err;
         CHECK(CommandRegistry::expandSelectionCodes(&t, pk, true, &err));
         CHECK(t == QString("x \"%1\" %2 \"%1\" \"%3\" \"%3\" \"%1\"").arg(B, A, S1));
@@ -640,6 +656,27 @@ int main(int argc, char** argv)
         CHECK(CommandRegistry::expandSelectionCodes(&t, none, true, &err) && t.isEmpty());
         t = "x {d!}";
         CHECK(!CommandRegistry::expandSelectionCodes(&t, none, true, &err) && err.contains("{d!}"));
+        // a pane letter: s the source (as without one), d the destination
+        {
+            CommandRegistry::Picked both;
+            both.source = pk.source;
+            both.dest.paths = QStringList{R + "/other/x.txt", R + "/other/y"};
+            both.dest.folders = {false, true};
+            both.dest.focused = R + "/other/x.txt";
+            const QString X = QDir::toNativeSeparators(R + "/other/x.txt"), Y = QDir::toNativeSeparators(R + "/other/y");
+            t = "{fs!} {fd!} {dd} {Od?}";
+            CHECK(CommandRegistry::expandSelectionCodes(&t, both, true, &err));
+            CHECK(t == QString("\"%1\" %2 %3 %2 %3").arg(B, X, Y));
+            CHECK(CommandRegistry::hasSelectionCodes(QString("{Fd!}")) && !CommandRegistry::hasSelectionCodes(QString("{fx!}")));
+            CommandRegistry::Picked sourceOnly;
+            sourceOnly.source = pk.source;
+            t = "x {fd!}";   // nothing in the destination: nothing runs, and the message names it
+            CHECK(!CommandRegistry::expandSelectionCodes(&t, sourceOnly, true, &err) && err.contains("destination") && err.contains("{fd!}"));
+            t = "{fd?}{fs?}";
+            CHECK(CommandRegistry::expandSelectionCodes(&t, sourceOnly, true, &err) && t == "\"" + B + "\"");
+            QVariantMap a{{"paths", "{Od!}"}};   // alone in a value: a list
+            CHECK(CommandRegistry::expandSelectionCodes(&a, both, &err) && a["paths"].toStringList() == QStringList({X, Y}));
+        }
         CHECK(CommandRegistry::hasSelectionCodes(QString("{O}")) && !CommandRegistry::hasSelectionCodes(QString("{path} {x}")));
         // argument values: {F} alone becomes a list, {f} one path; script text is left alone
         QVariantMap args{{"paths", "{F!}"}, {"to", "{d}"}, {"code", "if (a) {d}"}, {"list", QVariantList{"{D}", "y"}}};
@@ -683,13 +720,32 @@ int main(int argc, char** argv)
         // in a function, after a command line
         l->runCommand("nav.refresh\n" + prog + " {o!}", {});
         CHECK(runs == 3 && gotArgs == QStringList{B});
+        // dual-pane: a file selected on each side, both in one command ({fs!} the source, {fd!} the other side)
+        {
+            l->setDual(true);
+            settle(50);
+            FilePane* other = l->dest();
+            CHECK(other && other != p);
+            if (other) {
+                other->goTo(R + "/codes");
+                QTreeView* ov = other->view();
+                CHECK(waitFor([&] { return ov->model()->rowCount(ov->rootIndex()) == 4; }));
+                const QModelIndex a = rowByName(ov, ov->rootIndex(), "a.txt");
+                ov->selectionModel()->setCurrentIndex(a, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+                CHECK(l->source() == p);   // selecting there does not change the source
+                l->runCommand(prog + " {fs!} {fd!}", {});
+                CHECK(runs == 4 && gotArgs == QStringList({B, A}));
+            }
+            l->setDual(false);
+            settle(50);
+        }
         // required and missing: nothing runs, the status bar says why
         selectNames({"sub one"});
         v->selectionModel()->setCurrentIndex(rowByName(v, v->rootIndex(), "sub one"), QItemSelectionModel::NoUpdate);
         l->runCommand(prog + " {f!}", {});
-        CHECK(runs == 3 && l->findChild<QStatusBar*>("windowStatus")->currentMessage().contains("{f!}"));
+        CHECK(runs == 4 && l->findChild<QStatusBar*>("windowStatus")->currentMessage().contains("{f!}"));
         l->runCommand(prog + " x {f?}", {});   // optional: runs without it
-        CHECK(runs == 4 && gotArgs == QStringList{"x"});
+        CHECK(runs == 5 && gotArgs == QStringList{"x"});
         CommandRegistry::setExternalHook({});
 
         // console programs write into the Program Output window (also with @output); stdout and stderr
@@ -722,7 +778,7 @@ int main(int argc, char** argv)
         }
 
         // the path field's arrow: folders visited lately, a click goes there
-        auto* arrow = l->findChild<QToolButton*>("pathHistory");
+        auto* arrow = p->findChild<QToolButton*>("pathHistory");   // this pane's (the other side's stays after dual-pane)
         CHECK(arrow && arrow->isVisible() && arrow->parentWidget() == p->pathBar());   // inside the field
         CHECK(p->findChild<QAction*>("pathEditHistory"));   // and in the text field while typing
         p->goTo(R + "/codes/sub2");
@@ -840,6 +896,92 @@ int main(int argc, char** argv)
         l->close();
     }
 
+    // ------------------------------------------------------------ 4b1. sizes after copying and moving
+    // The system tells the list that a file appeared (often still empty), but not when it grew: once a job
+    // ends, the folders it wrote to are read again, so sizes are right.
+    QDir().mkpath(R + "/cp/src");
+    QDir().mkpath(R + "/cp/dst");
+    for (int i = 0; i < 30; ++i) touch(R + QString("/cp/dst/old%1.txt").arg(i, 2, 10, QChar('0')));
+    {
+        const QByteArray big(3 * 1024 * 1024, 'x');
+        for (const char* n : {"big1.bin", "big2.bin", "moved.bin"}) {
+            QFile f(R + "/cp/src/" + n);
+            CHECK(f.open(QIODevice::WriteOnly) && f.write(big) == big.size());
+        }
+        Window* l = Window::openNew(R + "/cp/dst");
+        FilePane* p = l->source();
+        FileView* v = p->view();
+        CHECK(waitFor([&] { return v->model()->rowCount(v->rootIndex()) == 30; }));
+        settle();
+        const QModelIndex keep = rowByName(v, v->rootIndex(), "old05.txt");
+        v->selectionModel()->setCurrentIndex(keep, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+        auto* fm = qobject_cast<QFileSystemModel*>(qobject_cast<QAbstractProxyModel*>(v->model())->sourceModel());
+        auto sizeOf = [&](const QString& name) { return fm ? fm->size(fm->index(R + "/cp/dst/" + name)) : -1; };
+        // one job at a time, nothing else changing in the folder afterwards (the last file of a job stayed at 0)
+        for (const QString& n : {QString("big1.bin"), QString("big2.bin")}) {
+            JobQueue::instance().enqueue(new Job(Job::Copy, {R + "/cp/src/" + n}, R + "/cp/dst"));
+            CHECK(waitFor([] { return !JobQueue::instance().hasActiveJobs(); }, 20000));
+            CHECK(waitFor([&] { return sizeOf(n) == big.size(); }, 3000));
+            std::printf("size of %s after copying: %lld\n", qPrintable(n), sizeOf(n));
+        }
+        JobQueue::instance().enqueue(new Job(Job::Move, {R + "/cp/src/moved.bin"}, R + "/cp/dst"));
+        CHECK(waitFor([] { return !JobQueue::instance().hasActiveJobs(); }, 20000));
+        CHECK(waitFor([&] { return sizeOf("moved.bin") == big.size(); }, 3000));
+        // reading the folder again keeps the focus and the selection
+        CHECK(v->currentIndex().siblingAtColumn(0).data().toString() == "old05.txt" && p->selectedPaths().size() == 1);
+        l->close();
+    }
+
+    // ------------------------------------------------------------ 4b2. many items (deleting thousands of files)
+    QDir().mkpath(R + "/many/sub");
+    for (int i = 0; i < 40; ++i) touch(R + QString("/many/f%1.txt").arg(i, 2, 10, QChar('0')));
+    touch(R + "/many/noext");
+    {
+        Window* l = Window::openNew(R + "/many");
+        FilePane* p = l->source();
+        FileView* v = p->view();
+        CHECK(waitFor([&] { return v->model()->rowCount(v->rootIndex()) == 42; }));
+        settle();
+        // the selected rows from the selection's ranges are the ones selectedRows gives, in pieces too
+        auto same = [&] {
+            QSet<QModelIndex> a, b;
+            for (const QModelIndex& i : p->selectedRowIndexes()) a.insert(i);
+            for (const QModelIndex& i : v->selectionModel()->selectedRows(0)) b.insert(i);
+            return a == b && p->selectedRowIndexes().size() == b.size();
+        };
+        p->selectAll();
+        CHECK(p->selectedRowIndexes().size() == 42 && same());
+        v->selectionModel()->select(v->model()->index(5, 0, v->rootIndex()), QItemSelectionModel::Deselect | QItemSelectionModel::Rows);
+        v->selectionModel()->select(v->model()->index(20, 0, v->rootIndex()), QItemSelectionModel::Deselect | QItemSelectionModel::Rows);
+        CHECK(p->selectedRowIndexes().size() == 40 && same() && p->selectedPaths().size() == 40);
+        CHECK(p->stats().selFiles + p->stats().selDirs == 40);
+        // the Type text comes from a cache per extension, and is what Qt says
+        auto* fm = qobject_cast<QFileSystemModel*>(qobject_cast<QAbstractProxyModel*>(v->model())->sourceModel());
+        CHECK(fm && fm->iconProvider());
+        if (fm && fm->iconProvider()) {
+            QAbstractFileIconProvider qt;
+            const QFileInfo txt(R + "/many/f01.txt"), none(R + "/many/noext"), dir(R + "/many/sub");
+            CHECK(fm->iconProvider()->type(txt) == qt.type(txt) && !qt.type(txt).isEmpty());
+            CHECK(fm->iconProvider()->type(none) == qt.type(none));
+            CHECK(fm->iconProvider()->type(dir) == qt.type(dir));
+            const QModelIndex row = fm->index(R + "/many/f02.txt");
+            CHECK(fm->type(row) == qt.type(QFileInfo(R + "/many/f02.txt")));
+        }
+        l->close();
+        // the file log tells its listeners once for many entries added at once
+        int notices = 0;
+        auto conn = QObject::connect(FileLog::Notifier::instance(), &FileLog::Notifier::changed, [&] { ++notices; });
+        settle(50);
+        notices = 0;
+        for (int i = 0; i < 200; ++i) FileLog::add("delete", R + QString("/many/gone%1").arg(i), {}, "ok");
+        settle(50);
+        CHECK(notices == 1);
+        FileLog::add("delete", R + "/many/later", {}, "ok");   // a later one: a new notice
+        settle(50);
+        CHECK(notices == 2);
+        QObject::disconnect(conn);
+    }
+
     // ------------------------------------------------------------ 4b3. filter bar
     touch(R + "/f/readme.txt");
     touch(R + "/f/notes.TXT");
@@ -928,6 +1070,34 @@ int main(int argc, char** argv)
         QTest::keyClick(v, Qt::Key_Escape);
         CHECK(!pane.filterBarVisible());
 
+        // opening an item (here: Enter on a folder) clears the filter; switched off, the filter stays
+        {
+            const QString home = pane.path();
+            auto openDocs = [&] {
+                pane.openFilterBar("doc");
+                QTest::keyClick(QApplication::focusWidget(), Qt::Key_Return);
+                CHECK(rowNames(v, v->rootIndex()) == QStringList{"docs"});
+                v->setCurrentIndex(rowByName(v, v->rootIndex(), "docs"));
+                QTest::keyClick(v, Qt::Key_Return);
+                CHECK(waitFor([&] { return pane.path() == QDir::cleanPath(home + "/docs"); }));
+            };
+            CHECK(c.filterCloseOnAction);
+            openDocs();
+            CHECK(!pane.filterBarVisible() && pane.filterText().isEmpty());
+            pane.goTo(home);
+            CHECK(waitFor([&] { return pane.path() == home && v->model()->rowCount(v->rootIndex()) == 5; }));
+            c.filterCloseOnAction = false;
+            pane.applyDisplay(c);
+            openDocs();
+            CHECK(pane.filterBarVisible() && pane.filterText() == "doc");
+            QTest::keyClick(v, Qt::Key_Escape);
+            pane.goTo(home);
+            CHECK(waitFor([&] { return pane.path() == home && v->model()->rowCount(v->rootIndex()) == 5; }));
+            CHECK(!DisplayConfig::fromJson(c.toJson()).filterCloseOnAction && DisplayConfig::defaults().filterCloseOnAction);
+            c.filterCloseOnAction = true;
+            pane.applyDisplay(c);
+        }
+
         // configurable key ("" = off)
         c.filterKey = "#";
         pane.applyDisplay(c);
@@ -992,7 +1162,124 @@ int main(int argc, char** argv)
         l->runCommand("folder.contextMenu", {});
         CHECK(last && entries.contains("file.newFolder") && entries.contains("file.getFolderSize"));
         CHECK(QApplication::clipboard()->text() == QDir::toNativeSeparators(QDir::cleanPath(R + "/k")));
+        // the menu opens when the right button is let go, not on the press
+        const QString onePath = QDir::cleanPath(R + "/k/one.txt");
+        const QPoint onOne = onName(v, rowByName(v, v->rootIndex(), "one.txt"));
+        last = nullptr;
+        QTest::mousePress(v->viewport(), Qt::RightButton, {}, onOne);
+        CHECK(!last && p->selectedPaths() == QStringList{onePath});
+        QTest::mouseRelease(v->viewport(), Qt::RightButton, {}, onOne);
+        CHECK(last && entries.contains("file.rename"));
+        // moving with the right button held drags the selection instead (with that button): no menu
+        int drags = 0;
+        Qt::MouseButton dragButton = Qt::NoButton;
+        DragImage::setTestHook([&](QAbstractItemView*, Qt::MouseButton b) { ++drags; dragButton = b; });
+        last = nullptr;
+        QTest::mousePress(v->viewport(), Qt::RightButton, {}, onOne);
+        {
+            const QPoint to = onOne + QPoint(0, QApplication::startDragDistance() + 5);
+            QMouseEvent mv(QEvent::MouseMove, QPointF(to), v->viewport()->mapToGlobal(QPointF(to)),
+                           Qt::NoButton, Qt::RightButton, Qt::NoModifier);
+            QApplication::sendEvent(v->viewport(), &mv);
+        }
+        QTest::mouseRelease(v->viewport(), Qt::RightButton, {}, onOne);
+        CHECK(drags == 1 && dragButton == Qt::RightButton && !last);
+        // from empty space no drag: the menu on release
+        QTest::mousePress(v->viewport(), Qt::RightButton, {}, QPoint(40, v->viewport()->height() - 8));
+        {
+            const QPoint to(40, v->viewport()->height() - 30);
+            QMouseEvent mv(QEvent::MouseMove, QPointF(to), v->viewport()->mapToGlobal(QPointF(to)),
+                           Qt::NoButton, Qt::RightButton, Qt::NoModifier);
+            QApplication::sendEvent(v->viewport(), &mv);
+        }
+        QTest::mouseRelease(v->viewport(), Qt::RightButton, {}, QPoint(40, v->viewport()->height() - 30));
+        CHECK(drags == 1 && last && entries.contains("file.newFolder"));
+        DragImage::setTestHook({});
+        // a drop dragged with the right button asks: Copy here / Move here, the proposal first and default
+        {
+            QString pick = "dropCopy";
+            QString firstEntry, defaultEntry;
+            ContextMenu::setTestHook([&](QMenu* m) {
+                last = m;
+                firstEntry.clear();
+                for (QAction* a : m->actions()) if (!a->isSeparator() && firstEntry.isEmpty()) firstEntry = a->objectName();
+                defaultEntry = m->defaultAction() ? m->defaultAction()->objectName() : QString();
+                for (QAction* a : m->actions()) if (a->objectName() == pick) a->trigger();
+            });
+            QMimeData mime;
+            mime.setUrls({QUrl::fromLocalFile(R + "/k/two.txt")});
+            const QPoint at = onName(v, rowByName(v, v->rootIndex(), "dir"));
+            int asked = -1;
+            auto c = QObject::connect(v, &FileView::filesDropped,
+                                      [&](const QStringList&, const QString&, Qt::DropAction, bool ask) { asked = ask; });
+            QDragEnterEvent enter(dragPos(at), Qt::CopyAction | Qt::MoveAction, &mime, Qt::RightButton, {});
+            QApplication::sendEvent(v->viewport(), &enter);
+            QDragMoveEvent move(dragPos(at), Qt::CopyAction | Qt::MoveAction, &mime, Qt::RightButton, {});
+            QApplication::sendEvent(v->viewport(), &move);
+            last = nullptr;
+            QDropEvent drop(QPointF(at), Qt::CopyAction | Qt::MoveAction, &mime, Qt::NoButton, {});   // the button is up by now
+            QApplication::sendEvent(v->viewport(), &drop);
+            CHECK(asked == 1);
+            CHECK(waitFor([&] { return last != nullptr; }));
+            CHECK(firstEntry == "dropMove" && defaultEntry == "dropMove");   // same drive: move is proposed
+            CHECK(waitFor([&] { return QFile::exists(R + "/k/dir/two.txt"); }) && QFile::exists(R + "/k/two.txt"));
+            // Cancel: nothing happens
+            pick = "dropCancel";
+            last = nullptr;
+            emit v->filesDropped({R + "/k/one.txt"}, R + "/k/dir", Qt::MoveAction, true);
+            CHECK(waitFor([&] { return last != nullptr; }));
+            settle(300);
+            CHECK(QFile::exists(R + "/k/one.txt") && !QFile::exists(R + "/k/dir/one.txt"));
+            // a left-button drop does not ask
+            asked = -1;
+            last = nullptr;
+            QMimeData lmime;   // another file: two.txt is there already (a conflict dialog would wait)
+            lmime.setUrls({QUrl::fromLocalFile(R + "/k/one.txt")});
+            QDragEnterEvent lenter(dragPos(at), Qt::CopyAction, &lmime, Qt::LeftButton, {});
+            QApplication::sendEvent(v->viewport(), &lenter);
+            QDropEvent ldrop(QPointF(at), Qt::CopyAction, &lmime, Qt::NoButton, {});
+            QApplication::sendEvent(v->viewport(), &ldrop);
+            settle();
+            CHECK(asked == 0 && !last);
+            CHECK(waitFor([&] { return QFile::exists(R + "/k/dir/one.txt"); }));
+            QObject::disconnect(c);
+            QFile::remove(R + "/k/dir/one.txt");
+            QFile::remove(R + "/k/dir/two.txt");
+        }
         ContextMenu::setTestHook({});
+        l->close();
+    }
+    // files dropped on a folder of the path bar go into that folder (here: moved one up)
+    {
+        touch(R + "/k/dir/up.txt");
+        Window* l = Window::openNew(R + "/k/dir");
+        l->resize(800, 600);
+        FilePane* p = l->source();
+        CHECK(waitFor([&] { return p->view()->model()->rowCount(p->view()->rootIndex()) == 1; }));
+        settle();
+        auto* bar = p->findChild<PathBar*>("pathBar");
+        QToolButton* k = nullptr;
+        if (bar) for (auto* b : bar->findChildren<QToolButton*>("crumb"))
+            if (QDir::cleanPath(b->property("dirPath").toString()) == QDir::cleanPath(R + "/k")) k = b;
+        CHECK(bar && k && !k->isHidden());
+        if (bar && k) {
+            QMimeData mime;
+            mime.setUrls({QUrl::fromLocalFile(R + "/k/dir/up.txt")});
+            const QPoint free(bar->width() - 40, bar->height() / 2);   // free space: nothing to drop on
+            QDragMoveEvent off(dragPos(free), Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton, {});
+            QApplication::sendEvent(bar, &off);
+            CHECK(!off.isAccepted());
+            const QPoint at = k->geometry().center();
+            QDragEnterEvent enter(dragPos(at), Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton, {});
+            QApplication::sendEvent(bar, &enter);
+            CHECK(enter.isAccepted() && enter.dropAction() == Qt::MoveAction && k->isDown());
+            CHECK(DragImage::dropLabelText().contains("k"));
+            QDropEvent drop(QPointF(at), Qt::CopyAction | Qt::MoveAction, &mime, Qt::NoButton, {});
+            QApplication::sendEvent(bar, &drop);
+            CHECK(drop.isAccepted() && !k->isDown());
+            CHECK(waitFor([&] { return QFile::exists(R + "/k/up.txt") && !QFile::exists(R + "/k/dir/up.txt"); }));
+        }
+        QFile::remove(R + "/k/up.txt");
         l->close();
     }
 
@@ -1976,6 +2263,23 @@ int main(int argc, char** argv)
                     CHECK(DisplayConfig::load().buttonRadius == 12 && ButtonStyle::radius() == 12);
                     spin->setValue(ButtonStyle::kDefaultRadius);
                     CHECK(pd->apply() && ButtonStyle::radius() == ButtonStyle::kDefaultRadius);
+                    // light or dark: saved, handed to Qt, the rounded buttons stay (the style may be made again)
+                    auto* scheme = pd->findChild<QComboBox*>("colorScheme");
+                    CHECK(scheme && scheme->currentData().toString() == "system" && ButtonStyle::colorScheme() == "system");
+                    CHECK(scheme->isEnabled() == ButtonStyle::colorSchemeSupported());
+                    scheme->setCurrentIndex(scheme->findData("dark"));
+                    CHECK(pd->apply());
+                    CHECK(DisplayConfig::load().colorScheme == "dark" && ButtonStyle::colorScheme() == "dark");
+                    CHECK(qobject_cast<RoundButtonStyle*>(QApplication::style()) && ButtonStyle::radius() == ButtonStyle::kDefaultRadius);
+                    // settings.saveDisplay applies the program-wide parts too, like Preferences
+                    DisplayConfig light = DisplayConfig::load();
+                    light.colorScheme = "light";
+                    l->runCommand("settings.saveDisplay", {{"display", light.toJson().toVariantMap()}});
+                    CHECK(ButtonStyle::colorScheme() == "light");
+                    ButtonStyle::setColorScheme("nonsense");   // anything else: as the system
+                    CHECK(ButtonStyle::colorScheme() == "system");
+                    scheme->setCurrentIndex(scheme->findData("system"));
+                    CHECK(pd->apply() && DisplayConfig::load().colorScheme == "system");
                     pd->reject();
                     CHECK(waitFor([&] { return !findSingle<PreferencesDialog>(); }));
                 }
@@ -2761,10 +3065,11 @@ int main(int argc, char** argv)
         QString err;
         // the API
         CHECK(Scripting::runCode(l, R"(
-            if (window.source() !== args.expect) throw new Error("source " + window.source());
+            if (window.source.path !== args.expect) throw new Error("source " + window.source);
+            if ("" + window.source !== args.expect) throw new Error("as text " + window.source);
             const n = window.select(["one.txt", "two.txt"]);
             if (n !== 2) throw new Error("select " + n);
-            window.writeText("made.txt", "hello " + window.selected().length);
+            window.writeText("made.txt", "hello " + window.selected.length);
             window.mkdir("newdir/deeper");
             window.rename("two.txt", "zwei.txt");
             const i = window.info("made.txt");
@@ -2774,7 +3079,42 @@ int main(int argc, char** argv)
             if (!window.list(".").includes("sub")) throw new Error("list");
         )", {{"expect", QDir::toNativeSeparators(QDir::cleanPath(R + "/js"))}}, &err, "api.js", true));
         CHECK(err.isEmpty());
+        if (!err.isEmpty()) std::printf("%s\n", qPrintable(err));
         CHECK(QFileInfo(R + "/js/newdir/deeper").isDir() && QFileInfo::exists(R + "/js/zwei.txt") && !QFileInfo::exists(R + "/js/two.txt"));
+        // dual-pane: the destination's selection, apart from the source's
+        {
+            l->setDual(true);
+            settle(50);
+            FilePane* other = l->dest();
+            CHECK(other && other != p);
+            if (other) {
+                other->goTo(R + "/js");
+                CHECK(waitFor([&] { return other->path() == QDir::cleanPath(R + "/js") && other->view()->model()->rowCount(other->view()->rootIndex()) >= 4; }));
+                err.clear();
+                CHECK(Scripting::runCode(l, R"(
+                    if (!window.isDual) throw new Error("isDual");
+                    const d = window.dest, s = window.source;
+                    if (!d || d.path !== args.folder) throw new Error("dest " + d);
+                    window.select(["made.txt"]);
+                    if (d.select(["one.txt", args.zwei]) !== 2) throw new Error("dest select");
+                    const theirs = d.selected, mine = window.selected;
+                    if (theirs.length !== 2 || mine.length !== 1 || !mine[0].endsWith("made.txt")) throw new Error("sides " + theirs + " / " + mine);
+                    if (s.selected.length !== 1 || s.focused !== window.focused) throw new Error("source side");
+                    if (!d.focused.endsWith("one.txt")) throw new Error("dest focused " + d.focused);
+                    if (!window.isDir(d)) throw new Error("a side as a path");   // stands for its folder
+                )", {{"folder", QDir::toNativeSeparators(QDir::cleanPath(R + "/js"))}, {"zwei", R + "/js/zwei.txt"}},
+                                         &err, "dual.js", true));
+                CHECK(err.isEmpty());
+                if (!err.isEmpty()) std::printf("%s\n", qPrintable(err));
+                CHECK(l->source() == p && other->selectedPaths().size() == 2);
+            }
+            l->setDual(false);
+            settle(50);
+            CHECK(Scripting::runCode(l, "if (window.isDual) throw new Error('still dual');", {}, &err, "one.js", true));
+            // one pane: the destination is another window, or none (null)
+            CHECK(Scripting::runCode(l, "const d = window.dest; if (d !== null && typeof d.path !== 'string') throw new Error('dest');",
+                                     {}, &err, "none.js", true));
+        }
         // commands from scripts, navigation, batch rename
         CHECK(Scripting::runCode(l, R"(
             if (!window.goTo(args.target)) throw new Error("goTo");
@@ -2804,7 +3144,7 @@ int main(int argc, char** argv)
                 std::printf("missing output line: %s\n", qPrintable(text));
                 return false;
             };
-            CHECK(ls.size() == 7);
+            CHECK(ls.size() == 9);   // with "started" and "finished after ... s"
             CHECK(has("talk.js: plain 42", Messages::Level::Info));
             CHECK(has("talk.js, line 2: careful", Messages::Level::Warning));
             CHECK(has("talk.js, line 3: broken", Messages::Level::Error));
@@ -2812,16 +3152,21 @@ int main(int argc, char** argv)
             CHECK(has("talk.js: half done", Messages::Level::Warning));
             CHECK(has("talk.js: failed", Messages::Level::Error));
             CHECK(has("talk.js: info too", Messages::Level::Info));
-            CHECK(ls.first().text == "talk.js: plain 42");   // in the order written
+            CHECK(ls.first().text == "talk.js: started" && ls.at(1).text == "talk.js: plain 42");   // in the order written
+            CHECK(ls.last().text.startsWith("talk.js: finished after ") && ls.last().text.endsWith(" s"));
             // the program's own warnings stay out (only the scripts' "js" category is caught)
             qWarning("not a script line");
-            CHECK(Messages::lines().size() == 7);
+            CHECK(Messages::lines().size() == 9);
             // a script run by a script: each line carries its own script's name
             { QFile f(R + "/inner.js"); CHECK(f.open(QIODevice::WriteOnly)); f.write("console.log('from inside');"); }
             CHECK(Scripting::runCode(l, QString("console.log('outer');\nwindow.run('script.run', {file: '%1'});").arg(R + "/inner.js"),
                                      {}, &err, "outer.js", true));
-            const QList<Messages::Line> ls2 = Messages::lines();
-            CHECK(ls2.size() == 9 && ls2.at(7).text == "outer.js: outer" && ls2.at(8).text == "inner.js: from inside");
+            CHECK(waitFor([] { return Messages::lines().size() == 15 && Scripting::runningCount() == 0; }));   // the inner one runs on its own
+            QStringList texts;
+            for (const Messages::Line& m : Messages::lines()) texts << m.text;
+            CHECK(texts.indexOf("outer.js: started") >= 0 && texts.indexOf("outer.js: outer") > texts.indexOf("outer.js: started"));
+            CHECK(texts.indexOf("inner.js: from inside") > texts.indexOf("outer.js: outer")
+                  && texts.indexOf("inner.js: started") < texts.indexOf("inner.js: from inside"));
             // showOutput() opens the Log window on Output, clearOutput() empties it
             CHECK(Scripting::runCode(l, "window.showOutput();", {}, &err, "show.js", true));
             QCoreApplication::processEvents();
@@ -2829,18 +3174,45 @@ int main(int argc, char** argv)
             CHECK(lw->tabs()->currentIndex() == FileLogWindow::Output && lw->output()->toPlainText().contains("inner.js: from inside"));
             CHECK(Scripting::runCode(l, "window.clearOutput(); window.output('fresh');", {}, &err, "clear.js", true));
             QCoreApplication::processEvents();
-            CHECK(Messages::lines().size() == 1 && lw->output()->toPlainText().endsWith("fresh"));
+            CHECK(Messages::lines().size() == 2 && Messages::lines().first().text == "clear.js: fresh");   // + "finished after"
+            CHECK(lw->output()->toPlainText().contains("clear.js: fresh"));
             lw->close();
             QCoreApplication::processEvents();
             Messages::clear();
         }
-        // an endless loop is stopped
-        Scripting::setTimeoutMs(300);
-        QElapsedTimer t; t.start();
-        err.clear();
-        CHECK(!Scripting::runCode(l, "while (true) {}", {}, &err, "loop.js", true));
-        CHECK(t.elapsed() < 3000 && err.contains("stopped"));
-        Scripting::setTimeoutMs(60000);
+        // a script runs in a thread of its own: the GUI goes on meanwhile
+        {
+            int ticks = 0;
+            QTimer tick;
+            QObject::connect(&tick, &QTimer::timeout, [&] { ++ticks; });
+            tick.start(10);
+            CHECK(Scripting::runCode(l, "const t = Date.now(); while (Date.now() - t < 600) {}\nwindow.message('busy done');",
+                                     {}, &err, "busy.js", true));
+            CHECK(ticks >= 15);
+            CHECK(l->findChild<QStatusBar*>("windowStatus")->currentMessage() == "busy done");   // asked the GUI thread
+        }
+        // no time limit: Stop Scripts (Settings) ends an endless loop, with a line in the log and no error
+        {
+            QElapsedTimer t; t.start();
+            err.clear();
+            Messages::clear();
+            QTimer::singleShot(1500, l, [l] {
+                CHECK(Scripting::runningCount() == 1);
+                l->runCommand("script.stop", {});
+            });
+            CHECK(!Scripting::runCode(l, "while (true) {}", {}, &err, "loop.js", true));
+            CHECK(t.elapsed() >= 1400 && t.elapsed() < 5000 && err.startsWith("loop.js: stopped after "));
+            CHECK(l->findChild<QStatusBar*>("windowStatus")->currentMessage() == "1 script(s) stopped");
+            bool logged = false, errorLine = false;
+            for (const Messages::Line& m : Messages::lines()) {
+                logged = logged || (m.text.startsWith("loop.js: stopped after ") && m.level == Messages::Level::Warning);
+                errorLine = errorLine || m.level == Messages::Level::Error;
+            }
+            CHECK(logged && !errorLine);
+            l->runCommand("script.stop", {});
+            CHECK(l->findChild<QStatusBar*>("windowStatus")->currentMessage() == "No script is running");
+            CHECK(CommandRegistry::instance().find("script.stop") && CommandRegistry::instance().find("script.stop")->text == "Stop Scripts");
+        }
 #ifndef Q_OS_WIN
         CHECK(Scripting::runCode(l, R"(
             const r = window.execWait("/bin/sh", ["-c", "echo hi; exit 3"]);
@@ -2854,17 +3226,17 @@ int main(int argc, char** argv)
         CHECK(QFileInfo::exists(Scripting::scriptsDir() + "/hello.js"));
         CHECK(CommandRegistry::instance().find("script.hello") && CommandRegistry::instance().find("script.hello")->text == "Hello Script");
         { QFile f(Scripting::scriptsDir() + "/make-note.js"); CHECK(f.open(QIODevice::WriteOnly));
-          f.write("// @name Make a Note\n// @icon document-new\nwindow.writeText(args.file || 'note.txt', 'from ' + window.source());\n"); }
+          f.write("// @name Make a Note\n// @icon document-new\nwindow.writeText(args.file || 'note.txt', 'from ' + window.source.path);\n"); }
         CHECK(!CommandRegistry::instance().find("script.make-note"));
         l->runCommand("settings.reloadScripts", {});
         const Command* mk = CommandRegistry::instance().find("script.make-note");
         CHECK(mk && mk->text == "Make a Note" && mk->iconName == "document-new");
         CHECK(CommandRegistry::category("script.make-note") == "Scripts");
         p->goTo(R + "/js");
-        l->runCommand("script.make-note", {{"file", "n2.txt"}});
-        CHECK(QFileInfo::exists(R + "/js/n2.txt"));
+        l->runCommand("script.make-note", {{"file", "n2.txt"}});   // returns at once; the script runs on its own
+        CHECK(waitFor([&] { return QFileInfo::exists(R + "/js/n2.txt") && Scripting::runningCount() == 0; }));
         l->runCommand("script.run", {{"file", "make-note"}});   // by name too
-        CHECK(QFileInfo::exists(R + "/js/note.txt"));
+        CHECK(waitFor([&] { return QFileInfo::exists(R + "/js/note.txt") && Scripting::runningCount() == 0; }));
         QFile::remove(Scripting::scriptsDir() + "/make-note.js");
         l->runCommand("settings.reloadScripts", {});
         CHECK(!CommandRegistry::instance().find("script.make-note"));
@@ -3484,12 +3856,32 @@ int main(int argc, char** argv)
         settle(50);
         CHECK(rowByName(v, v->rootIndex(), "big").row() < rowByName(v, v->rootIndex(), "small").row());
 
-        // nothing selected: the folder shown, reported in the status bar
+        // no folder selected (a file is): every folder in the list, each with its size
+        FolderSize::forgetContaining(S + "/big/x");
+        FolderSize::forgetContaining(S + "/small/x");
+        CHECK(!FolderSize::cached(S + "/big") && !FolderSize::cached(S + "/small"));
+        CHECK(p->shownFolders().size() == 2);
+        v->selectionModel()->select(rowByName(v, v->rootIndex(), "file.bin"), QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+        done.clear();
+        l->runCommand("file.getFolderSize", {});
+        CHECK(waitFor([&] { return done.count() == 2; }));
+        settle(50);
+        CHECK(FolderSize::cached(S + "/big") && FolderSize::cached(S + "/small") && !FolderSize::cached(S));
+        CHECK(sizeOf(big) == FolderSize::sizeText(6010));
+        CHECK(l->findChild<QStatusBar*>("windowStatus")->currentMessage().contains("2 folder(s)"));
+        // a list with no folders in it: the folder shown, reported in the status bar
         v->selectionModel()->clearSelection();
+        p->goTo(S + "/big/deep/deeper");   // only a file in it
+        CHECK(waitFor([&] { return p->path() == QDir::cleanPath(S + "/big/deep/deeper") && v->model()->rowCount(v->rootIndex()) > 0; }));
+        CHECK(p->shownFolders().isEmpty());
+        FolderSize::forgetContaining(S + "/big/deep/deeper/x");
         done.clear();
         l->runCommand("file.getFolderSize", {});
         CHECK(waitFor([&] { return done.count() == 1; }));
-        CHECK(FolderSize::cached(S) && l->findChild<QStatusBar*>("windowStatus")->currentMessage().contains("sizes"));
+        CHECK(FolderSize::cached(S + "/big/deep/deeper") && l->findChild<QStatusBar*>("windowStatus")->currentMessage().startsWith("deeper: "));
+        p->goTo(S);
+        CHECK(waitFor([&] { return p->path() == QDir::cleanPath(S) && v->model()->rowCount(v->rootIndex()) == 3; }));
+        settle();
         // {"path": ...}
         done.clear();
         l->runCommand("file.getFolderSize", {{"path", S + "/big/deep"}});
@@ -3906,6 +4298,16 @@ int main(int argc, char** argv)
                 const QRect fr = l->findDock()->geometry(), pr = preview->geometry();
                 CHECK(fr.right() < pr.left() && pr.bottom() >= fr.bottom());
                 if (!had) l->runCommand("view.preview", {});
+            }
+            {   // the Jobs dock opens one job high, below the find panel, and the file displays keep their room
+                auto* jobs = l->findChild<QDockWidget*>("jobs");
+                CHECK(jobs);
+                jobs->hide();   // earlier copies may have opened it
+                l->showJobs();
+                CHECK(waitFor([&] { return jobs->isVisible(); }));
+                settle(100);
+                CHECK(jobs->height() <= jobs->sizeHint().height() + 4 && jobs->height() < l->height() / 4);
+                jobs->hide();
             }
             FindPanel* f = l->findPanel();
             CHECK(QDir::cleanPath(f->folder()) == QDir::cleanPath(l->source()->path()));
@@ -4779,6 +5181,27 @@ int main(int argc, char** argv)
                 CHECK(wrapBox && numBox && !numBox->isChecked());
                 if (numBox) numBox->setChecked(true);
                 CHECK(dlg.currentDisplay().previewLineNumbers);
+                auto* tabBox = dlg.findChild<QSpinBox*>("previewTabWidth");   // the tab width: 1 to 16 characters
+                CHECK(tabBox && tabBox->value() == 4 && tabBox->minimum() == 1 && tabBox->maximum() == 16);
+                if (tabBox) tabBox->setValue(8);
+                CHECK(dlg.currentDisplay().previewTabWidth == 8);
+            }
+            // a tab is as wide as that many characters of the preview's font, also after zooming
+            {
+                const qreal space = QFontMetricsF(text->font()).horizontalAdvance(u' ');
+                CHECK(qAbs(text->tabStopDistance() - 4 * space) < 0.5);
+                DisplayConfig eight = before;
+                eight.previewTabWidth = 8;
+                pv->applyDisplay(eight);
+                CHECK(qAbs(text->tabStopDistance() - 8 * space) < 0.5);
+                text->zoomIn(4);
+                CHECK(qAbs(text->tabStopDistance() - 8 * QFontMetricsF(text->font()).horizontalAdvance(u' ')) < 0.5);
+                text->zoomOut(4);
+                CHECK(DisplayConfig::fromJson(eight.toJson()).previewTabWidth == 8);
+                QJsonObject wide = eight.toJson();
+                wide["preview"] = QJsonObject{{"tabWidth", 99}};
+                CHECK(DisplayConfig::fromJson(wide).previewTabWidth == 16);
+                pv->applyDisplay(before);
             }
             CHECK(DisplayConfig::save(before));
             Window::applyDisplayToAll(before);
@@ -6182,6 +6605,27 @@ int main(int argc, char** argv)
         dc.undoTrashOverwritten = false;
         DisplayConfig::save(dc);
         dc.applyGlobal();
+
+        // Preferences > Windows > Jobs and Log: the name of a copy, with its example
+        {
+            PreferencesDialog dlg;
+            dlg.showPage("jobs");
+            auto* name = dlg.findChild<QLineEdit*>("copyName");
+            auto* preview = dlg.findChild<QLabel*>("copyNamePreview");
+            CHECK(name && preview && name->text() == Job::defaultCopyPattern());
+            name->setText("Copy of {name}");
+            CHECK(preview->text().contains(Job::copyName("Copy of {name}", QObject::tr("Pictures"), true, 2)));
+            dlg.apply();
+        }
+        dc = DisplayConfig::load();
+        CHECK(dc.copyName == "Copy of {name}[ ({n})]" && Job::copyPattern() == dc.copyName);
+        CHECK(DisplayConfig::fromJson(dc.toJson()) == dc);
+        {
+            PreferencesDialog dlg;   // the built-in pattern again: stored as ""
+            dlg.findChild<QLineEdit*>("copyName")->setText(Job::defaultCopyPattern());
+            dlg.apply();
+        }
+        CHECK(DisplayConfig::load().copyName.isEmpty() && Job::copyPattern() == Job::defaultCopyPattern());
         l->close();
     }
 
@@ -6393,7 +6837,7 @@ int main(int argc, char** argv)
             CHECK(SettingsSets::switchTo("toolbars", "Old", &err));
             const QJsonObject live = ToolbarBuilder::loadConfig();
             CHECK(live["toolbars"] == ToolbarBuilder::defaultConfig()["toolbars"]);
-            CHECK(live["configVersion"].toInt() == 47);
+            CHECK(live["configVersion"].toInt() == 49);
             CHECK(SettingsSets::switchTo("toolbars", before, &err));
             CHECK(SettingsSets::remove("toolbars", "Old", &err));
             CHECK(commandsOf(ToolbarBuilder::loadConfig(), "View").contains("view.details"));
@@ -6503,6 +6947,29 @@ int main(int argc, char** argv)
         MountWatcher::instance().setVolumesForTest({{R + "/gone", "GONE", VolumeInfo::Network, "//gone/share"}});
         pane.goTo(R + "/gone/x");
         CHECK(waitFor([&] { return !banner->isHidden(); }) && banner->text().contains("cannot be reached") && pane.path() == L);
+        // the message can be copied: its own menu, and the right button there is not the pane's
+        {
+            pane.applyDisplay(DisplayConfig::defaults());   // the right button on free space: the folder's menu
+            pane.resize(500, 300);
+            pane.show();
+            int commands = 0;
+            QObject::connect(&pane, &FilePane::commandRequested, &pane, [&] { ++commands; });
+            QTest::mouseClick(banner, Qt::RightButton, {}, QPoint(10, banner->height() / 2));
+            CHECK(commands == 0);
+            QTest::mouseClick(&pane, Qt::RightButton, {}, QPoint(10, banner->geometry().bottom() + 40));
+            CHECK(commands == 1);   // outside the banner it still is the pane's
+            QStringList entries;
+            ContextMenu::setTestHook([&](QMenu* m) {
+                for (QAction* a : m->actions()) entries << a->objectName();
+                for (QAction* a : m->actions()) if (a->objectName() == "bannerCopy") a->trigger();
+            });
+            QGuiApplication::clipboard()->clear();
+            emit banner->customContextMenuRequested(QPoint(10, 5));
+            ContextMenu::setTestHook({});
+            CHECK(entries == QStringList{"bannerCopy"});
+            CHECK(QGuiApplication::clipboard()->text() == banner->text());
+            pane.hide();
+        }
         MountWatcher::instance().setVolumesForTest({}, false);
     }
 
@@ -6756,7 +7223,7 @@ int main(int argc, char** argv)
             QJsonObject v34 = QJsonDocument::fromJson(R"({"configVersion":34,
                 "toolbars":[{"id":"menus","items":[{"label":"File","items":[{"command":"lister.new","shortcut":"Ctrl+N"}]}]}],
                 "display":{"windowTitle":"{dir} - mine"}})").object();
-            CHECK(ToolbarBuilder::migrateConfig(v34) && v34.value("configVersion").toInt() == 47);
+            CHECK(ToolbarBuilder::migrateConfig(v34) && v34.value("configVersion").toInt() == 49);
             const QString bars = QString::fromUtf8(QJsonDocument(v34.value("toolbars").toArray()).toJson(QJsonDocument::Compact));
             CHECK(!bars.contains("lister") && bars.contains(R"("command":"window.new")"));
             CHECK(v34.value("display").toObject().value("windowTitle") == "{dir} - mine");   // display settings stay
@@ -6767,7 +7234,7 @@ int main(int argc, char** argv)
                  {"command":"nav.up","shortcut":"Ctrl+Up"},{"command":"nav.home"},{"command":"nav.refresh"},{"type":"separator"},
                  {"command":"view.preview"}]},{"id":"path","area":"path","items":[]}]})";
             QJsonObject cfg = QJsonDocument::fromJson(v46).object();
-            CHECK(ToolbarBuilder::migrateConfig(cfg) && cfg.value("configVersion").toInt() == 47);
+            CHECK(ToolbarBuilder::migrateConfig(cfg) && cfg.value("configVersion").toInt() == 49);
             const QJsonArray bars = cfg.value("toolbars").toArray();
             CHECK(bars.size() == 4);
             const QJsonArray rest = bars.at(1).toObject().value("items").toArray();
@@ -6795,7 +7262,7 @@ int main(int argc, char** argv)
         }
         {   // 46: the bar beside the path fields, as shipped; not twice, and not over a path bar of the user's own
             QJsonObject v45 = QJsonDocument::fromJson(R"({"configVersion":45,"toolbars":[{"id":"menus","items":[]}]})").object();
-            CHECK(ToolbarBuilder::migrateConfig(v45) && v45.value("configVersion").toInt() == 47);
+            CHECK(ToolbarBuilder::migrateConfig(v45) && v45.value("configVersion").toInt() == 49);
             const QJsonArray bars45 = v45.value("toolbars").toArray();
             CHECK(bars45.size() == 2 && bars45.at(1).toObject().value("area") == "path" && bars45.at(1).toObject().value("id") == "path");
             CHECK(bars45.at(1).toObject().value("items").toArray().at(0).toObject().value("command") == "layout.folderToOther");
@@ -6809,10 +7276,63 @@ int main(int argc, char** argv)
                 shippedPath = shippedPath || (b.toObject().value("area") == "path" && b.toObject().value("file") == "toolbar_path.json");
             CHECK(shippedPath);
         }
+        {   // 48: Settings > Stop Scripts after Reload Scripts; once
+            QJsonObject v47 = QJsonDocument::fromJson(R"({"configVersion":47,"toolbars":[{"id":"menus","items":[{"type":"menu","label":"Settings","items":[
+                {"command":"settings.openScripts"},{"command":"settings.reloadScripts"},{"type":"separator"},{"command":"window.loadLayout"}]}]}]})").object();
+            auto settingsMenu = [](const QJsonObject& c) {
+                QStringList ids;
+                for (const QJsonValue& v : c.value("toolbars").toArray().at(0).toObject().value("items").toArray().at(0).toObject().value("items").toArray())
+                    ids << (v.toObject().contains("command") ? v.toObject().value("command").toString() : QString("-"));
+                return ids;
+            };
+            const QStringList want{"settings.openScripts", "settings.reloadScripts", "script.stop", "-", "window.loadLayout"};
+            CHECK(ToolbarBuilder::migrateConfig(v47) && v47.value("configVersion").toInt() == 49);
+            CHECK(settingsMenu(v47) == want);
+            v47["configVersion"] = 47;
+            CHECK(ToolbarBuilder::migrateConfig(v47) && settingsMenu(v47) == want);
+            // the shipped menus have it too
+            bool shipped = false;
+            for (const QJsonValue& b : ToolbarBuilder::defaultConfig().value("toolbars").toArray())
+                for (const QJsonValue& m : b.toObject().value("items").toArray())
+                    if (m.toObject().value("label") == "Settings")
+                        for (const QJsonValue& e : m.toObject().value("items").toArray())
+                            shipped = shipped || e.toObject().value("command") == "script.stop";
+            CHECK(shipped);
+        }
+        {   // 49: Disconnect at the end of the saved menus for files, empty space and tabs; once; not into one that has it
+            QJsonObject v48 = QJsonDocument::fromJson(R"({"configVersion":48,"toolbars":[{"id":"menus","items":[]}],
+                "contextMenus":{"files":{"items":[{"command":"item.open"}]},
+                                "background":{"items":[{"command":"nav.refresh"},{"type":"separator"}]},
+                                "tab":{"items":[{"command":"tab.close"},{"command":"nav.disconnect","label":"Mine"}]}}})").object();
+            auto menu = [](const QJsonObject& c, const char* id) {
+                QStringList ids;
+                for (const QJsonValue& v : c.value("contextMenus").toObject().value(id).toObject().value("items").toArray())
+                    ids << (v.toObject().contains("command") ? v.toObject().value("command").toString() : QString("-"));
+                return ids;
+            };
+            CHECK(ToolbarBuilder::migrateConfig(v48) && v48.value("configVersion").toInt() == 49);
+            CHECK(menu(v48, "files") == QStringList({"item.open", "-", "nav.disconnect"}));
+            CHECK(menu(v48, "background") == QStringList({"nav.refresh", "-", "nav.disconnect"}));
+            CHECK(menu(v48, "tab") == QStringList({"tab.close", "nav.disconnect"}));
+            const QJsonObject added = v48.value("contextMenus").toObject().value("files").toObject().value("items").toArray().last().toObject();
+            CHECK(added.value("when").toArray() == QJsonArray({"connected"}) && added.value("args").toObject().value("path") == "{target}");
+            v48["configVersion"] = 48;
+            CHECK(ToolbarBuilder::migrateConfig(v48) && menu(v48, "files") == QStringList({"item.open", "-", "nav.disconnect"}));
+            // the "connected" condition: not for a local folder, nor for a server without an open connection
+            QStringList entries;
+            ContextMenu::setTestHook([&](QMenu* m) { for (QAction* a : m->actions()) entries << a->objectName(); });
+            for (const QString& p : {R, QString("sftp://nobody@disconnect.invalid/x")}) {
+                entries.clear();
+                QMenu* m = ContextMenu::buildMenu(Window::all().value(0), "background", {p}, nullptr);
+                ContextMenu::exec(m);
+                CHECK(!entries.isEmpty() && !entries.contains("disconnect"));
+            }
+            ContextMenu::setTestHook({});
+        }
         {   // 44: Window > Same Folder in the Other Pane, Swap Panes, Synchronized Navigation after Dual Pane; once
             QJsonObject v43 = QJsonDocument::fromJson(R"({"configVersion":43,"toolbars":[{"id":"menus","items":[{"type":"menu","label":"Window","items":[
                 {"command":"layout.single"},{"command":"layout.dual"},{"command":"view.preview"}]}]}]})").object();
-            CHECK(ToolbarBuilder::migrateConfig(v43) && v43.value("configVersion").toInt() == 47);
+            CHECK(ToolbarBuilder::migrateConfig(v43) && v43.value("configVersion").toInt() == 49);
             auto windowMenu = [](const QJsonObject& c) {
                 QStringList ids;
                 for (const QJsonValue& v : c.value("toolbars").toArray().at(0).toObject().value("items").toArray().at(0).toObject().value("items").toArray())
@@ -6828,7 +7348,7 @@ int main(int argc, char** argv)
             QJsonObject bars = QJsonDocument::fromJson(R"({"configVersion":44,"toolbars":[
                 {"id":"buttons","items":[{"command":"nav.back"},{"command":"layout.toggleDual"},{"command":"view.preview"}]},
                 {"id":"other","items":[{"command":"nav.back"}]}]})").object();
-            CHECK(ToolbarBuilder::migrateConfig(bars) && bars.value("configVersion").toInt() == 47);
+            CHECK(ToolbarBuilder::migrateConfig(bars) && bars.value("configVersion").toInt() == 49);
             bars["configVersion"] = 44;
             CHECK(ToolbarBuilder::migrateConfig(bars));
             const QJsonArray b0 = bars.value("toolbars").toArray().at(0).toObject().value("items").toArray();
@@ -6839,7 +7359,7 @@ int main(int argc, char** argv)
             const QByteArray v42json = R"({"configVersion":42,"toolbars":[{"id":"menus","items":[{"type":"menu","label":"Edit","items":[
                 {"command":"edit.copyFiles"},{"command":"edit.paste","shortcut":"Ctrl+V"},{"command":"edit.undo"}]}]}]})";
             QJsonObject v42 = QJsonDocument::fromJson(v42json).object();
-            CHECK(ToolbarBuilder::migrateConfig(v42) && v42.value("configVersion").toInt() == 47);
+            CHECK(ToolbarBuilder::migrateConfig(v42) && v42.value("configVersion").toInt() == 49);
             const QJsonArray edit = v42.value("toolbars").toArray().at(0).toObject().value("items").toArray().at(0).toObject().value("items").toArray();
             CHECK(edit.size() == 4 && edit.at(2).toObject().value("command") == "edit.pasteAsFile"
                   && edit.at(2).toObject().value("locked").toBool() && edit.at(2).toObject().value("shortcut") == "Ctrl+Shift+V");
@@ -6864,7 +7384,7 @@ int main(int argc, char** argv)
         }
         {   // 42: the built-in icon theme "Maestro" for a saved configuration without a theme; one of its own stays
             QJsonObject none = QJsonDocument::fromJson(R"({"configVersion":41,"toolbars":[],"display":{"icons":{"theme":""}}})").object();
-            CHECK(ToolbarBuilder::migrateConfig(none) && none.value("configVersion").toInt() == 47);
+            CHECK(ToolbarBuilder::migrateConfig(none) && none.value("configVersion").toInt() == 49);
             CHECK(none.value("display").toObject().value("icons").toObject().value("theme") == "Maestro");
             QJsonObject own = QJsonDocument::fromJson(R"({"configVersion":41,"toolbars":[],"display":{"icons":{"theme":"Mine"}}})").object();
             CHECK(ToolbarBuilder::migrateConfig(own) && own.value("display").toObject().value("icons").toObject().value("theme") == "Mine");
@@ -6890,10 +7410,10 @@ int main(int argc, char** argv)
             QJsonObject v39 = QJsonDocument::fromJson(R"({"configVersion":39,"toolbars":[],"contextMenus":{
                 "files":{"items":[{"command":"item.open"},{"command":"item.openInDest"},{"command":"file.copy"}]},
                 "windowsFiles":{"position":"top","items":[{"id":"openLocation","command":"nav.goto"}]}}})").object();
-            CHECK(ToolbarBuilder::migrateConfig(v39) && v39.value("configVersion").toInt() == 47);
+            CHECK(ToolbarBuilder::migrateConfig(v39) && v39.value("configVersion").toInt() == 49);
             const QJsonObject menus = v39.value("contextMenus").toObject();
             const QJsonArray files = menus.value("files").toObject().value("items").toArray();
-            CHECK(files.size() == 4 && files.at(2).toObject().value("id") == "openLocation"
+            CHECK(files.size() == 6 && files.at(2).toObject().value("id") == "openLocation"   // + separator, Disconnect (49)
                   && files.at(2).toObject().value("args").toObject().value("path") == "{targetDir}"
                   && files.at(2).toObject().value("locked").toBool());
             const QJsonArray win = menus.value("windowsFiles").toObject().value("items").toArray();
@@ -6904,10 +7424,10 @@ int main(int argc, char** argv)
             QJsonObject v40 = QJsonDocument::fromJson(R"({"configVersion":40,"toolbars":[],"contextMenus":{
                 "files":{"items":[{"command":"item.open"},{"id":"openLocation","command":"nav.goto","label":"Mine"}]},
                 "windowsFiles":{"position":"top","items":[]}}})").object();
-            CHECK(ToolbarBuilder::migrateConfig(v40) && v40.value("configVersion").toInt() == 47);
+            CHECK(ToolbarBuilder::migrateConfig(v40) && v40.value("configVersion").toInt() == 49);
             const QJsonObject menus = v40.value("contextMenus").toObject();
             const QJsonArray files = menus.value("files").toObject().value("items").toArray();
-            CHECK(files.size() == 2 && files.at(1).toObject().value("locked").toBool() && files.at(1).toObject().value("label") == "Mine");
+            CHECK(files.size() == 4 && files.at(1).toObject().value("locked").toBool() && files.at(1).toObject().value("label") == "Mine");   // + separator, Disconnect (49)
             const QJsonArray win = menus.value("windowsFiles").toObject().value("items").toArray();
             CHECK(win.size() == 1 && win.at(0).toObject().value("id") == "openLocation" && win.at(0).toObject().value("locked").toBool());
         }
@@ -6915,7 +7435,7 @@ int main(int argc, char** argv)
             const QByteArray v37json = R"({"configVersion":37,"toolbars":[{"id":"menus","items":[{"type":"menu","label":"File","items":[
                 {"command":"window.new","shortcut":"Ctrl+N"},{"command":"file.newFolder","shortcut":"F7"}]}]}],"hotkeys":[]})";
             QJsonObject v37 = QJsonDocument::fromJson(v37json).object();
-            CHECK(ToolbarBuilder::migrateConfig(v37) && v37.value("configVersion").toInt() == 47);
+            CHECK(ToolbarBuilder::migrateConfig(v37) && v37.value("configVersion").toInt() == 49);
             CHECK(ToolbarBuilder::commandShortcut(v37, "window.new") == "Ctrl+Shift+N");
             CHECK(ToolbarBuilder::commandShortcut(v37, "file.newFolder") == "Ctrl+N");
             const QJsonArray hk = v37.value("hotkeys").toArray();
@@ -7482,6 +8002,24 @@ int main(int argc, char** argv)
         FileView::setRowColors(true, QString());   // automatic: a faint shade, not the background itself
         const QColor autoColor = FileView::rowColor(QApplication::palette(v));
         CHECK(rowPixel(1).rgba() == autoColor.rgba() && autoColor != base && qAbs(autoColor.lightness() - base.lightness()) < 30);
+        // an own colour that suits only the other mode gives way to the automatic one (light stripes under
+        // light text); one that suits the palette, or a strong colour in between, stays
+        {
+            QPalette dark = QApplication::palette(v);
+            dark.setColor(QPalette::Base, QColor("#1e1e1e"));
+            dark.setColor(QPalette::Text, QColor("#f0f0f0"));
+            QPalette light = dark;
+            light.setColor(QPalette::Base, Qt::white);
+            light.setColor(QPalette::Text, Qt::black);
+            FileView::setRowColors(true, "#f8f8f8");
+            CHECK(FileView::rowColor(light) == QColor("#f8f8f8"));
+            const QColor d = FileView::rowColor(dark);
+            CHECK(d != QColor("#f8f8f8") && d.lightness() < 60);
+            FileView::setRowColors(true, "#2a2d2e");
+            CHECK(FileView::rowColor(dark) == QColor("#2a2d2e") && FileView::rowColor(light) != QColor("#2a2d2e"));
+            FileView::setRowColors(true, "#ff0000");
+            CHECK(FileView::rowColor(dark) == QColor(Qt::red) && FileView::rowColor(light) == QColor(Qt::red));
+        }
         FileView::setRowColors(false, "#ff0000");
         CHECK(!v->alternatingRowColors() && rowPixel(1) == base);
         // a new view gets the setting too

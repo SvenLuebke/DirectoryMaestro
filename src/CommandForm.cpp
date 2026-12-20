@@ -69,7 +69,8 @@ CommandForm::CommandForm(const QString& prefix, QWidget* parent)
                              "(at the start of a line or after a blank, not inside quotes).\n"
                              "A program with its arguments also works: echo.exe {F!}  (on the PATH, or its full path).\n"
                              "Codes for the selection: {f} the first file, {F} all files, {d} {D} folders, {o} {O} both;\n"
-                             "{f!} needs one (else nothing runs), {f?} may be missing.")
+                             "{f!} needs one (else nothing runs), {f?} may be missing;\n"
+                             "{fd!} the same in the destination (the other side), {fs!} in the source.")
                           + u'\n' + CommandCompleter::hint());
     CommandCompleter::attach(m_command);
     m_folder = new QToolButton;
@@ -77,7 +78,14 @@ CommandForm::CommandForm(const QString& prefix, QWidget* parent)
     m_folder->setIcon(Icons::get(QStringLiteral("folder-open")));
     m_folder->setToolTip(tr("Choose a folder: written after the command (Go To when there is none)"));
     m_codes = codesButton(m_command);
-    m_form->addRow(tr("Command"), rowOf({m_command}, {m_codes, m_folder}));
+    // the scripts folder, as the action "Open Scripts Folder...": each *.js file there is a command of its own
+    auto* scripts = new QToolButton;
+    scripts->setObjectName(prefix + QStringLiteral("OpenScripts"));
+    scripts->setIcon(Icons::get(QStringLiteral("system-run")));
+    scripts->setToolTip(tr("Open the scripts folder: each JavaScript file (*.js) there is a command of its own\n"
+                           "(after Settings > Reload Scripts)"));
+    connect(scripts, &QToolButton::clicked, this, [] { CmdRun::SettingsOpenScripts(nullptr, {}); });
+    m_form->addRow(tr("Command"), rowOf({m_command}, {m_codes, m_folder, scripts}));
     m_status = noteLabel(prefix + QStringLiteral("CommandStatus"));
     m_form->addRow(QString(), m_status);
 
@@ -518,10 +526,12 @@ QToolButton* CommandForm::codesButton(QPlainTextEdit* edit, QWidget* parent)
     b->setPopupMode(QToolButton::InstantPopup);
     auto* m = new QMenu(b);
     m->setObjectName("commandCodesMenu");
-    QChar sign;
+    QString group;
     for (const CommandRegistry::SelectionCode& c : CommandRegistry::selectionCodes()) {
-        if (!sign.isNull() && c.code.at(2) != sign) m->addSeparator();   // the required ones, then the optional ones
-        sign = c.code.at(2);
+        // the source's required ones, its optional ones, then the destination's ("!", "?", "d!", "d?")
+        const QString g = c.code.mid(2, c.code.size() - 3);
+        if (!group.isEmpty() && g != group) m->addSeparator();
+        group = g;
         QAction* a = m->addAction(QStringLiteral("%1\t%2").arg(c.code, c.description));
         a->setData(c.code);
         QObject::connect(a, &QAction::triggered, edit, [edit, code = c.code] {

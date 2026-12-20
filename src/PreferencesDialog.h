@@ -112,6 +112,7 @@ private:
     QCheckBox* m_tabsHideSingle = nullptr;
     QCheckBox* m_previewWrap = nullptr;
     QCheckBox* m_previewLineNumbers = nullptr;
+    QSpinBox* m_previewTabWidth = nullptr;
     QCheckBox* m_tabsCloseButtons = nullptr;
     QCheckBox* m_pathButtonsInner = nullptr;
     QCheckBox* m_tabDoubleClose = nullptr;
@@ -142,6 +143,7 @@ private:
     QComboBox* m_selectBy;
     QLineEdit* m_filterKey;
     QCheckBox* m_filterFolders;
+    QCheckBox* m_filterCloseOnAction;
     QCheckBox* m_showHidden;
     QLineEdit* m_title;
     QLabel* m_titlePreview;
@@ -186,6 +188,8 @@ private:
     class QTableWidget* m_aliasTable = nullptr;
     class QSpinBox* m_jobsShown = nullptr;
     class QSpinBox* m_logEntries = nullptr;
+    class QLineEdit* m_copyName = nullptr;   // the name of a copy (Job::copyName)
+    class QLabel* m_copyNamePreview = nullptr;
     QComboBox* m_language = nullptr;
     QComboBox* m_iconTheme = nullptr;
     QLabel* m_iconPreview = nullptr;
@@ -193,6 +197,7 @@ private:
     class QSpinBox* m_buttonRadius = nullptr;
     class QSpinBox* m_tooltipDelay = nullptr;
     class QCheckBox* m_expertMode = nullptr;
+    class QComboBox* m_colorScheme = nullptr;
     bool expertShown() const;           // the expert mode as ticked here (before Apply too)
     void showSwitches();                // path aliases and file types: check boxes or not, after expertShown()
     QList<class QPushButton*> m_buttonSamples;

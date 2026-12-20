@@ -10,6 +10,7 @@
 #include <QLocale>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSet>
 #include <QThreadPool>
 
 JobQueue& JobQueue::instance()
@@ -47,10 +48,12 @@ void JobQueue::enqueue(Job* job)
     connect(job, &Job::finished, this, [this, job] {
         m_running = nullptr;
         // calculated sizes of the folders this job changed are no longer right
+        QSet<QString> parents;   // 4000 files of one folder: that folder once
         for (const QString& s : job->sources()) {
             FolderSize::forgetBelow(s);
-            FolderSize::forgetContaining(Vfs::parentOf(s));
+            parents.insert(Vfs::parentOf(s));
         }
+        for (const QString& p : std::as_const(parents)) FolderSize::forgetContaining(p);
         if (!job->destination().isEmpty()) FolderSize::forgetContaining(job->destination());
         // Edit > Undo: local copies, moves and deletes to the trash can be taken back
         Undo::push(Undo::stepFor(job));

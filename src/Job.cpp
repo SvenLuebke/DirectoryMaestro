@@ -9,9 +9,13 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QMutexLocker>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 
+#include <chrono>
 #include <filesystem>
+#include <thread>
+#include <vector>
 #include <system_error>
 
 // std::filesystem instead of POSIX calls: symlinks, rename and timestamps work the same on Linux and Windows.
@@ -52,22 +56,83 @@ Job::Job(Type type, const QStringList& sources, const QString& destDir, bool toT
         if (!Vfs::isVirtual(s)) s = QDir::cleanPath(s);
 }
 
+/// The job's items in a few words: the name of the only one, else their number ("3 items").
+/// Used by title() and route().
+QString Job::itemsText() const
+{
+    return m_sources.size() == 1 ? Vfs::fileName(m_sources.first()) : tr("%n item(s)", nullptr, m_sources.size());
+}
+
+/// The target folder as shown: native separators for a local one, a remote path as it is.
+QString Job::destText() const
+{
+    return Remote::isRemote(m_dest) ? m_dest : QDir::toNativeSeparators(m_dest);
+}
+
+/// A Delete job that moves to the trash (remote items cannot go there: they are deleted).
+bool Job::trashes() const
+{
+    return m_type == Delete && m_toTrash && !Remote::isRemote(m_sources.value(0));
+}
+
+/// The job in one line, for tooltips and messages. Example: "Copy 3 items → `D:\Backup`", "Trash notes.txt"
 QString Job::title() const
 {
-    const QString first = m_sources.value(0);
-    const QString what = m_sources.size() == 1 ? Vfs::fileName(first)
-                                               : tr("%n item(s)", nullptr, m_sources.size());
-    const QString dest = Remote::isRemote(m_dest) ? m_dest : QDir::toNativeSeparators(m_dest);
-    const bool remoteDelete = m_type == Delete && Remote::isRemote(first);
     switch (m_type) {
-    case Copy:   return tr("Copy %1 \u2192 %2").arg(what, dest);
-    case Move:   return tr("Move %1 \u2192 %2").arg(what, dest);
-    case Delete: return (m_toTrash && !remoteDelete ? tr("Trash %1") : tr("Delete %1")).arg(what);
+    case Copy:   return tr("Copy %1 \u2192 %2").arg(itemsText(), destText());
+    case Move:   return tr("Move %1 \u2192 %2").arg(itemsText(), destText());
+    case Delete: return (trashes() ? tr("Trash %1") : tr("Delete %1")).arg(itemsText());
     }
     return {};
 }
 
+/// What the job does, in one word: the first column of the job queue (JobRow).
+QString Job::verb() const
+{
+    return verb(m_type, trashes());
+}
+
+/// The word for a kind of job: "Copy", "Move", "Trash" (Delete to the trash) or "Delete". Also measured by
+/// JobRow::verbWidth. Example: Job::verb(Job::Delete, true) == "Trash"
+QString Job::verb(Type type, bool trash)
+{
+    switch (type) {
+    case Copy:   return tr("Copy");
+    case Move:   return tr("Move");
+    case Delete: return trash ? tr("Trash") : tr("Delete");
+    }
+    return {};
+}
+
+/// What is worked on now and where it goes: the file being worked on (currentShort), or the job's items when
+/// there is none, then an arrow and the target folder (none for Delete). The job queue's second column (JobRow).
+/// Example: "Photos\\2024\\img.jpg → `D:\Backup`"
+QString Job::route() const
+{
+    const QString now = currentShort();
+    const QString what = now.isEmpty() ? itemsText() : now;
+    return m_type == Delete ? what : what + QStringLiteral(" \u2192 ") + destText();
+}
+
 QString Job::currentFile() const { QMutexLocker l(&m_mutex); return m_current; }
+
+/// The file being worked on, without what title() says already: its path below the folder the job's items are
+/// in (a copied folder "Photos": `Photos\2024\img.jpg`), and empty while it is the job's only item (its name is
+/// in the title). Shown beside the title in the job queue (JobRow).
+/// Example: copying `C:\a\Photos`, now at `C:\a\Photos\2024\img.jpg`: `Photos\2024\img.jpg`
+QString Job::currentShort() const
+{
+    const QString cur = currentFile();
+    if (cur.isEmpty() || (m_sources.size() == 1 && cur == m_sources.first())) return {};
+    for (const QString& src : m_sources) {   // below one of the items: from that item's name on
+        const QString parent = Vfs::parentOf(src);
+        if (cur == src || (cur.startsWith(src) && (cur.at(src.size()) == u'/' || cur.at(src.size()) == u'\\'))) {
+            const QString rel = cur.mid(parent.size()).remove(0, parent.endsWith(u'/') || parent.endsWith(u'\\') ? 0 : 1);
+            return Remote::isRemote(cur) ? rel : QDir::toNativeSeparators(rel);
+        }
+    }
+    return Remote::isRemote(cur) ? Vfs::fileName(cur) : QFileInfo(cur).fileName();
+}
 QStringList Job::errors() const { QMutexLocker l(&m_mutex); return m_errors; }
 
 qint64 Job::fileDone() const
@@ -118,19 +183,6 @@ static bool removeLeaf(const QString& p)
     return fs::remove(toFs(p), ec) && !ec;
 }
 
-static QString uniqueName(const QString& path)
-{
-    const QFileInfo fi(path);
-    const QString dir = fi.absolutePath();
-    const QString base = fi.completeBaseName();
-    const QString suffix = fi.suffix().isEmpty() ? QString() : '.' + fi.suffix();
-    for (int n = 1;; ++n) {
-        const QString tag = n == 1 ? QStringLiteral(" (copy)") : QStringLiteral(" (copy %1)").arg(n);
-        const QString cand = dir + '/' + base + tag + suffix;
-        if (!lexists(cand)) return cand;
-    }
-}
-
 static void copyTimes(const QString& from, const QString& to)
 {
     std::error_code ec;
@@ -154,17 +206,28 @@ qint64 Job::entrySize(const QString& path) const
     return sum;
 }
 
+/// How many entries deleting `path` removes: itself and everything below it (collectTree). The total of a
+/// Delete job.
 qint64 Job::entryCount(const QString& path) const
 {
-    qint64 n = 1;
-    if (QFileInfo(path).isDir() && !isSymlink(path)) {
-        const auto list = QDir(path).entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
-        for (const QFileInfo& e : list) {
-            if (m_cancel) break;
-            n += entryCount(e.absoluteFilePath());
-        }
+    QStringList leaves, folders;
+    collectTree(path, &leaves, &folders);
+    return leaves.size() + folders.size();
+}
+
+/// Everything deleting `path` removes, in an order it can be removed in: *leaves gets the files and links
+/// (a link to a folder is removed itself, never followed), *folders the folders, each after the folders
+/// inside it, `path` itself last. A file or link `path` is the one leaf. Stops early when the job is cancelled.
+/// Used by entryCount and removeTree, so the count and the deletion follow the same rule.
+void Job::collectTree(const QString& path, QStringList* leaves, QStringList* folders) const
+{
+    if (!QFileInfo(path).isDir() || isSymlink(path)) { leaves->append(path); return; }
+    const auto list = QDir(path).entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
+    for (const QFileInfo& e : list) {
+        if (m_cancel) break;
+        collectTree(e.absoluteFilePath(), leaves, folders);
     }
-    return n;
+    folders->append(path);
 }
 
 // ---------------------------------------------------------------- conflicts
@@ -179,6 +242,59 @@ static std::atomic<bool> s_trashOverwritten{false};
 void Job::setTrashOverwritten(bool on) { s_trashOverwritten = on; }
 bool Job::trashOverwritten() { return s_trashOverwritten; }
 
+/// The built-in pattern for the name of a copy: "Report (copy).txt", then "Report (copy 2).txt", ...
+/// See copyName for what the pattern may hold.
+QString Job::defaultCopyPattern() { return QStringLiteral("{name} (copy[ {n}])"); }
+
+/// A copy-name pattern made safe to use: trimmed, without characters a file name cannot hold
+/// (slash, backslash, colon, asterisk, question mark, double quote, angle brackets, bar). Without `{name}`
+/// it is the built-in pattern; without `{n}` it gets `[ ({n})]`, so that every further copy still gets a
+/// name of its own. Used by setCopyPattern and the Preferences.
+/// Example: normalizeCopyPattern("Copy of {name}") == "Copy of {name}[ ({n})]"
+QString Job::normalizeCopyPattern(const QString& pattern)
+{
+    static const QRegularExpression bad(QStringLiteral("[/\\\\:*?\"<>|]"));
+    QString p = pattern;
+    p.remove(bad);
+    p = p.trimmed();
+    if (!p.contains(QLatin1String("{name}"))) return defaultCopyPattern();
+    if (!p.contains(QLatin1String("{n}"))) p += QStringLiteral("[ ({n})]");
+    return p;
+}
+
+static QMutex s_copyPatternMutex;
+static QString s_copyPattern;   // "" = the built-in one (guarded by s_copyPatternMutex: jobs read it)
+
+/// Sets the pattern every job names its copies with (DisplayConfig::applyGlobal, from
+/// Preferences > Jobs and Log). "" or a pattern without `{name}` means the built-in one.
+void Job::setCopyPattern(const QString& pattern)
+{
+    QMutexLocker l(&s_copyPatternMutex);
+    s_copyPattern = normalizeCopyPattern(pattern);
+}
+
+/// The pattern in use (normalized); thread-safe.
+QString Job::copyPattern()
+{
+    QMutexLocker l(&s_copyPatternMutex);
+    return s_copyPattern.isEmpty() ? defaultCopyPattern() : s_copyPattern;
+}
+
+/// The n-th candidate name (n from 1) for a copy of `name`. In the pattern, `{name}` is the name without
+/// its extension (a folder keeps its whole name), `{n}` the number, and a part in `[...]` is left out for
+/// the first copy. A file's extension comes last, after the pattern. Used by uniqueAny and the Preferences.
+/// Example: copyName("{name} - Copy[ ({n})]", "a.txt", false, 2) == "a - Copy (2).txt"
+QString Job::copyName(const QString& pattern, const QString& name, bool isDir, int n)
+{
+    static const QRegularExpression optional(QStringLiteral("\\[([^\\]]*)\\]"));
+    const int dot = isDir ? -1 : name.lastIndexOf('.');
+    QString out = normalizeCopyPattern(pattern);
+    out.replace(optional, n > 1 ? QStringLiteral("\\1") : QString());
+    out.replace(QLatin1String("{n}"), QString::number(n));   // before {name}: a name may hold "{n}"
+    out.replace(QLatin1String("{name}"), dot > 0 ? name.left(dot) : name);
+    return out + (dot > 0 ? name.mid(dot) : QString());
+}
+
 Job::Act Job::decideConflict(const QString& src, QString& dst)
 {
     const bool remote = Remote::isRemote(src) || Remote::isRemote(dst);
@@ -191,11 +307,11 @@ Job::Act Job::decideConflict(const QString& src, QString& dst)
 
     // Copying something onto itself (same folder): silently keep both.
     if (remote ? src == dst : Platform::pathsEqual(QFileInfo(src).absoluteFilePath(), QFileInfo(dst).absoluteFilePath())) {
-        dst = remote ? uniqueAny(dst) : uniqueName(dst);
+        dst = uniqueAny(dst);
         return Act::Proceed;
     }
 
-    const Act a = resolveConflict(src, dst, remote);
+    const Act a = resolveConflict(src, dst);
     // Undo: a file about to be overwritten goes to the trash first (Preferences > Undo), from where
     // Undo brings it back. Folders are merged, not replaced: their files come here one by one.
     if (a == Act::Proceed && dst == wanted && !remote && s_trashOverwritten && !Archive::isInside(dst)) {
@@ -211,7 +327,7 @@ Job::Act Job::decideConflict(const QString& src, QString& dst)
     return a;
 }
 
-Job::Act Job::resolveConflict(const QString& src, QString& dst, bool remote)
+Job::Act Job::resolveConflict(const QString& src, QString& dst)
 {
     int decision = m_sticky;
     if (decision < 0) decision = m_resolver ? m_resolver(src, dst) : Skip;
@@ -221,7 +337,7 @@ Job::Act Job::resolveConflict(const QString& src, QString& dst, bool remote)
     case SkipAll:      m_sticky = Skip; return Act::Skip;
     case Skip:         return Act::Skip;
     case KeepBothAll:  m_sticky = KeepBoth; [[fallthrough]];
-    case KeepBoth:     dst = remote ? uniqueAny(dst) : uniqueName(dst); return Act::Proceed;
+    case KeepBoth:     dst = uniqueAny(dst); return Act::Proceed;
     case OverwriteNewerAll: m_sticky = OverwriteNewer; [[fallthrough]];
     case OverwriteNewer: {
         const QDateTime s = modifiedOf(src), d = modifiedOf(dst);
@@ -330,9 +446,13 @@ Job::Res Job::copyFile(const QString& src, QString dst)
     return Res::Ok;
 }
 
-Job::Res Job::copyDir(const QString& src, const QString& dst)
+Job::Res Job::copyDir(const QString& src, QString dst)
 {
     const QFileInfo si(src);
+    // copied into the folder it is in: a copy with a new name (decideConflict), like a file
+    if (Platform::pathsEqual(si.absoluteFilePath(), QFileInfo(dst).absoluteFilePath())
+        && decideConflict(src, dst) != Act::Proceed)
+        return Res::Partial;
     if (Platform::pathsEqual(si.absoluteFilePath(), QFileInfo(dst).absoluteFilePath())
         || Platform::isInside(QFileInfo(dst).absoluteFilePath(), si.absoluteFilePath())) {
         fail(src, tr("cannot copy a folder into itself"));
@@ -417,22 +537,58 @@ Job::Res Job::moveEntry(const QString& src, const QString& dst)
 
 // ---------------------------------------------------------------- delete
 
+/// Deletes `path` for good, with everything below it (collectTree). Windows has no call that removes a
+/// folder with its contents: every file is deleted on its own, and a file system filter (a virus scanner)
+/// can make each one take milliseconds. Several threads delete the files at once, which overlaps those
+/// waits (measured: 723 files in 0.8 s instead of 4.7 s); the folders follow, inner ones first. This thread
+/// reports the progress and the errors. Returns whether everything was removed.
 bool Job::removeTree(const QString& path)
 {
     if (m_cancel) return false;
     setCurrent(path);
-    bool ok = true;
-    if (QFileInfo(path).isDir() && !isSymlink(path)) {
-        const auto list = QDir(path).entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
-        for (const QFileInfo& e : list)
-            ok = removeTree(e.absoluteFilePath()) && ok;
-        if (m_cancel) return false;
-        if (!QDir().rmdir(path)) { fail(path, tr("could not remove folder")); ok = false; }
-    } else if (!removeLeaf(path)) {
-        fail(path, tr("could not delete"));
-        ok = false;
+    QStringList leaves, folders;
+    collectTree(path, &leaves, &folders);
+    if (m_cancel) return false;
+
+    std::atomic<qsizetype> next{0};
+    std::atomic<qint64> removed{0};
+    QStringList failed;   // guarded by failMutex
+    QMutex failMutex;
+    auto work = [&] {
+        for (qsizetype i; !m_cancel && (i = next++) < leaves.size();) {
+            if (!removeLeaf(leaves.at(i))) { QMutexLocker l(&failMutex); failed << leaves.at(i); }
+            ++removed;
+        }
+    };
+    const int helpers = leaves.size() < 16 ? 0 : 8;   // 8 at once (more were not faster); this one reports
+    std::vector<std::thread> pool;
+    for (int i = 0; i < helpers; ++i) pool.emplace_back(work);
+    if (helpers == 0) work();
+    else {
+        qint64 reported = 0;
+        while (removed < leaves.size() && !m_cancel) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            const qint64 now = removed;
+            addDone(now - reported);
+            reported = now;
+            if (now < leaves.size()) setCurrent(leaves.at(now));
+        }
+        for (std::thread& t : pool) t.join();
+        removed -= reported;   // what is not reported yet
     }
-    addDone(1);
+    addDone(removed);
+    for (const QString& f : std::as_const(failed)) fail(f, tr("could not delete"));
+    if (m_cancel) return false;
+
+    bool ok = failed.isEmpty();
+    for (const QString& d : std::as_const(folders)) {
+        if (m_cancel) return false;
+        if (!QDir().rmdir(d)) {
+            if (failed.isEmpty() || QDir(d).isEmpty()) fail(d, tr("could not remove folder"));   // not just left over
+            ok = false;
+        }
+        addDone(1);
+    }
     return ok;
 }
 
@@ -731,18 +887,19 @@ bool Job::makeDir(const QString& p, QString* err)
     return false;
 }
 
+/// A free name next to `path` (local or sftp://) for a copy that cannot keep its name: the first
+/// copyName candidate of the pattern in use (Preferences > Jobs and Log) that is not taken.
+/// Used by decideConflict (into its own folder) and resolveConflict ("Keep both").
 QString Job::uniqueAny(const QString& path)
 {
     const bool remote = Remote::isRemote(path);
     const QString dir = remote ? Remote::parentOf(path) : QFileInfo(path).absolutePath();
     const QString name = remote ? Remote::fileName(path) : QFileInfo(path).fileName();
-    const int dot = name.lastIndexOf('.');
-    const QString base = dot > 0 ? name.left(dot) : name;
-    const QString suffix = dot > 0 ? name.mid(dot) : QString();
+    const bool isDir = remote ? node(path).isDir : QFileInfo(path).isDir();
+    const QString pattern = copyPattern();
     for (int n = 1;; ++n) {
-        const QString tag = n == 1 ? QStringLiteral(" (copy)") : QStringLiteral(" (copy %1)").arg(n);
-        const QString cand = childOf(dir, base + tag + suffix);
-        if (!node(cand).exists) return cand;
+        const QString cand = childOf(dir, copyName(pattern, name, isDir, n));
+        if (remote ? !node(cand).exists : !lexists(cand)) return cand;
     }
 }
 
@@ -777,7 +934,7 @@ qint64 Job::rCount(const QString& path, int depth)
     return n;
 }
 
-Job::Res Job::rCopyEntry(const QString& src, const QString& dst, int depth)
+Job::Res Job::rCopyEntry(const QString& src, QString dst, int depth)
 {
     if (m_cancel) return Res::Cancelled;
     setCurrent(src);
@@ -788,6 +945,8 @@ Job::Res Job::rCopyEntry(const QString& src, const QString& dst, int depth)
 
     const bool sameSide = Remote::isRemote(src) == Remote::isRemote(dst)
                           && (!Remote::isRemote(src) || Remote::sameServer(src, dst));
+    // copied into the folder it is in: a copy with a new name (decideConflict), like a file
+    if (sameSide && dst == src && decideConflict(src, dst) != Act::Proceed) return Res::Partial;
     if (sameSide && (dst == src || dst.startsWith(src + '/'))) {
         fail(src, tr("cannot copy a folder into itself"));
         return Res::Partial;

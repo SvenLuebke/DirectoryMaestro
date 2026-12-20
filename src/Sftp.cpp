@@ -151,6 +151,9 @@ std::shared_ptr<Prompter> prompter()
 }
 /// Forgets every password and passphrase typed in (they are kept in memory only, until Directory Maestro quits).
 void forgetPasswords() { QMutexLocker l(&g_mutex); g_passwords.clear(); }
+/// Forgets the password typed in for loc's server (user, host and port), so the next login asks again. Used by
+/// the Disconnect action (CmdRun::NavDisconnect).
+void forgetPassword(const Location& loc) { QMutexLocker l(&g_mutex); g_passwords.remove(loc.key()); }
 /// Tests: the known_hosts file to check host keys against ("" = ~/.ssh/known_hosts).
 void setKnownHostsFile(const QString& f) { QMutexLocker l(&g_mutex); g_knownHosts = f; }
 /// Tests: the ssh config file to read ("" = ~/.ssh/config; "-" = none).
@@ -167,6 +170,7 @@ void setSshConfigFile(const QString& f) { QMutexLocker l(&g_mutex); g_sshConfig 
 #include <libssh/sftp.h>
 
 #include <fcntl.h>
+#include <atomic>
 #include <mutex>
 
 namespace Remote {
@@ -293,6 +297,54 @@ static QString fingerprintOf(ssh_session s)
 }
 
 static std::once_flag g_initOnce;
+/// Set once a key exchange with ML-KEM failed in this process: the OpenSSL that libssh found at run time
+/// cannot make ML-KEM keys (on Windows another program's older libcrypto-3-x64.dll on PATH, e.g. OpenSSL 3.2).
+static std::atomic<bool> g_noMlKem{false};
+/// The key exchanges that need ML-KEM from OpenSSL; libssh 0.12 offers them first.
+static const char kMlKemKex[] = "mlkem768x25519-sha256,mlkem768nistp256-sha256,mlkem1024nistp384-sha384";
+
+/// A new libssh session for loc with all of our options: ssh config, user, port, timeout, known_hosts, the
+/// auth callback; without the ML-KEM key exchanges when g_noMlKem is set. Not connected yet; null when
+/// out of memory. Used by Connection::connectTo, for the first attempt and for the retry without ML-KEM.
+static ssh_session newSession(const Location& loc, ssh_callbacks_struct* callbacks)
+{
+    ssh_session s = ssh_new();
+    if (!s) return nullptr;
+    QString knownHosts, sshConfig;
+    {
+        QMutexLocker l(&g_mutex);
+        knownHosts = g_knownHosts;
+        sshConfig = g_sshConfig;
+    }
+    const QByteArray host = loc.host.toUtf8();
+    ssh_options_set(s, SSH_OPTIONS_HOST, host.constData());
+    // ~/.ssh/config (Host aliases, User, Port, IdentityFile, ...) is read before our own values win.
+    if (sshConfig == QLatin1String("-")) {
+        bool no = false;
+        ssh_options_set(s, SSH_OPTIONS_PROCESS_CONFIG, &no);
+    } else if (!sshConfig.isEmpty()) {
+        bool no = false;
+        ssh_options_set(s, SSH_OPTIONS_PROCESS_CONFIG, &no);
+        ssh_options_parse_config(s, sshConfig.toUtf8().constData());
+    } else {
+        ssh_options_parse_config(s, nullptr);
+        bool no = false;   // already done; ssh_connect would read it again
+        ssh_options_set(s, SSH_OPTIONS_PROCESS_CONFIG, &no);
+    }
+    if (!loc.user.isEmpty()) ssh_options_set(s, SSH_OPTIONS_USER, loc.user.toUtf8().constData());
+    if (loc.port > 0) { unsigned int p = unsigned(loc.port); ssh_options_set(s, SSH_OPTIONS_PORT, &p); }
+    long timeout = 15;
+    ssh_options_set(s, SSH_OPTIONS_TIMEOUT, &timeout);
+    if (!knownHosts.isEmpty()) ssh_options_set(s, SSH_OPTIONS_KNOWNHOSTS, knownHosts.toUtf8().constData());
+    if (g_noMlKem) {
+        // "-list": libssh's default key exchanges without these
+        const QByteArray without = QByteArray("-") + kMlKemKex;
+        ssh_options_set(s, SSH_OPTIONS_KEY_EXCHANGE, without.constData());
+    }
+    ssh_callbacks_init(callbacks);
+    ssh_set_callbacks(s, callbacks);
+    return s;
+}
 
 /// Connects to loc's server and logs in: ssh config, host key check (an unknown one is confirmed by the
 /// person, a changed one refused), then the bookmark's key file, agent and keys, password, keyboard-interactive;
@@ -305,41 +357,23 @@ bool Connection::connectTo(const Location& loc, QString* err)
     d->prompter = prompter();
     auto failWith = [&](const QString& m) { d->lastError = m; if (err) *err = m; return false; };
 
-    d->ssh = ssh_new();
-    if (!d->ssh) return failWith(QCoreApplication::translate("Sftp", "out of memory"));
-    QString knownHosts, sshConfig;
-    {
-        QMutexLocker l(&g_mutex);
-        knownHosts = g_knownHosts;
-        sshConfig = g_sshConfig;
-    }
-    const QByteArray host = loc.host.toUtf8();
-    ssh_options_set(d->ssh, SSH_OPTIONS_HOST, host.constData());
-    // ~/.ssh/config (Host aliases, User, Port, IdentityFile, ...) is read before our own values win.
-    if (sshConfig == QLatin1String("-")) {
-        bool no = false;
-        ssh_options_set(d->ssh, SSH_OPTIONS_PROCESS_CONFIG, &no);
-    } else if (!sshConfig.isEmpty()) {
-        bool no = false;
-        ssh_options_set(d->ssh, SSH_OPTIONS_PROCESS_CONFIG, &no);
-        ssh_options_parse_config(d->ssh, sshConfig.toUtf8().constData());
-    } else {
-        ssh_options_parse_config(d->ssh, nullptr);
-        bool no = false;   // already done; ssh_connect would read it again
-        ssh_options_set(d->ssh, SSH_OPTIONS_PROCESS_CONFIG, &no);
-    }
-    if (!loc.user.isEmpty()) ssh_options_set(d->ssh, SSH_OPTIONS_USER, loc.user.toUtf8().constData());
-    if (loc.port > 0) { unsigned int p = unsigned(loc.port); ssh_options_set(d->ssh, SSH_OPTIONS_PORT, &p); }
-    long timeout = 15;
-    ssh_options_set(d->ssh, SSH_OPTIONS_TIMEOUT, &timeout);
-    if (!knownHosts.isEmpty()) ssh_options_set(d->ssh, SSH_OPTIONS_KNOWNHOSTS, knownHosts.toUtf8().constData());
-
     d->callbacks.userdata = d.get();
     d->callbacks.auth_function = authCallback;
-    ssh_callbacks_init(&d->callbacks);
-    ssh_set_callbacks(d->ssh, &d->callbacks);
-
-    if (ssh_connect(d->ssh) != SSH_OK)
+    d->ssh = newSession(loc, &d->callbacks);
+    if (!d->ssh) return failWith(QCoreApplication::translate("Sftp", "out of memory"));
+    int cr = ssh_connect(d->ssh);
+    if (cr != SSH_OK && !g_noMlKem && dec(ssh_get_error(d->ssh)).contains(QLatin1String("ML-KEM"))) {
+        // The OpenSSL found at run time cannot do ML-KEM: once more without it (and so from now on).
+        g_noMlKem = true;
+        Messages::add(QCoreApplication::translate("Sftp", "The OpenSSL library in use cannot do the ML-KEM key exchange "
+                                                          "(OpenSSL older than 3.5); other key exchanges are used instead."),
+                      Messages::Level::Warning);
+        ssh_free(d->ssh);
+        d->ssh = newSession(loc, &d->callbacks);
+        if (!d->ssh) return failWith(QCoreApplication::translate("Sftp", "out of memory"));
+        cr = ssh_connect(d->ssh);
+    }
+    if (cr != SSH_OK)
         return failWith(QCoreApplication::translate("Sftp", "Cannot connect to %1: %2").arg(loc.display(), dec(ssh_get_error(d->ssh))));
 
     // ---- is it really that server?
@@ -515,12 +549,16 @@ std::shared_ptr<Connection> Connection::shared(const Location& loc, QString* err
     return c;
 }
 
-/// The shared connection if one is open already (never connects or asks), else nullptr: path completion.
+/// The shared connection if one is open already, else nullptr. Never connects or asks, and does not wait while
+/// another connection is being made (that may be waiting for a password): nullptr then. For the GUI thread:
+/// path completion, and the "connected" condition of the right-click menus (Disconnect).
 std::shared_ptr<Connection> Connection::existing(const Location& loc)
 {
-    QMutexLocker l(&g_poolMutex);
+    if (!g_poolMutex.tryLock()) return nullptr;
     auto it = pool().find(loc.key());
-    return (it != pool().end() && (*it)->isAlive()) ? *it : nullptr;
+    std::shared_ptr<Connection> c = it != pool().end() ? *it : nullptr;
+    g_poolMutex.unlock();
+    return c && c->isAlive() ? c : nullptr;
 }
 
 /// Forgets the shared connection to loc's server (after a broken connection): the next shared() reconnects.

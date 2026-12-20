@@ -12,6 +12,7 @@
 #include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QUuid>
 #include <algorithm>
 #include <cstring>
 #include <cwchar>
@@ -1355,12 +1356,18 @@ QString handlerFor(const QString& archivePath)
 bool isBrowsable(const QString& filePath) { return !handlerFor(filePath).isEmpty(); }
 
 /// Splits path = archive file [+ "/" + folder inside] into its two parts (either pointer may be null).
-/// False for ordinary paths, sftp:// URLs, and when no library reads the file. Checks the disk.
+/// False for ordinary paths, sftp:// URLs, and when no library reads the file. Checks the disk, but only when
+/// a part of the path has an archive's extension (isBrowsable): ordinary paths, also ones that are gone, are
+/// answered from the name alone (Vfs::isVirtual asks this for every path; 4000 deleted files cost 0.6 s).
 /// Example: split("C:/a/b.zip/docs", &a, &i) -> a == "C:/a/b.zip", i == "docs"
 bool split(const QString& path, QString* archive, QString* inner)
 {
     if (path.isEmpty() || Remote::isRemote(path)) return false;
     QString p = QDir::cleanPath(QDir::fromNativeSeparators(path));
+    bool named = false;   // the archive file found below is one of these parts
+    for (const QString& part : p.split(u'/', Qt::SkipEmptyParts))
+        if (isBrowsable(part)) { named = true; break; }
+    if (!named) return false;
     QString rest;
     // Walk up until something exists: that must be an archive file for this to be "inside".
     for (int guard = 0; guard < 256; ++guard) {
@@ -1497,6 +1504,61 @@ QStringList extract(const QString& archive, const QHash<int, QString>& targets, 
     if (real.isEmpty()) return {};
     return idx->library == QLatin1String("unrar") ? UnRar::extract(archive, real, progress)
                                                    : SevenZip::extract(*idx, archive, real, progress);
+}
+
+/// Where items unpacked for other programs go: `<temp>/dirmaestro-archives`, one folder per unpack.
+QString tempRoot()
+{
+    return QDir::tempPath() + QStringLiteral("/dirmaestro-archives");
+}
+
+/// Unpacks items inside archives (files, or folders with everything below them) into a new folder under
+/// tempRoot(), for programs that need real files: a program run on a selection, a drag to Explorer, a file
+/// opened from an archive. Folders there older than a day are removed first. Expects paths inside archives
+/// (Archive::isInside); returns the local copies in the same order, "" for one that failed (its message is
+/// added to *errors). The new folder goes to *folder. Blocks until done: call it from a worker thread when
+/// the items may be large. Two items with the same name (find results) get numbered subfolders.
+/// Example: unpack({"C:/a.zip/docs/x.txt"}, &dir, &errors) == {dir + "/x.txt"}
+QStringList unpack(const QStringList& paths, QString* folder, QStringList* errors)
+{
+    const QDateTime limit = QDateTime::currentDateTime().addDays(-1);
+    for (const QFileInfo& fi : QDir(tempRoot()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
+        if (fi.lastModified() < limit) QDir(fi.absoluteFilePath()).removeRecursively();
+    const QString dir = tempRoot() + '/' + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    if (folder) *folder = dir;
+    QStringList out;
+    if (!QDir().mkpath(dir)) {
+        if (errors) *errors << QCoreApplication::translate("Archive", "Cannot create %1").arg(QDir::toNativeSeparators(dir));
+        for (int i = 0; i < paths.size(); ++i) out << QString();
+        return out;
+    }
+    QSet<QString> taken;   // names used in dir
+    for (const QString& p : paths) {
+        out << QString();
+        QString archive, inner, err;
+        QList<Item> list;
+        if (!split(p, &archive, &inner) || inner.isEmpty()) {
+            if (errors) *errors << QCoreApplication::translate("Archive", "Not inside an archive: %1").arg(QDir::toNativeSeparators(p));
+            continue;
+        }
+        if (!items(archive, inner, &list, &err)) { if (errors) *errors << err; continue; }
+        while (inner.endsWith('/')) inner.chop(1);
+        while (inner.startsWith('/')) inner.remove(0, 1);
+        const QString name = Vfs::fileName(p);
+        QString top = dir + '/' + name;
+        for (int n = 2; taken.contains(top); ++n) top = dir + '/' + QString::number(n) + '/' + name;
+        taken.insert(top);
+        QHash<int, QString> targets;
+        for (const Item& it : std::as_const(list)) {
+            const QString target = top + it.path.mid(inner.size());
+            if (it.isDir) QDir().mkpath(target);
+            else if (it.index >= 0) targets.insert(it.index, target);
+        }
+        const QStringList failed = targets.isEmpty() ? QStringList() : extract(archive, targets, {});
+        if (errors) *errors += failed;
+        if (QFileInfo::exists(top)) out.last() = top;
+    }
+    return out;
 }
 
 /// The archive changed on disk: its cached contents are dropped, it is read again next time.

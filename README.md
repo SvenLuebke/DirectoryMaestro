@@ -60,7 +60,7 @@
 | 🌐 **Remote folders** | SFTP over SSH, with bookmarks and passwords kept in the system credential store |
 | 🔍 **Find files** | Name and content search with wildcards or regular expressions; the results open in a tab |
 | 👁️ **Preview pane** | Pictures, text with syntax highlighting, hex dump, and in-place text editing |
-| 📜 **Scripting** | JavaScript commands (QJSEngine) with a `window` API and console output |
+| 📜 **Scripting** | JavaScript commands (QJSEngine) with a `window` API and console output ([overview](docs/Scripting.md)) |
 | ↩️ **Undo** | Rename, new folder, copy, move and delete to trash can be undone |
 | 🗂️ **Layouts & settings sets** | Save complete window layouts and switch between named settings sets |
 | 🌍 **Translations** | Every text can be translated; German is included |
@@ -166,7 +166,8 @@ Then add the toolchain file to the first `cmake` line:
 -DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake
 ```
 
-Copy `ssh.dll` and its crypto DLLs next to `DirectoryMaestro.exe`.
+Copy `ssh.dll` and its crypto DLLs next to `DirectoryMaestro.exe`. Include `libcrypto-3-x64.dll` (OpenSSL 3.5 or newer):
+without it Windows may load an older one from another program on PATH, which cannot do the ML-KEM key exchange.
 CMake prints either `remote folders (SFTP) enabled` or `building without remote folders`. The build works in both cases.
 
 ### Archives as folders

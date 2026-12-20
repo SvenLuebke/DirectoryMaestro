@@ -67,6 +67,7 @@ void setPrompter(std::shared_ptr<Prompter> p);
 std::shared_ptr<Prompter> prompter();
 void setDefaultPrompterFactory(std::function<std::shared_ptr<Prompter>()> f);
 void forgetPasswords();
+void forgetPassword(const Location& loc);
 
 /// Login details for one server, from a bookmark (SftpUi.cpp; the secrets come from the system's
 /// credential store). Asked for on the connecting worker thread.

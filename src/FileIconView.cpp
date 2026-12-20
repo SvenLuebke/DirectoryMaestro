@@ -457,7 +457,8 @@ void FileIconView::dropEvent(QDropEvent* e)
     const QStringList src = FileView::localPaths(e->mimeData());
     QModelIndex hit;
     const QString target = src.isEmpty() ? QString() : dropTarget(e->position().toPoint(), src, &hit);
-    if (const Qt::DropAction a = FileView::dropped(e, src, target); a != Qt::IgnoreAction) emit filesDropped(src, target, a);
+    bool ask = false;
+    if (const Qt::DropAction a = FileView::dropped(e, src, target, &ask); a != Qt::IgnoreAction) emit filesDropped(src, target, a, ask);
     stopDragScroll();
     FileView::dragEnded(m_hit, viewport());
     stopAutoScroll();

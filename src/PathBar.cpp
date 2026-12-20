@@ -3,9 +3,12 @@
 #include "Archive.h"
 #include "Async.h"
 #include "FileModel.h"
+#include "FileView.h"
+#include "DragImage.h"
 #include "Sftp.h"
 
 #include <QDir>
+#include <QDropEvent>
 #include <QDirIterator>
 #include <QHBoxLayout>
 #include <QMenu>
@@ -22,6 +25,7 @@ PathBar::PathBar(QWidget* parent)
 {
     setObjectName("pathBar");
     setCursor(Qt::IBeamCursor);   // the free space turns into the text field
+    setAcceptDrops(true);         // files onto a folder button (the buttons pass drags on to here)
     // The path never sets the pane's minimum width (it would hold the window wide, more or less for every
     // folder): what does not fit goes into the "«" menu, and the last folder's name is shortened.
     setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
@@ -208,6 +212,73 @@ void PathBar::resizeEvent(QResizeEvent* e)
 {
     QFrame::resizeEvent(e);
     fitWidth();
+}
+
+/// The folder button at pos (in the bar), also when the pointer is on its arrow; null on free space, on "«"
+/// and on the history button.
+QToolButton* PathBar::folderAt(const QPoint& pos) const
+{
+    for (const auto& c : m_crumbs)
+        if (!c.first->isHidden() && (c.first->geometry().contains(pos) || c.second->geometry().contains(pos)))
+            return c.first;
+    return nullptr;
+}
+
+/// The folder button a drag is over is shown pressed (folder null: none).
+void PathBar::showDropFolder(QToolButton* folder)
+{
+    if (m_dropFolder == folder) return;
+    if (m_dropFolder) m_dropFolder->setDown(false);
+    m_dropFolder = folder;
+    if (folder) folder->setDown(true);
+}
+
+/// Files dragged onto the bar: taken over a folder button (see dragMoveEvent).
+void PathBar::dragEnterEvent(QDragEnterEvent* e)
+{
+    dragMoveEvent(e);
+}
+
+/// Files dragged over the bar: over a folder button they would go into that folder, with copy or move chosen
+/// as on the file list (FileView::dragMoved: the label at the pointer, Ctrl / Shift); the button shows
+/// pressed. Elsewhere on the bar nothing can be dropped.
+void PathBar::dragMoveEvent(QDragMoveEvent* e)
+{
+    const QStringList src = FileView::localPaths(e->mimeData());
+    QToolButton* folder = src.isEmpty() ? nullptr : folderAt(e->position().toPoint());
+    if (!folder) {
+        e->ignore(QRect(e->position().toPoint(), QSize(1, 1)));   // ask again on every move
+        showDropFolder(nullptr);
+        DragImage::hideDropLabel();
+        return;
+    }
+    const bool can = FileView::dragMoved(e, src, folder->property("dirPath").toString(), this) != Qt::IgnoreAction;
+    if (can) e->accept(QRect(e->position().toPoint(), QSize(1, 1)));
+    showDropFolder(can ? folder : nullptr);
+}
+
+/// The drag left the bar: no button pressed, no label.
+void PathBar::dragLeaveEvent(QDragLeaveEvent* e)
+{
+    QFrame::dragLeaveEvent(e);
+    QPersistentModelIndex none;
+    FileView::dragEnded(none, this);
+    showDropFolder(nullptr);
+}
+
+/// Files dropped on a folder button: filesDropped with that folder (the pane runs it as a drop on its list).
+void PathBar::dropEvent(QDropEvent* e)
+{
+    const QStringList src = FileView::localPaths(e->mimeData());
+    QToolButton* folder = src.isEmpty() ? nullptr : folderAt(e->position().toPoint());
+    const QString target = folder ? folder->property("dirPath").toString() : QString();
+    bool ask = false;
+    const Qt::DropAction a = folder ? FileView::dropped(e, src, target, &ask) : Qt::IgnoreAction;
+    if (!folder) e->ignore();
+    QPersistentModelIndex none;
+    FileView::dragEnded(none, this);
+    showDropFolder(nullptr);
+    if (a != Qt::IgnoreAction) emit filesDropped(src, target, a, ask);
 }
 
 void PathBar::mousePressEvent(QMouseEvent* e)

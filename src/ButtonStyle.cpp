@@ -5,6 +5,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QStyleFactory>
+#include <QStyleHints>
 #include <QStyleOptionButton>
 #include <QToolBar>
 
@@ -13,6 +14,8 @@ int g_radius = 0;
 int g_tipDelay = -1;   // -1: as the style has it
 QIcon g_grip;          // null: the style draws the toolbars' handle
 QPointer<RoundButtonStyle> g_style;
+QString g_scheme = QStringLiteral("system");
+QString g_baseStyle;   // the style the program started with ("windowsvista", "windows11", "fusion", ...)
 
 void ensureStyle()
 {
@@ -21,6 +24,27 @@ void ensureStyle()
     QStyle* base = QStyleFactory::create(QApplication::style()->name());
     g_style = new RoundButtonStyle(base);
     QApplication::setStyle(g_style);
+}
+
+/// The style for the palette in use: Windows 10's "windowsvista" draws only light, so a dark palette gets
+/// "fusion" instead, and the style the program started with when it is light again. The proxy (rounded
+/// buttons, tooltip delay, toolbar grip) goes over the new style when one was in use.
+/// Called by setColorScheme and whenever the system's light or dark changes.
+void fitStyle()
+{
+    if (!qApp) return;
+    // the name of the style itself, under the proxy when there is one
+    const auto current = [] { return g_style && g_style->baseStyle() ? g_style->baseStyle()->name() : QApplication::style()->name(); };
+    if (g_baseStyle.isEmpty()) g_baseStyle = current();
+    const QString want = ButtonStyle::isDark() && g_baseStyle.compare(QLatin1String("windowsvista"), Qt::CaseInsensitive) == 0
+                             ? QStringLiteral("fusion") : g_baseStyle;
+    static int lastDark = -1;   // a style made in light keeps some light colours: made again on a change
+    const int dark = ButtonStyle::isDark() ? 1 : 0;
+    if (current().compare(want, Qt::CaseInsensitive) == 0 && (lastDark < 0 || lastDark == dark)) { lastDark = dark; return; }
+    lastDark = dark;
+    const bool proxied = g_style;
+    QApplication::setStyle(want);   // deletes the proxy, if any
+    if (proxied) ensureStyle();
 }
 
 QColor mix(const QColor& a, const QColor& b, qreal t)
@@ -43,6 +67,41 @@ void setRadius(int px)
 }
 
 int radius() { return g_radius; }
+
+/// The choices of setColorScheme, as stored in the configuration (`display.appearance.colorScheme`).
+QStringList colorSchemes() { return {QStringLiteral("system"), QStringLiteral("light"), QStringLiteral("dark")}; }
+
+/// Whether this Qt can set light or dark itself (Qt 6.8 and newer); before that the system decides
+/// and Preferences shows the choice greyed out.
+bool colorSchemeSupported() { return QT_VERSION >= QT_VERSION_CHECK(6, 8, 0); }
+
+/// Light or dark for the whole program: "system" follows the system (also when it changes), "light" and
+/// "dark" hold whatever the system does. Anything else counts as "system". Qt changes the palette, the
+/// title bars and the style's drawing; parts that pick their colours from the palette follow by themselves.
+/// Called by DisplayConfig::applyGlobal. Example: ButtonStyle::setColorScheme("dark")
+void setColorScheme(const QString& scheme)
+{
+    g_scheme = colorSchemes().contains(scheme) ? scheme : QStringLiteral("system");
+    if (!qApp) return;
+    static bool watching = false;
+    if (!watching) {   // the system's own change, and the palette Qt sets after a request
+        QObject::connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, qApp, [] { fitStyle(); });
+        watching = true;
+    }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    QGuiApplication::styleHints()->setColorScheme(g_scheme == QLatin1String("dark")    ? Qt::ColorScheme::Dark
+                                                  : g_scheme == QLatin1String("light") ? Qt::ColorScheme::Light
+                                                                                       : Qt::ColorScheme::Unknown);
+#endif
+    fitStyle();
+}
+
+/// The scheme set by setColorScheme ("system" until then).
+QString colorScheme() { return g_scheme; }
+
+/// Whether the palette in use is dark: its window colour is darker than middle grey. For colours that
+/// cannot come from the palette (a red "not found" field, the code colours of the preview).
+bool isDark() { return QApplication::palette().color(QPalette::Window).lightness() < 128; }
 
 void setToolTipDelay(int ms)
 {

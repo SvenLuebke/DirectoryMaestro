@@ -66,6 +66,7 @@ struct DisplayConfig
     bool selectByName = true;           // true: only a click on the name selects, the rest of the row is empty space
     QString filterKey = "*";          // typed in a file display: opens the filter bar ("" = off)
     bool filterFolders = true;          // the filter bar hides non-matching folders too
+    bool filterCloseOnAction = true;    // a file's or folder's action (double-click, Enter, ...) clears the filter
     // Window title of a window. Codes: {dir} folder path, {name} folder name, {tab} number of the
     // current tab, {tabs} number of tabs, {files} / {folders} entries shown, {dest} destination folder.
     QString windowTitle = QStringLiteral("{dir} \u2013 Directory Maestro");
@@ -113,6 +114,7 @@ struct DisplayConfig
     // Expert mode: the check boxes that switch entries off without deleting them (toolbar, menu and context
     // menu entries, keys, file types, path aliases). Off: no check boxes; entries switched off stay grey.
     bool expertMode = false;
+    QString colorScheme = QStringLiteral("system");   // "system", "light" or "dark" (ButtonStyle::setColorScheme)
     // Windows property columns (ShellProps): read at all, on network drives, for online-only cloud files
     bool propsEnabled = true;
     bool propsNetwork = false;
@@ -135,6 +137,8 @@ struct DisplayConfig
     // Jobs window: how many jobs it lists at most; file action log: how many entries are kept (FileLog.h)
     int jobsShown = 20;
     int logEntries = 1000;
+    // the name of a copy that cannot keep its name, "" = the built-in pattern (Job::copyName)
+    QString copyName;
     QList<int> adminDurations{5, 15, 30, 60};   // Administrator Mode: minutes offered
     int undoSteps = 30;                 // Edit > Undo: file actions kept (0 = no undo)
     bool undoTrashOverwritten = false;  // overwritten files go to the trash first, so Undo brings them back
@@ -156,6 +160,7 @@ struct DisplayConfig
     // Preferences > Windows > Preview: text files in the preview
     bool previewWrap = false;           // long lines wrap at the pane's width
     bool previewLineNumbers = false;    // the line numbers at the left
+    int previewTabWidth = 4;            // a tab is as wide as this many characters (1 to 16)
     // Preferences > File Displays > Dual Pane: the path field of the active (SOURCE) side and of the
     // others; "" = from the system colours (highlight / a tint of it, a gray border)
     QString pathActiveBorder, pathActiveBack, pathInactiveBorder, pathInactiveBack;

@@ -1,5 +1,5 @@
 {
-  "configVersion": 47,
+  "configVersion": 49,
   "toolbars": [
     {
       "file": "toolbar_menus.json",
@@ -51,7 +51,8 @@
     "appearance": {
       "buttonRadius": 6,
       "tooltipDelay": 700,
-      "expertMode": false
+      "expertMode": false,
+      "colorScheme": "system"
     },
     "archives": {
       "handlers": {
@@ -130,6 +131,7 @@
       "kept": 10
     },
     "filterBar": {
+      "closeOnAction": true,
       "filterFolders": true,
       "key": "*"
     },
@@ -138,6 +140,7 @@
       "theme": "Maestro"
     },
     "jobs": {
+      "copyName": "",
       "logEntries": 1000,
       "shown": 20
     },
@@ -248,6 +251,7 @@
     ],
     "preview": {
       "lineNumbers": false,
+      "tabWidth": 4,
       "wrap": false
     },
     "tabs": {

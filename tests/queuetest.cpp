@@ -4,6 +4,7 @@
 #include "../src/Job.h"
 #include "../src/JobQueue.h"
 #include "../src/JobPanel.h"
+#include "../src/ElidedLabel.h"
 #include "../src/FileLog.h"
 #include "../src/FileLogWindow.h"
 #include "../src/Messages.h"
@@ -26,6 +27,8 @@
 #include <QMessageBox>
 #include <QCheckBox>
 #include <QPushButton>
+#include <QToolButton>
+#include <QAction>
 #include <QImage>
 #include "../src/ConflictDialog.h"
 #include <QTemporaryDir>
@@ -238,6 +241,64 @@ int main(int argc, char** argv)
         l2.exec();
         QCoreApplication::processEvents();
         CHECK(panel.rows().size() == 2 && !more->isVisibleTo(&panel));
+        // one row high, whatever the number of rows: the Jobs dock opens small (Window::showJobs)
+        {
+            const QMargins m = panel.layout()->contentsMargins();
+            const int one = panel.rows().first()->sizeHint().height();
+            CHECK(panel.sizeHint().height() == one + m.top() + m.bottom());
+            CHECK(one <= panel.fontMetrics().height() + 6);   // one text line
+            JobPanel empty;   // without rows: one line too
+            CHECK(qAbs(empty.sizeHint().height() - panel.sizeHint().height()) <= 4);
+            // Clear finished takes no room in the panel: an action, shown in the dock's title bar
+            QAction* clear = panel.clearAction();
+            CHECK(clear && clear->objectName() == "clearFinished" && !panel.findChild<QToolButton*>("clearFinished"));
+            bool anyFinished = false;
+            for (JobRow* r : panel.rows()) anyFinished = anyFinished || r->isFinished();
+            CHECK(clear->isEnabled() == anyFinished);
+            CHECK(!empty.clearAction()->isEnabled());   // nothing to clear
+            for (JobRow* r : panel.rows()) {   // Cancel and Details: square icons, no words
+                auto* cancel = r->findChild<QToolButton*>("jobCancel");
+                auto* details = r->findChild<QToolButton*>("jobDetails");
+                CHECK(cancel && details && cancel->text().isEmpty() && !cancel->icon().isNull() && !details->icon().isNull());
+                CHECK(cancel->width() == cancel->height() && cancel->toolTip() == "Cancel");
+            }
+            // the state is written over the job's bar; the line reads: action | what -> where | bars | X
+            CHECK(JobRow::stateText(Job::Running, 17, 0) == "Running 17%" && JobRow::stateText(Job::Done, 100, 0) == "Done");
+            CHECK(JobRow::stateText(Job::Failed, 50, 3) == "3 error(s)");
+            int widest = 0;
+            for (JobRow* r : panel.rows()) {
+                auto* bar = r->findChild<JobBar*>("jobBar");
+                auto* action = r->findChild<QLabel*>("jobAction");
+                CHECK(bar && action && action->text() == r->job()->verb());
+                if (bar && r->job()->state() == Job::Done)   // finished: the whole job alone, full
+                    CHECK(bar->text() == "Done" && bar->topPart() == -1 && bar->bottomPart() == 1000);
+                widest = qMax(widest, r->textWidth());
+            }
+            const int column = panel.rows().first()->findChild<QLabel*>("jobRoute")->maximumWidth();
+            for (JobRow* r : panel.rows())   // one text column for all rows: the longest text so far fits
+                CHECK(r->findChild<QLabel*>("jobRoute")->maximumWidth() == column && column >= widest);
+            CHECK(Job::verb(Job::Delete, true) == "Trash" && Job::verb(Job::Copy, false) == "Copy");
+            {   // two parts, one, or words only
+                JobBar two;
+                two.setParts(250, 600, "Running 60%");
+                CHECK(two.topPart() == 250 && two.bottomPart() == 600 && two.text() == "Running 60%");
+                two.setParts(250, 600, QString());   // the pixels without the words
+                two.resize(120, 18);
+                const QImage both = two.grab().toImage();
+                const QColor topRow = both.pixelColor(10, 5), bottomRow = both.pixelColor(10, 13), right = both.pixelColor(100, 5);
+                CHECK(topRow == bottomRow && topRow != right);   // both filled at the left; nothing at the right of the top
+                CHECK(both.pixelColor(50, 13) == bottomRow && both.pixelColor(50, 5) == right);   // 40 %: only the bottom part
+                two.setParts(-1, -1, "Scanning");
+                CHECK(two.topPart() == -1 && two.bottomPart() == -1);
+            }
+            // a long file name is cut in the middle: its extension stays
+            ElidedLabel file(QString(200, 'x') + ".docx", Qt::ElideMiddle);
+            file.resize(120, 20);
+            file.show();   // resize events come only to a shown widget
+            CHECK(file.text().endsWith("docx") && file.text().startsWith("xx") && file.text().contains(QChar(0x2026)) && file.toolTip() == file.fullText());
+            file.resize(file.fullWidth(), 20);
+            CHECK(file.text() == file.fullText() && file.toolTip().isEmpty());
+        }
         // from the config
         DisplayConfig dc;
         CHECK(dc.jobsShown == 20 && dc.logEntries == 1000);

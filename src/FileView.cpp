@@ -46,13 +46,19 @@ void FileView::setRowColors(bool on, const QString& color)
         if (auto* v = qobject_cast<FileView*>(w)) v->applyRowColors();
 }
 
+/// The colour of every second row in the Details view for palette `pal`: the own colour from Preferences
+/// while it suits the palette, else 5 % of the text colour mixed into the background. An own colour that is
+/// clearly nearer the text's lightness than the background's (a light one chosen in light mode, now under
+/// light text in dark mode) gives way to the automatic one. Half transparent over a backdrop picture.
+/// Used by applyRowColors, and by Preferences for the automatic shade it shows.
 QColor FileView::rowColor(const QPalette& pal, QPalette::ColorGroup g)
 {
     QColor c;
-    if (!g_rowColor.isEmpty()) {
-        c = QColor::fromString(g_rowColor);
+    const QColor b = pal.color(g, QPalette::Base), t = pal.color(g, QPalette::Text);
+    const QColor own = g_rowColor.isEmpty() ? QColor() : QColor::fromString(g_rowColor);
+    if (own.isValid() && qAbs(own.lightness() - t.lightness()) + 40 >= qAbs(own.lightness() - b.lightness())) {
+        c = own;
     } else {
-        const QColor b = pal.color(g, QPalette::Base), t = pal.color(g, QPalette::Text);
         const qreal k = 0.05;
         c = QColor::fromRgbF(b.redF() + (t.redF() - b.redF()) * k, b.greenF() + (t.greenF() - b.greenF()) * k,
                              b.blueF() + (t.blueF() - b.blueF()) * k);
@@ -148,6 +154,10 @@ Qt::DropAction FileView::chooseAction(const QDropEvent* e, const QStringList& so
     return want;
 }
 
+/// Whether the drag over a file view now is held with the right button (set on entering and moving: at the
+/// drop the button is already up). Read by dropped, cleared by dragEnded.
+static bool s_rightDrag = false;
+
 void FileView::startDrag(Qt::DropActions supported)
 {
     DragImage::startDrag(this, supported, defaultDropAction());
@@ -159,6 +169,7 @@ void FileView::dragEntered(QDragEnterEvent* e, const QString& currentDir)
 {
     const QStringList src = localPaths(e->mimeData());
     if (src.isEmpty()) { e->ignore(); return; }
+    s_rightDrag = e->buttons() & Qt::RightButton;
     e->setDropAction(chooseAction(e, src, currentDir));
     e->accept();
 }
@@ -167,6 +178,7 @@ void FileView::dragEntered(QDragEnterEvent* e, const QString& currentDir)
 /// nothing; the label at the pointer says it, the cursor shows it. Returns the action.
 Qt::DropAction FileView::dragMoved(QDragMoveEvent* e, const QStringList& src, const QString& target, QWidget* viewport)
 {
+    s_rightDrag = s_rightDrag || (e->buttons() & Qt::RightButton);
     const Qt::DropAction a = chooseAction(e, src, target);
     if (a == Qt::IgnoreAction) { e->ignore(); DragImage::hideDropLabel(); return a; }
     DragImage::showDropLabel(viewport->mapToGlobal(e->position().toPoint()), a, target);
@@ -176,11 +188,13 @@ Qt::DropAction FileView::dragMoved(QDragMoveEvent* e, const QStringList& src, co
 }
 
 /// The drop of src on target (both views): the action to run (the view emits filesDropped), or IgnoreAction.
+/// *ask: it was dragged with the right button, so the pane asks first (the action is only the proposal).
 /// The drag source is told "copied": the job does the real work, and a "move" answer would make the source
 /// (even our own list) try to delete the originals itself. Never the base class's dropEvent: the model would
 /// copy or move on the GUI thread.
-Qt::DropAction FileView::dropped(QDropEvent* e, const QStringList& src, const QString& target)
+Qt::DropAction FileView::dropped(QDropEvent* e, const QStringList& src, const QString& target, bool* ask)
 {
+    *ask = s_rightDrag || (e->buttons() & Qt::RightButton);
     const Qt::DropAction a = src.isEmpty() ? Qt::IgnoreAction : chooseAction(e, src, target);
     if (a == Qt::IgnoreAction) { e->ignore(); return a; }
     e->setDropAction((e->possibleActions() & Qt::CopyAction) ? Qt::CopyAction : a);
@@ -200,6 +214,7 @@ void FileView::showHit(QPersistentModelIndex& hit, const QModelIndex& now, QWidg
 void FileView::dragEnded(QPersistentModelIndex& hit, QWidget* viewport)
 {
     DragImage::hideDropLabel();
+    s_rightDrag = false;
     hit = QModelIndex();
     viewport->update();
 }
@@ -268,7 +283,8 @@ void FileView::dropEvent(QDropEvent* e)
     const QStringList src = localPaths(e->mimeData());
     QModelIndex hit;
     const QString target = src.isEmpty() ? QString() : dropTarget(e->position().toPoint(), src, &hit);
-    if (const Qt::DropAction a = dropped(e, src, target); a != Qt::IgnoreAction) emit filesDropped(src, target, a);
+    bool ask = false;
+    if (const Qt::DropAction a = dropped(e, src, target, &ask); a != Qt::IgnoreAction) emit filesDropped(src, target, a, ask);
     dragEnded(m_hit, viewport());
     stopAutoScroll();
     setState(NoState);

@@ -433,6 +433,38 @@ void CommandRegistry::runFunction(Window* l, const QList<FunctionLine>& lines)
     }
 }
 
+// ------------------------------------------------------------------ items inside archives, for programs
+
+/// The items of paths that are inside an archive, unpacked into one new temp folder (Archive::unpack) so
+/// that a program can work on them: *copies maps each such path to its copy, *folder is that folder ("" when
+/// none of paths is inside an archive; then nothing is unpacked). Shows the wait cursor while it works and,
+/// in window l, that changes to the copies stay out of the archive. False and *error when an item could not
+/// be unpacked (the program should not run then). Used by the selection codes of program lines and item.run.
+static bool unpackForPrograms(Window* l, const QStringList& paths, QHash<QString, QString>* copies,
+                              QString* folder, QString* error)
+{
+    QStringList inside;
+    for (const QString& p : paths)
+        if (Archive::isInside(p) && !inside.contains(p)) inside << p;
+    folder->clear();
+    if (inside.isEmpty()) return true;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    QStringList errors;
+    const QStringList local = Archive::unpack(inside, folder, &errors);
+    QApplication::restoreOverrideCursor();
+    for (int i = 0; i < inside.size(); ++i) {
+        if (local.value(i).isEmpty()) {
+            if (error) *error = QObject::tr("Could not unpack %1: %2").arg(QDir::toNativeSeparators(inside[i]),
+                                                                          errors.join(QStringLiteral("; ")));
+            return false;
+        }
+        copies->insert(inside[i], local[i]);
+    }
+    if (l) l->showMessage(QObject::tr("Unpacked to %1: changes there are not saved into the archive")
+                              .arg(QDir::toNativeSeparators(*folder)));
+    return true;
+}
+
 // ------------------------------------------------------------------ external programs
 
 static std::function<void(const QString&, const QStringList&, const QString&)> g_externalHook;
@@ -491,8 +523,10 @@ QString CommandRegistry::externalProgram(const QString& text)
     return isExternalLine(first, &program) ? program : QString();
 }
 
-/// Runs it as the command item.exec {"line": ...} does (parseFunction makes such lines item.exec)
-void CommandRegistry::runExternal(Window* l, const QString& line)
+/// Runs it as the command item.exec {"line": ...} does (parseFunction makes such lines item.exec), in folder
+/// workdir; without one in the source folder (a local one; else the home folder).
+/// Example: runExternal(l, "notepad.exe a.txt", "C:/Temp")
+void CommandRegistry::runExternal(Window* l, const QString& line, const QString& workdir)
 {
     QString program, word, rest;
     if (!isExternalLine(line, &program) || !splitProgram(line, &word, &rest)) {
@@ -500,9 +534,9 @@ void CommandRegistry::runExternal(Window* l, const QString& line)
         return;
     }
     const QStringList args = QProcess::splitCommand(rest.trimmed());
-    // in the source folder (a local one; else the home folder)
     const FilePane* p = l ? l->source() : nullptr;
-    const QString dir = p && !Remote::isRemote(p->path()) && QFileInfo(p->path()).isDir() ? p->path() : QDir::homePath();
+    const QString dir = !workdir.isEmpty() ? workdir
+                        : p && !Remote::isRemote(p->path()) && QFileInfo(p->path()).isDir() ? p->path() : QDir::homePath();
     if (g_externalHook) { g_externalHook(program, args, dir); return; }
     // console programs write into the Program Output window; the others start on their own
     QString modified = line;
@@ -521,10 +555,11 @@ void CommandRegistry::runExternal(Window* l, const QString& line)
 
 // ------------------------------------------------------------------ selection codes {f} {F!} {d?} ...
 
-/// The pattern of a selection code: the letter (f F d D o O) and an optional ! or ?. Example: matches "{F!}"
+/// The pattern of a selection code: the letter (f F d D o O), an optional pane (s source, d destination) and
+/// an optional ! or ?. Captures 1 the letter, 2 the pane, 3 the sign. Example: matches "{F!}" and "{fd!}"
 static const QRegularExpression& selectionCodeRe()
 {
-    static const QRegularExpression re(QStringLiteral("\\{([fFdDoO])([!?]?)\\}"));
+    static const QRegularExpression re(QStringLiteral("\\{([fFdDoO])([sd]?)([!?]?)\\}"));
     return re;
 }
 
@@ -537,8 +572,9 @@ static bool isScriptKey(const QString& key)
 /// Whether text (or any argument value) holds a selection code. Example: hasSelectionCodes("copy {F!}") is true
 bool CommandRegistry::hasSelectionCodes(const QString& text) { return text.contains(selectionCodeRe()); }
 
-/// Every selection code with its description (translated), the required ones (like {f!}) first, then the
-/// optional ones (like {f?}): the one list the editors' code menu and the proposals while typing are made from.
+/// Every selection code with its description (translated): the source pane's required ones (like {f!}), its
+/// optional ones (like {f?}), then the same for the destination ({fd!}, {fd?}): the one list the editors' code
+/// menu and the proposals while typing are made from. ({fs!}, the source written out, works too; not listed.)
 QList<CommandRegistry::SelectionCode> CommandRegistry::selectionCodes()
 {
     static const char* const codes[][2] = {
@@ -554,6 +590,18 @@ QList<CommandRegistry::SelectionCode> CommandRegistry::selectionCodes()
         {"{D?}", QT_TRANSLATE_NOOP("SelectionCodes", "All selected folders, if there are any")},
         {"{o?}", QT_TRANSLATE_NOOP("SelectionCodes", "The first selected file or folder, if there is one")},
         {"{O?}", QT_TRANSLATE_NOOP("SelectionCodes", "All selected files and folders, if there are any")},
+        {"{fd!}", QT_TRANSLATE_NOOP("SelectionCodes", "The first selected file in the destination")},
+        {"{Fd!}", QT_TRANSLATE_NOOP("SelectionCodes", "All selected files in the destination")},
+        {"{dd!}", QT_TRANSLATE_NOOP("SelectionCodes", "The first selected folder in the destination")},
+        {"{Dd!}", QT_TRANSLATE_NOOP("SelectionCodes", "All selected folders in the destination")},
+        {"{od!}", QT_TRANSLATE_NOOP("SelectionCodes", "The first selected file or folder in the destination")},
+        {"{Od!}", QT_TRANSLATE_NOOP("SelectionCodes", "All selected files and folders in the destination")},
+        {"{fd?}", QT_TRANSLATE_NOOP("SelectionCodes", "The first selected file in the destination, if there is one")},
+        {"{Fd?}", QT_TRANSLATE_NOOP("SelectionCodes", "All selected files in the destination, if there are any")},
+        {"{dd?}", QT_TRANSLATE_NOOP("SelectionCodes", "The first selected folder in the destination, if there is one")},
+        {"{Dd?}", QT_TRANSLATE_NOOP("SelectionCodes", "All selected folders in the destination, if there are any")},
+        {"{od?}", QT_TRANSLATE_NOOP("SelectionCodes", "The first selected file or folder in the destination, if there is one")},
+        {"{Od?}", QT_TRANSLATE_NOOP("SelectionCodes", "All selected files and folders in the destination, if there are any")},
     };
     QList<SelectionCode> out;
     for (const auto& c : codes)
@@ -576,22 +624,31 @@ bool CommandRegistry::hasSelectionCodes(const QVariantMap& args)
     return false;
 }
 
-/// The source pane's selection of window l (or the focused item when nothing is selected); empty without a pane.
-CommandRegistry::Picked CommandRegistry::picked(Window* l)
+/// A pane's selection (or its focused item when nothing is selected); empty without a pane. Used by picked.
+static CommandRegistry::Side sideOf(const FilePane* pane)
 {
-    Picked p;
-    const FilePane* pane = l ? l->source() : nullptr;
-    if (!pane) return p;
-    p.focused = pane->currentItemPath();
-    p.paths = pane->selectedOrCurrentPaths();
-    for (const QString& s : std::as_const(p.paths)) p.folders << pane->isFolder(s);
-    return p;
+    CommandRegistry::Side s;
+    if (!pane) return s;
+    s.focused = pane->currentItemPath();
+    s.paths = pane->selectedOrCurrentPaths();
+    for (const QString& path : std::as_const(s.paths)) s.folders << pane->isFolder(path);
+    return s;
 }
 
-/// what a code's letter stands for: f files, d folders, o both; lower case the first one (the focused
-/// item when it is of that kind), upper case all of them
-static QStringList pathsFor(QChar letter, const CommandRegistry::Picked& p)
+/// The selections the codes stand for in window l: the source pane's, and the destination's (Window::dest:
+/// the other side in dual-pane, else the last used other window).
+CommandRegistry::Picked CommandRegistry::picked(Window* l)
 {
+    return {sideOf(l ? l->source() : nullptr), sideOf(l ? l->dest() : nullptr)};
+}
+
+/// What a code stands for, from its match (selectionCodeRe): the pane (none or s: the source, d: the
+/// destination), then its letter: f files, d folders, o both; lower case the first one (the focused item
+/// when it is of that kind), upper case all of them.
+static QStringList pathsFor(const QRegularExpressionMatch& m, const CommandRegistry::Picked& picked)
+{
+    const QChar letter = m.captured(1).at(0);
+    const CommandRegistry::Side& p = m.captured(2) == QLatin1String("d") ? picked.dest : picked.source;
     const char16_t kind = letter.toLower().unicode();
     QStringList of;
     for (int i = 0; i < p.paths.size(); ++i)
@@ -605,11 +662,17 @@ static QString shownPath(const QString& path) { return Remote::isRemote(path) ? 
 /// s in quotes when it holds a blank or tab, else as it is. Example: quotedIfBlank("My Files") == "\"My Files\""
 static QString quotedIfBlank(const QString& s) { return s.contains(u' ') || s.contains(u'\t') ? u'"' + s + u'"' : s; }
 
-/// The message when a required code has nothing to stand for, by its letter (file, folder, either; translated).
-/// Example: missingText("{f!}") == "Select a file first: the command needs one ({f!})."
-static QString missingText(const QString& code)
+/// The message when a required code has nothing to stand for, by its letter (file, folder, either) and pane
+/// (translated). Example: missingText("{f!}") == "Select a file first: the command needs one ({f!})."
+static QString missingText(const QRegularExpressionMatch& m)
 {
-    const QChar k = code.at(1).toLower();
+    const QString code = m.captured(0);
+    const QChar k = m.captured(1).at(0).toLower();
+    if (m.captured(2) == QLatin1String("d")) {
+        if (k == u'f') return QObject::tr("Select a file in the destination first: the command needs one (%1).").arg(code);
+        if (k == u'd') return QObject::tr("Select a folder in the destination first: the command needs one (%1).").arg(code);
+        return QObject::tr("Select a file or folder in the destination first: the command needs one (%1).").arg(code);
+    }
     if (k == u'f') return QObject::tr("Select a file first: the command needs one (%1).").arg(code);
     if (k == u'd') return QObject::tr("Select a folder first: the command needs one (%1).").arg(code);
     return QObject::tr("Select a file or folder first: the command needs one (%1).").arg(code);
@@ -626,9 +689,9 @@ bool CommandRegistry::expandSelectionCodes(QString* text, const Picked& p, bool 
         const QRegularExpressionMatch m = it.next();
         out += QStringView(*text).mid(last, m.capturedStart() - last);
         last = m.capturedEnd();
-        const QStringList paths = pathsFor(m.captured(1).at(0), p);
-        if (paths.isEmpty() && m.captured(2) != QLatin1String("?")) {
-            if (error) *error = missingText(m.captured(0));
+        const QStringList paths = pathsFor(m, p);
+        if (paths.isEmpty() && m.captured(3) != QLatin1String("?")) {
+            if (error) *error = missingText(m);
             return false;
         }
         QStringList words;
@@ -647,9 +710,9 @@ bool CommandRegistry::expandSelectionCodes(QVariantMap* args, const Picked& p, Q
     auto one = [&](const QString& v, QVariantList* into) -> bool {
         const QRegularExpressionMatch m = selectionCodeRe().match(v);
         if (m.hasMatch() && m.capturedStart() == 0 && m.capturedLength() == v.size()) {
-            const QStringList paths = pathsFor(m.captured(1).at(0), p);
-            if (paths.isEmpty() && m.captured(2) != QLatin1String("?")) {
-                if (error) *error = missingText(m.captured(0));
+            const QStringList paths = pathsFor(m, p);
+            if (paths.isEmpty() && m.captured(3) != QLatin1String("?")) {
+                if (error) *error = missingText(m);
                 return false;
             }
             for (const QString& s : paths) *into << shownPath(s);
@@ -683,18 +746,39 @@ bool CommandRegistry::expandSelectionCodes(QVariantMap* args, const Picked& p, Q
     return true;
 }
 
-/// Every line; false (and *error) if a required code has nothing to stand for (nothing may run then)
+/// Every line; false (and *error) if a required code has nothing to stand for (nothing may run then).
+/// Program lines (item.exec) get items inside an archive as copies unpacked into a temp folder
+/// (unpackForPrograms), and run in that folder when the source pane shows an archive; other commands get the
+/// archive paths themselves (a copy job reads them from the archive).
 bool CommandRegistry::expandSelectionCodes(QList<FunctionLine>* lines, Window* l, QString* error)
 {
     bool any = false;
     for (const FunctionLine& f : std::as_const(*lines)) any = any || hasSelectionCodes(f.args);
     if (!any) return true;
     const Picked p = picked(l);
+    // what the codes of the program lines stand for, unpacked once for all of them
+    QStringList forPrograms;
+    for (const FunctionLine& f : std::as_const(*lines)) {
+        if (f.id != QLatin1String(Cmd::ItemExec)) continue;
+        auto it = selectionCodeRe().globalMatch(f.args.value(QStringLiteral("line")).toString());
+        while (it.hasNext()) forPrograms += pathsFor(it.next(), p);
+    }
+    QHash<QString, QString> copies;
+    QString unpackedIn;
+    if (!unpackForPrograms(l, forPrograms, &copies, &unpackedIn, error)) return false;
+    Picked local = p;
+    for (Side* s : {&local.source, &local.dest}) {
+        for (QString& path : s->paths) path = copies.value(path, path);
+        s->focused = copies.value(s->focused, s->focused);
+    }
+    const FilePane* source = l ? l->source() : nullptr;
+    const bool inArchive = !unpackedIn.isEmpty() && source && source->isArchive();
     for (FunctionLine& f : *lines) {
         if (f.id == QLatin1String(Cmd::ItemExec)) {   // a program's command line: paths with blanks get quotes
             QString line = f.args.value(QStringLiteral("line")).toString();
-            if (!expandSelectionCodes(&line, p, true, error)) return false;
+            if (!expandSelectionCodes(&line, local, true, error)) return false;
             f.args[QStringLiteral("line")] = line;
+            if (inArchive) f.args[QStringLiteral("workdir")] = unpackedIn;
         } else if (!expandSelectionCodes(&f.args, p, error)) {
             return false;
         }
@@ -1002,23 +1086,37 @@ void CmdRun::FolderContextMenu(Window* l, Args a)
 
 /// Starts a program for the focused item, e.g. from a file type's mouse button:
 /// {"program": "notepad.exe", "arguments": ["{path}"], "workdir": "{dir}"}. Without a program the
-/// item opens in its default application. The program runs on its own (not waited for).
+/// item opens in its default application. The program runs on its own (not waited for). Items inside an
+/// archive are unpacked into a temp folder first (unpackForPrograms): the program gets those copies, and
+/// {dir} is that folder.
 void CmdRun::ItemRun(Window* l, Args a)
 {
     FilePane* p = l->source();
     if (!p) return;
-    const QString focused = p->currentItemPath().isEmpty() ? p->selectedOrCurrentPaths().value(0) : p->currentItemPath();
+    QString focused = p->currentItemPath().isEmpty() ? p->selectedOrCurrentPaths().value(0) : p->currentItemPath();
+    QStringList selected = p->selectedOrCurrentPaths();
     const QString program = a.value("program").toString();
-    if (program.isEmpty()) {
-        if (!focused.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(focused));
-        return;
-    }
     QStringList args;
     const QVariant spec = a.value("arguments", QStringList{QStringLiteral("{path}")});
     if (spec.typeId() == QMetaType::QString) args = QProcess::splitCommand(spec.toString());
     else args = spec.toStringList();
+    {   // the whole selection only when {paths} stands for it
+        const bool all = !program.isEmpty() && args.contains(QStringLiteral("{paths}"));
+        QHash<QString, QString> copies;
+        QString folder, error;
+        if (!unpackForPrograms(l, all ? selected + QStringList{focused} : QStringList{focused}, &copies, &folder, &error)) {
+            l->showMessage(error);
+            return;
+        }
+        focused = copies.value(focused, focused);
+        for (QString& s : selected) s = copies.value(s, s);
+    }
+    if (program.isEmpty()) {
+        if (!focused.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(focused));
+        return;
+    }
     const FilePane* d = l->dest();
-    args = CommandRegistry::expandRunArguments(args, focused, p->selectedOrCurrentPaths(), d ? d->path() : QString());
+    args = CommandRegistry::expandRunArguments(args, focused, selected, d ? d->path() : QString());
     QString dir = CommandRegistry::expandRunArguments({a.value("workdir", QStringLiteral("{dir}")).toString()}, focused, {}, {}).value(0);
     if (dir.isEmpty()) dir = p->isResults() ? Vfs::parentOf(focused) : p->path();   // find results: the item's folder
     if (!QProcess::startDetached(program, args, dir))
@@ -1026,10 +1124,11 @@ void CmdRun::ItemRun(Window* l, Args a)
 }
 
 /// A program's command line, as typed in a button or a function: "echo.exe {F!}" (see isExternalLine).
-/// Selection codes are filled before it runs (runFunction).
+/// Selection codes are filled before it runs (runFunction); "workdir" (set there for items unpacked from an
+/// archive) is the folder it runs in.
 void CmdRun::ItemExec(Window* l, Args a)
 {
-    CommandRegistry::runExternal(l, a.value("line").toString());
+    CommandRegistry::runExternal(l, a.value("line").toString(), a.value("workdir").toString());
 }
 
 /// item.toggleExpand: in the recursive view opens or closes the focused folder; elsewhere like item.open.
@@ -1217,6 +1316,7 @@ void CmdRun::SettingsSaveDisplay(Window* l, Args a)
 {
     const DisplayConfig c = DisplayConfig::fromJson(QJsonObject::fromVariantMap(a.value("display").toMap()));
     if (!DisplayConfig::save(c)) { l->showMessage(QObject::tr("Could not write the configuration")); return; }
+    c.applyGlobal();   // the program-wide parts too (colours, drag picture, aliases, ...), as Preferences does
     Window::applyDisplayToAll(c);
     l->showMessage(QObject::tr("Display settings saved"));
 }

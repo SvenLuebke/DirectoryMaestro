@@ -7,8 +7,12 @@
 #include "FolderSize.h"
 #include "PathEdit.h"
 #include "InternalCommands.h"
+#include <QSet>
 #include <QTimer>
+#include "ContextMenu.h"
+#include "DragImage.h"
 #include <QApplication>
+#include <QClipboard>
 #include "InlineRename.h"
 #include "Archive.h"
 #include "PathBar.h"
@@ -32,7 +36,6 @@
 #include <QFile>
 
 #include <QDesktopServices>
-#include <QCryptographicHash>
 #include <QDir>
 #include <QEvent>
 #include <QFileInfo>
@@ -222,6 +225,16 @@ FilePane::FilePane(const QString& path, QWidget* parent)
     m_banner->setObjectName("remoteBanner");
     m_banner->setWordWrap(true);
     m_banner->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_banner->setContextMenuPolicy(Qt::CustomContextMenu);   // Copy: the selection, or the whole message
+    connect(m_banner, &QWidget::customContextMenuRequested, this, [this] {
+        auto* m = new QMenu(m_banner);
+        m->setObjectName("bannerMenu");
+        QAction* copy = m->addAction(tr("Copy"));
+        copy->setObjectName("bannerCopy");
+        const QString text = m_banner->hasSelectedText() ? m_banner->selectedText() : m_banner->text();
+        connect(copy, &QAction::triggered, m, [text] { QGuiApplication::clipboard()->setText(text); });
+        ContextMenu::exec(m);
+    });
     m_banner->hide();
     lay->addWidget(m_banner);
     {   // an error can be closed: an x at its right end (progress messages go away by themselves)
@@ -253,6 +266,7 @@ FilePane::FilePane(const QString& path, QWidget* parent)
         currentView()->setFocus();
     });
     connect(m_pathBar, &PathBar::editRequested, this, [this] { emit activated(); editPath(); });
+    connect(m_pathBar, &PathBar::filesDropped, this, &FilePane::dropFiles);   // onto a folder of the path
     auto* editKey = new QShortcut(QKeySequence(tr("Ctrl+L")), this, this, &FilePane::editPath);
     editKey->setContext(Qt::WidgetWithChildrenShortcut);
 
@@ -279,12 +293,18 @@ FilePane::FilePane(const QString& path, QWidget* parent)
         if (m_pendingRow >= 0 || m_pendingTop >= 0) pendingLoaded();
         emit remoteLoaded();
     });
-    // Remote folders are not watched by the system: re-read them when a job changed them.
+    // When a job changed the folder shown, it is read again once the job ends. Remote folders are not watched
+    // by the system at all. Local ones are, but Windows tells the list only that a file appeared (often still
+    // empty while it is being copied), not that it grew: the last file a job wrote showed 0 KB.
     connect(&JobQueue::instance(), &JobQueue::jobAdded, this, [this](Job* job) {
-        QStringList dirs{job->destination()};
-        for (const QString& s : job->sources()) dirs << Vfs::parentOf(s);
+        QSet<QString> dirs{job->destination()};
+        for (const QString& s : job->sources()) dirs.insert(Vfs::parentOf(s));
         connect(job, &Job::finished, this, [this, dirs] {
-            if (m_isRemote && (dirs.contains(m_path) || isResults())) m_remote->reload();   // results: files may be gone
+            if (m_isRemote) {
+                if (dirs.contains(m_path) || isResults()) m_remote->reload();   // results: files may be gone
+            } else if (dirs.contains(m_path)) {
+                refresh();
+            }
         });
     });
     connect(m_remote, &RemoteModel::failed, this, [this](const QString&, const QString& message) {
@@ -304,6 +324,9 @@ FilePane::FilePane(const QString& path, QWidget* parent)
     m_view->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_view->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_view->setSortingEnabled(true);
+    // a second click on a column title soon after the first comes as a double-click, on which Qt does
+    // not sort: it sorts too, so no click is lost (a double-click on a column's edge still fits its width)
+    connect(m_view->header(), &QHeaderView::sectionDoubleClicked, this, [this](int section) { sortBy(C::columnId(section)); });
     m_view->setFrameShape(QFrame::NoFrame);
     m_view->setDragEnabled(true);
     m_view->setAcceptDrops(true);
@@ -460,21 +483,7 @@ FilePane::FilePane(const QString& path, QWidget* parent)
     connect(m_view->selectionModel(), &QItemSelectionModel::currentChanged, this, &FilePane::currentItemChanged);
     connect(m_view->selectionModel(), &QItemSelectionModel::selectionChanged,
             this, [this] { scheduleStats(false); });
-    connect(m_view, &FileView::filesDropped, this,
-            [this](const QStringList& sources, const QString& target, Qt::DropAction action) {
-        if (Archive::isInside(target)) { showBanner(Archive::readOnlyMessage(), true); return; }
-        const QString targetAbs = Remote::isRemote(target) ? target : QFileInfo(target).absoluteFilePath();
-        QStringList real;
-        for (const QString& s : sources) {
-            // moving an item into the folder it is already in does nothing
-            const QString parent = Vfs::isVirtual(s) ? Vfs::parentOf(s) : QFileInfo(s).absolutePath();
-            if (action == Qt::MoveAction && parent == targetAbs) continue;
-            real << s;
-        }
-        if (real.isEmpty()) return;
-        JobQueue::instance().enqueue(new Job(action == Qt::MoveAction ? Job::Move : Job::Copy, real, target));
-        emit jobEnqueued();
-    });
+    connect(m_view, &FileView::filesDropped, this, &FilePane::dropFiles);
     connect(m_view, &QTreeView::activated, this, &FilePane::onItemActivated);   // double-click or Enter
     connect(m_view, &FileView::emptyDoubleClicked, this, [this] { runMouseAction("empty", "double"); });
     connect(m_pathEdit, &QLineEdit::returnPressed, this, [this] {
@@ -495,7 +504,7 @@ FilePane::FilePane(const QString& path, QWidget* parent)
         const DisplayConfig dc = DisplayConfig::load();
         if (!dc.renameInPlace || !dc.renameOnClick) return;
         QAbstractItemView* v = currentView();
-        if (v->currentIndex().siblingAtColumn(0) != QModelIndex(m_slowIdx) || v->selectionModel()->selectedRows().size() != 1) return;
+        if (v->currentIndex().siblingAtColumn(0) != QModelIndex(m_slowIdx) || selectedRowIndexes().size() != 1) return;
         if (QApplication::mouseButtons() != Qt::NoButton) return;
         startRename();
     });
@@ -589,10 +598,20 @@ void FilePane::showBanner(const QString& text, bool error)
     if (m_bannerAction && text != m_bannerActionFor) { m_bannerAction->hide(); m_bannerRun = nullptr; }
     m_banner->setText(text);
     m_banner->setProperty("error", error);
-    m_banner->setStyleSheet(error ? QStringLiteral("QLabel{background:#fde2e1;color:#8a1f11;padding:4px %1px 4px 6px;}").arg(28 + (m_bannerAction && m_bannerAction->isVisibleTo(m_banner) ? m_bannerAction->sizeHint().width() + 6 : 0))
-                                  : QStringLiteral("QLabel{background:palette(alternate-base);padding:4px 6px;}"));
+    // room on the right for the close button (errors) and the action button
+    const int right = (error ? 28 : 6) + (m_bannerAction && m_bannerAction->isVisibleTo(m_banner) ? m_bannerAction->sizeHint().width() + 6 : 0);
+    m_banner->setStyleSheet(error ? QStringLiteral("QLabel{background:#fde2e1;color:#8a1f11;padding:4px %1px 4px 6px;}").arg(right)
+                                  : QStringLiteral("QLabel{background:palette(alternate-base);padding:4px %1px 4px 6px;}").arg(right));
     if (auto* close = m_banner->findChild<QToolButton*>("bannerClose")) close->setVisible(error);
     m_banner->show();
+}
+
+/// Says above the list that the connection to server (a display name such as "user@host") was closed, with
+/// Reconnect (refresh). The list stays as it was. Used by the Disconnect action (CmdRun::NavDisconnect).
+void FilePane::showDisconnected(const QString& server)
+{
+    showBanner(tr("Disconnected from %1.").arg(server), false);
+    setBannerAction(tr("Reconnect"), [this] { refresh(); });
 }
 
 /// shows the path as text, selected, ready to type over (Ctrl+L, click on free space)
@@ -824,6 +843,7 @@ void FilePane::applyDisplay(const DisplayConfig& cfg, bool applyRecursiveDefault
     m_view->setSelectByName(cfg.selectByName);
     m_filterKey = cfg.filterKey;
     m_filterFolders = cfg.filterFolders;
+    m_filterCloseOnAction = cfg.filterCloseOnAction;
     if (!filterText().isEmpty()) setFilterText(filterText());
     setThumbnailSize(cfg.thumbnailSize);
     m_iconView->setThumbnailLayout(cfg.thumbnailShape, cfg.thumbnailGap);
@@ -867,6 +887,7 @@ DisplayConfig FilePane::display() const
     c.selectByName = m_view->selectByName();
     c.filterKey = m_filterKey;
     c.filterFolders = m_filterFolders;
+    c.filterCloseOnAction = m_filterCloseOnAction;
     c.recursive = m_recursive;
     c.recursiveDepth = m_depth;
     c.viewMode = m_viewMode;
@@ -1505,12 +1526,41 @@ void FilePane::invertSelection()
     m_view->selectionModel()->select(all, QItemSelectionModel::Toggle | QItemSelectionModel::Rows);
 }
 
+/// The selected rows (column 0, proxy indexes), each once, in the order of the selection's ranges: what
+/// QItemSelectionModel::selectedRows(0) gives for the whole-row selections of these lists, without its check of
+/// every column of every row against every range, which took seconds with thousands of rows selected (and
+/// again after each change while files were deleted). Used by selectedPaths and stats.
+QModelIndexList FilePane::selectedRowIndexes() const
+{
+    QModelIndexList out;
+    QSet<QModelIndex> seen;
+    for (const QItemSelectionRange& r : m_view->selectionModel()->selection())
+        for (int row = r.top(); row <= r.bottom(); ++row) {
+            const QModelIndex i = r.model()->index(row, 0, r.parent());
+            if (i.isValid() && !seen.contains(i)) { seen.insert(i); out << i; }
+        }
+    return out;
+}
+
 /// The paths of the selected items, in list order (empty when none is selected).
 QStringList FilePane::selectedPaths() const
 {
     QStringList out;
-    for (const QModelIndex& i : m_view->selectionModel()->selectedRows(0))
+    for (const QModelIndex& i : selectedRowIndexes())
         out << pathOf(i);
+    return out;
+}
+
+/// The folders the list shows at its top level (as the filter leaves them), in the order shown. Get Folder
+/// Size walks these when no folder is selected.
+QStringList FilePane::shownFolders() const
+{
+    QStringList out;
+    const QModelIndex root = m_view->rootIndex();
+    for (int r = 0, n = m_proxy->rowCount(root); r < n; ++r) {
+        const QModelIndex i = m_proxy->index(r, 0, root);
+        if (isDirIndex(i)) out << pathOf(i);
+    }
     return out;
 }
 
@@ -1582,7 +1632,7 @@ FilePane::Stats FilePane::stats() const
     s.totDirs = m_totDirs;
     s.totFiles = m_totFiles;
     s.totBytes = m_totBytes;
-    for (const QModelIndex& i : m_view->selectionModel()->selectedRows(0)) {
+    for (const QModelIndex& i : selectedRowIndexes()) {
         if (m_isRemote) {
             const int row = m_proxy->mapToSource(i).row();
             const Remote::Entry& e = m_remote->entry(row);
@@ -1711,6 +1761,95 @@ void FilePane::onItemActivated(const QModelIndex& idx)
     runMouseAction(isDirIndex(idx) ? "folder" : "file", "double");
 }
 
+/// Files dropped on this pane's list (both views): sources go to target with action, through the job queue.
+/// ask: dragged with the right button: a menu at the pointer offers Copy here / Move here (the proposed action
+/// first and bold) and Cancel; it opens after the drag has ended, so the drag source is not kept waiting.
+/// Moving an item into the folder it is already in does nothing; an archive is read-only (a banner says so).
+void FilePane::dropFiles(const QStringList& sources, const QString& target, Qt::DropAction action, bool ask)
+{
+    if (Archive::isInside(target)) { showBanner(Archive::readOnlyMessage(), true); return; }
+    if (ask) {
+        QTimer::singleShot(0, this, [this, sources, target, action] {
+            auto* m = new QMenu(this);
+            QAction* copy = m->addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), tr("&Copy here"));
+            QAction* move = m->addAction(QIcon::fromTheme(QStringLiteral("go-jump")), tr("&Move here"));
+            copy->setObjectName(QStringLiteral("dropCopy"));
+            move->setObjectName(QStringLiteral("dropMove"));
+            if (action == Qt::MoveAction) m->insertAction(copy, move);   // the proposal first
+            QAction* proposed = action == Qt::MoveAction ? move : copy;
+            QFont f = proposed->font();
+            f.setBold(true);
+            proposed->setFont(f);
+            m->setDefaultAction(proposed);
+            m->addSeparator();
+            m->addAction(tr("Cancel"))->setObjectName(QStringLiteral("dropCancel"));
+            connect(copy, &QAction::triggered, this, [this, sources, target] { dropFiles(sources, target, Qt::CopyAction, false); });
+            connect(move, &QAction::triggered, this, [this, sources, target] { dropFiles(sources, target, Qt::MoveAction, false); });
+            ContextMenu::exec(m);
+        });
+        return;
+    }
+    const QString targetAbs = Remote::isRemote(target) ? target : QFileInfo(target).absoluteFilePath();
+    QStringList real;
+    for (const QString& s : sources) {
+        const QString parent = Vfs::isVirtual(s) ? Vfs::parentOf(s) : QFileInfo(s).absolutePath();
+        if (action == Qt::MoveAction && parent == targetAbs) continue;
+        real << s;
+    }
+    if (real.isEmpty()) return;
+    JobQueue::instance().enqueue(new Job(action == Qt::MoveAction ? Job::Move : Job::Copy, real, target));
+    emit jobEnqueued();
+}
+
+/// The right button on the list (both views; from eventFilter). A press only selects (an unselected row
+/// alone, like Explorer; on empty space nothing); the right-button action - the context menu by default - runs
+/// when the button is let go. Moving it the drag distance first, from an item, drags the selection with the
+/// right button instead: no menu then; the target asks whether to copy or move (dropFiles, or Explorer's
+/// menu). Returns whether the event was used. Only while a right-button action is set (Preferences > Mouse).
+bool FilePane::rightButtonEvent(QAbstractItemView* v, QEvent* ev)
+{
+    if (ev->type() != QEvent::MouseButtonPress && ev->type() != QEvent::MouseMove
+        && ev->type() != QEvent::MouseButtonRelease && ev->type() != QEvent::MouseButtonDblClick)
+        return false;
+    auto* me = static_cast<QMouseEvent*>(ev);
+    const QPoint pos = me->position().toPoint();
+    if (ev->type() == QEvent::MouseButtonPress || ev->type() == QEvent::MouseButtonDblClick) {
+        if (me->button() != Qt::RightButton) { m_rightView = nullptr; return false; }
+        const QModelIndex idx = v->indexAt(pos);
+        const QString target = !idx.isValid() ? QStringLiteral("empty")
+                             : isDirIndex(idx) ? QStringLiteral("folder") : QStringLiteral("file");
+        if (actionFor(target, QStringLiteral("right"), idx).command.isEmpty()) return false;
+        auto* sm = m_view->selectionModel();
+        if (idx.isValid()) {
+            if (!sm->isSelected(idx.siblingAtColumn(0)))
+                sm->setCurrentIndex(idx, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+            else
+                sm->setCurrentIndex(idx, QItemSelectionModel::NoUpdate);
+        } else {
+            m_view->clearSelection();
+        }
+        m_rightView = v;
+        m_rightPress = pos;
+        m_rightTarget = target;
+        return true;   // no rubber band, no selection change by the view
+    }
+    if (m_rightView != v) return false;
+    if (ev->type() == QEvent::MouseMove) {
+        if (!(me->buttons() & Qt::RightButton)) { m_rightView = nullptr; return false; }   // let go elsewhere
+        if (m_rightTarget != QLatin1String("empty")
+            && (pos - m_rightPress).manhattanLength() >= QApplication::startDragDistance()) {
+            m_rightView = nullptr;
+            DragImage::startDrag(v, Qt::CopyAction | Qt::MoveAction, Qt::MoveAction, Qt::RightButton);
+        }
+        return true;
+    }
+    // released
+    if (me->button() != Qt::RightButton) return false;
+    m_rightView = nullptr;
+    runMouseAction(m_rightTarget, QStringLiteral("right"));
+    return true;
+}
+
 /// The name of a mouse button as Preferences > Mouse uses it ("middle", "right", "back", "forward");
 /// "" for the left button and unknown ones.
 QString FilePane::buttonName(Qt::MouseButton b)
@@ -1737,18 +1876,31 @@ DisplayConfig::Action FilePane::actionFor(const QString& target, const QString& 
 }
 
 /// Runs the configured action of `button` ("double", "middle", "right", "back", "forward") for
-/// `target` ("folder", "file", "empty"). Returns false if nothing is configured for it.
+/// `target` ("folder", "file", "empty"). Returns false if nothing is configured for it. After the action of
+/// a file or folder (not the right button's menu) an open filter bar is closed and its filter cleared, if
+/// Preferences > File Displays > Filter Bar says so (filterCloseOnAction).
 bool FilePane::runMouseAction(const QString& target, const QString& button)
 {
     const DisplayConfig::Action a = actionFor(target, button, m_view->currentIndex());
     if (a.command.isEmpty()) return false;
     runAction(a);
+    // a file's or folder's action was the reason for filtering: the filter goes (Preferences > Filter Bar);
+    // not for the right button, which only opens the menu
+    if (m_filterCloseOnAction && target != QLatin1String("empty") && button != QLatin1String("right")
+        && filterBarVisible())
+        closeFilterBar();
     return true;
 }
 
-/// Mouse back/forward (and the other buttons) on the path bar or the pane's free space.
+/// Mouse back/forward (and the other buttons) on the path bar or the pane's free space. The right button
+/// on the message banner is left to the banner's own menu (Copy).
 void FilePane::mousePressEvent(QMouseEvent* e)
 {
+    if (e->button() == Qt::RightButton && m_banner->isVisible()
+        && m_banner->geometry().contains(e->position().toPoint())) {
+        e->accept();
+        return;
+    }
     const QString b = buttonName(e->button());
     if (!b.isEmpty() && runMouseAction("empty", b)) { e->accept(); return; }
     QWidget::mousePressEvent(e);
@@ -1822,7 +1974,7 @@ void FilePane::slowClickEvent(QAbstractItemView* v, QEvent* ev)
         const QModelIndex idx = v->indexAt(pos);
         if (!idx.isValid()) return;
         const QModelIndex c0 = idx.siblingAtColumn(0);
-        const QModelIndexList rows = v->selectionModel()->selectedRows();
+        const QModelIndexList rows = selectedRowIndexes();
         if (rows.size() != 1 || rows.first() != c0 || v->currentIndex().siblingAtColumn(0) != c0) return;
         const QRect name = v == m_view ? m_view->nameRect(c0) : v->visualRect(c0);
         if (!name.contains(pos)) return;   // the rest of a row is not the name
@@ -1895,28 +2047,21 @@ bool FilePane::eventFilter(QObject* obj, QEvent* ev)
     if (obj == m_view->viewport()) slowClickEvent(m_view, ev);
     else if (obj == m_iconView->viewport()) slowClickEvent(m_iconView, ev);
     if ((obj == m_view || obj == m_iconView) && ev->type() == QEvent::KeyPress) m_slowTimer.stop();
+    if (obj == m_view->viewport() && rightButtonEvent(m_view, ev)) return true;
+    if (obj == m_iconView->viewport() && rightButtonEvent(m_iconView, ev)) return true;
 
-    // Middle / right / back / forward on a row or on the empty space of the list
+    // Middle / back / forward on a row or on the empty space of the list (the right button: rightButtonEvent)
     if ((obj == m_view->viewport() || obj == m_iconView->viewport()) && ev->type() == QEvent::MouseButtonPress) {
         QAbstractItemView* v = obj == m_view->viewport() ? static_cast<QAbstractItemView*>(m_view) : m_iconView;
         auto* me = static_cast<QMouseEvent*>(ev);
         const QString b = buttonName(me->button());
-        if (!b.isEmpty()) {
+        if (!b.isEmpty() && b != QLatin1String("right")) {
             const QModelIndex idx = v->indexAt(me->position().toPoint());
             const QString target = !idx.isValid() ? QStringLiteral("empty")
                                  : isDirIndex(idx) ? QStringLiteral("folder") : QStringLiteral("file");
             if (!actionFor(target, b, idx).command.isEmpty()) {
-                // the clicked row becomes the focused item; a right-click on an unselected row selects
-                // just that row first (like Explorer), otherwise the selection stays as it is
-                if (idx.isValid()) {
-                    auto* sm = m_view->selectionModel();
-                    if (b == QLatin1String("right") && !sm->isSelected(idx.siblingAtColumn(0)))
-                        sm->setCurrentIndex(idx, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
-                    else
-                        sm->setCurrentIndex(idx, QItemSelectionModel::NoUpdate);
-                } else if (b == QLatin1String("right")) {
-                    m_view->clearSelection();
-                }
+                // the clicked row becomes the focused item; the selection stays as it is
+                if (idx.isValid()) m_view->selectionModel()->setCurrentIndex(idx, QItemSelectionModel::NoUpdate);
                 runMouseAction(target, b);
                 return true;   // consumed: no rubber band, no selection change
             }
@@ -2001,24 +2146,18 @@ void FilePane::openRemoteFile(const QString& url)
     });
 }
 
-/// A file inside an archive opens from a copy in the temp folder; an archive inside the archive
-/// opens as a folder from there.
+/// A file inside an archive opens from a copy in the temp folder (Archive::unpack); an archive inside the
+/// archive opens as a folder from there.
 void FilePane::openArchiveFile(const QString& path)
 {
-    QString archive, inner;
-    if (!Archive::split(path, &archive, &inner) || inner.isEmpty()) return;
+    if (!Archive::isInside(path)) return;
     showBanner(tr("Unpacking %1…").arg(Vfs::fileName(path)), false);
     struct R { QString local, error; };
-    Async::run(this, [archive, inner] {
+    Async::run(this, [path] {
         R r;
-        QList<Archive::Item> items;
-        if (!Archive::items(archive, inner, &items, &r.error)) return r;
-        if (items.size() != 1 || items[0].index < 0) { r.error = tr("Cannot open %1").arg(inner); return r; }
-        const QString key = QString::fromLatin1(QCryptographicHash::hash(archive.toUtf8(), QCryptographicHash::Sha1).toHex().left(12));
-        const QString local = QDir::tempPath() + QStringLiteral("/dirmaestro-archives/") + key + '/' + inner;
-        const QStringList errors = Archive::extract(archive, {{items[0].index, local}}, {});
-        if (!errors.isEmpty()) r.error = errors.join(QStringLiteral("\n"));
-        else r.local = local;
+        QStringList errors;
+        r.local = Archive::unpack({path}, nullptr, &errors).value(0);
+        if (r.local.isEmpty()) r.error = errors.isEmpty() ? tr("Cannot open %1").arg(Vfs::fileName(path)) : errors.join(QStringLiteral("\n"));
         return r;
     }, [this](R r) {
         if (!r.error.isEmpty()) { showBanner(r.error, true); return; }

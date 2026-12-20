@@ -92,6 +92,48 @@ int main(int argc, char** argv)
     CHECK(runJob(Job::Copy, {R + "/src/c.txt"}, R + "/src", Job::Abort, false, &asked) == Job::Done);
     CHECK(asked == 0 && read(R + "/src/c (copy).txt") == "NEW");
 
+    // ---- a folder copied into the folder it is in: a copy with a new name too, not "into itself"
+    write(R + "/same/dir.v2/f.txt", "F");
+    asked = 0;
+    CHECK(runJob(Job::Copy, {R + "/same/dir.v2"}, R + "/same", Job::Abort, false, &asked) == Job::Done);
+    CHECK(asked == 0 && read(R + "/same/dir.v2 (copy)/f.txt") == "F");   // a folder's name is not split at the dot
+    CHECK(runJob(Job::Copy, {R + "/same/dir.v2"}, R + "/same") == Job::Done);
+    CHECK(read(R + "/same/dir.v2 (copy 2)/f.txt") == "F");
+
+    // ---- the job queue shows the file being worked on without what the title says already
+    write(R + "/short/in/f.txt", "S");
+    QDir().mkpath(R + "/shortDst");
+    {
+        Job folder(Job::Copy, {R + "/short"}, R + "/shortDst");   // last at short/in/f.txt: from the item's name on
+        folder.run([](const QString&, const QString&) { return Job::Skip; });
+        CHECK(folder.currentShort() == QDir::toNativeSeparators("short/in/f.txt"));
+        Job file(Job::Copy, {R + "/short/in/f.txt"}, R + "/shortDst");   // its only item: the title has its name
+        file.run([](const QString&, const QString&) { return Job::Skip; });
+        CHECK(file.currentFile().endsWith("f.txt") && file.currentShort().isEmpty());
+        const QString to = QString::fromUtf8(" \u2192 ") + QDir::toNativeSeparators(R + "/shortDst");   // what -> where
+        CHECK(folder.route() == QDir::toNativeSeparators("short/in/f.txt") + to && file.route() == "f.txt" + to);
+        CHECK(folder.verb() == "Copy" && Job(Job::Delete, {R + "/x"}, {}, false).route() == "x");
+    }
+
+    // ---- the name of a copy follows the pattern (Preferences > Jobs and Log)
+    CHECK(Job::copyName(Job::defaultCopyPattern(), "a.txt", false, 1) == "a (copy).txt");
+    CHECK(Job::copyName(Job::defaultCopyPattern(), "a.txt", false, 3) == "a (copy 3).txt");
+    CHECK(Job::copyName("{name} - Copy[ ({n})]", "a.b.txt", false, 2) == "a.b - Copy (2).txt");
+    CHECK(Job::copyName("Copy of {name}", "x", true, 1) == "Copy of x");                 // no {n}: added
+    CHECK(Job::copyName("Copy of {name}", "x", true, 2) == "Copy of x (2)");
+    CHECK(Job::copyName("{name}_{n}", ".profile", false, 1) == ".profile_1");             // a dot first: no extension
+    CHECK(Job::normalizeCopyPattern("a/b:c") == Job::defaultCopyPattern());              // no {name}: built-in
+    CHECK(Job::normalizeCopyPattern(" {name}?[{n}] ") == "{name}[{n}]");
+    Job::setCopyPattern("{name} - Copy[ ({n})]");
+    CHECK(runJob(Job::Copy, {R + "/src/c.txt", R + "/same/dir.v2"}, R + "/same") == Job::Done);
+    CHECK(read(R + "/same/c.txt") == "NEW");
+    CHECK(runJob(Job::Copy, {R + "/same/c.txt", R + "/same/dir.v2"}, R + "/same") == Job::Done);
+    CHECK(read(R + "/same/c - Copy.txt") == "NEW" && read(R + "/same/dir.v2 - Copy/f.txt") == "F");
+    CHECK(runJob(Job::Copy, {R + "/same/c.txt"}, R + "/same") == Job::Done);
+    CHECK(read(R + "/same/c - Copy (2).txt") == "NEW");
+    Job::setCopyPattern({});
+    CHECK(Job::copyPattern() == Job::defaultCopyPattern());
+
     // ---- copy folder into itself must fail, not recurse forever
     CHECK(runJob(Job::Copy, {R + "/src/tree"}, R + "/src/tree/sub") == Job::Failed);
 
@@ -125,6 +167,23 @@ int main(int argc, char** argv)
     // ---- permanent delete
     CHECK(runJob(Job::Delete, {R + "/dst2/tree", R + "/dst1/c.txt"}, {}) == Job::Done);
     CHECK(!QFileInfo(R + "/dst2/tree").exists() && !QFileInfo(R + "/dst1/c.txt").exists());
+
+    // ---- a larger tree is deleted by several threads: everything goes, read-only files too, the progress
+    // reaches the total (files and folders), and a link inside is removed without touching its target
+    {
+        for (int d = 0; d < 4; ++d)
+            for (int f = 0; f < 60; ++f) write(QStringLiteral("%1/big/d%2/sub/f%3.txt").arg(R).arg(d).arg(f), "x");
+        write(R + "/big/ro.txt", "ro");
+        QFile::setPermissions(R + "/big/ro.txt", QFileDevice::ReadOwner);
+        write(R + "/outside/keep.txt", "keep");
+        const bool linked = QFile::link(R + "/outside", R + "/big/link");   // may need rights on Windows
+        Job job(Job::Delete, {R + "/big"}, {}, false);
+        job.run([](const QString&, const QString&) { return Job::Skip; });
+        CHECK(job.state() == Job::Done && job.errors().isEmpty());
+        CHECK(!QFileInfo::exists(R + "/big"));
+        CHECK(job.done() == job.total() && job.total() == 240 + 4 * 2 + 1 + 1 + (linked ? 1 : 0));
+        CHECK(read(R + "/outside/keep.txt") == "keep");
+    }
 
     // ---- delete of a missing file reports failure
     CHECK(runJob(Job::Delete, {R + "/nope"}, {}) == Job::Failed);

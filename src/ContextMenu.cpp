@@ -91,6 +91,9 @@ bool holds(const QJsonObject& o, const Target& t)
         else if (w == QLatin1String("clipboard")) ok = !FileClipboard::current().paths.isEmpty();
         else if (w == QLatin1String("remote")) ok = n > 0 && Remote::isRemote(t.paths.first());
         else if (w == QLatin1String("local")) ok = n > 0 && !Remote::isRemote(t.paths.first());
+        else if (w == QLatin1String("connected"))   // an SFTP path whose server has an open connection (Disconnect)
+            ok = n > 0 && Remote::isRemote(t.paths.first())
+                 && Remote::Connection::existing(Remote::Location::parse(t.paths.first())) != nullptr;
         else if (w == QLatin1String("results")) ok = t.window && t.window->source() && t.window->source()->isResults();
         if (!ok) return false;
     }

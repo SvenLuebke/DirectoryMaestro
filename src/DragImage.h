@@ -3,6 +3,7 @@
 #include <QPixmap>
 #include <QString>
 #include <QStringList>
+#include <functional>
 
 class QAbstractItemView;
 
@@ -24,8 +25,10 @@ int opacity();
 // pointer is on it. A null pixmap for "none".
 QPixmap make(QAbstractItemView* view, const QModelIndexList& indexes, const QPoint& pointer, QPoint* hotSpot);
 
-// Starts the drag the way QAbstractItemView would, with the picture above.
-void startDrag(QAbstractItemView* view, Qt::DropActions supported, Qt::DropAction defaultAction);
+// Starts the drag the way QAbstractItemView would, with the picture above; with the left or the right button.
+void startDrag(QAbstractItemView* view, Qt::DropActions supported, Qt::DropAction defaultAction,
+               Qt::MouseButton button = Qt::LeftButton);
+void setTestHook(std::function<void(QAbstractItemView*, Qt::MouseButton)> hook);   // tests: instead of dragging
 QString& lastHint();   // the last "running as administrator" hint (for tests)
 
 // "Move to Photos" / "Copy to Photos" next to the pointer while files are dragged over a file

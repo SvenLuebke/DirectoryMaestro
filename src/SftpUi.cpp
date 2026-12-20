@@ -3,6 +3,7 @@
 #include "CommandRegistry.h"
 #include "FilePane.h"
 #include "Window.h"
+#include "FolderTab.h"
 #include "Sftp.h"
 #include "ToolbarBuilder.h"
 #include "Secrets.h"
@@ -279,6 +280,24 @@ void CmdRun::NavServerBookmarks(Window* l, Args)
     QPoint at = QCursor::pos();
     if (auto* b = qobject_cast<QToolButton*>(QApplication::widgetAt(at))) at = b->mapToGlobal(b->rect().bottomLeft());
     m->popup(at);
+}
+
+// {"path": url} (else the active pane's folder): closes the open connection to that server and forgets the
+// password typed in for it. Panes showing the server keep their list and say so; Reconnect (or going to
+// another folder there) connects again. Copy and move jobs have connections of their own and go on.
+void CmdRun::NavDisconnect(Window* l, Args args)
+{
+    QString url = args.value("path").toString();
+    if (url.isEmpty() && l->source()) url = l->source()->path();
+    if (!Remote::isRemote(url)) return;
+    const Remote::Location loc = Remote::Location::parse(url);
+    if (!loc.isValid()) return;
+    Remote::Connection::dropShared(loc);
+    Remote::forgetPassword(loc);
+    for (Window* w : Window::all())
+        for (FolderTab* t : w->allTabs())
+            if (FilePane* p = t->pane(); p && p->isServer() && Remote::sameServer(p->path(), url))
+                p->showDisconnected(loc.display());
 }
 
 // ------------------------------------------------------------------ dialog

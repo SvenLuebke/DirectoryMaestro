@@ -16,6 +16,7 @@
 #include "FolderTreeWindow.h"
 #include "FolderTab.h"
 #include "JobPanel.h"
+#include "ElidedLabel.h"
 #include "JobQueue.h"
 #include "MountWatcher.h"
 #include "ToolbarBuilder.h"
@@ -67,52 +68,26 @@ QString Window::s_title;
 bool Window::s_lockToolbars = true;
 QString Window::s_statusDef;
 
-namespace {
-/// A dock's title: as much of its text as fits, the rest cut off with "..." (the whole text as tooltip then).
-/// It takes the room left beside the dock's buttons and never makes the dock wider.
-class DockTitle : public QLabel
-{
-public:
-    explicit DockTitle(const QString& text) { setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred); setFullText(text); }
-    /// The text to show (shortened when it does not fit). Example: title->setFullText("holiday.jpg")
-    void setFullText(const QString& text) { m_full = text; refit(); }
-    QString fullText() const { return m_full; }
-
-protected:
-    /// Shortens the text again for the new width.
-    void resizeEvent(QResizeEvent* e) override { QLabel::resizeEvent(e); refit(); }
-
-private:
-    /// Shows m_full, cut at the end with "..." when it is wider than the label; the tooltip has it whole then.
-    void refit()
-    {
-        const QString shown = fontMetrics().elidedText(m_full, Qt::ElideRight, qMax(0, width()));
-        if (shown != text()) setText(shown);
-        setToolTip(shown == m_full ? QString() : m_full);
-    }
-    QString m_full;
-};
-}   // namespace
-
 /// A dock title bar with room for buttons of its own: the title, then `extra` (e.g. the preview's Edit),
-/// then Float and Close like the standard title bar. Dragging the title and double-clicking it to
-/// float or dock work as before (QDockWidget handles the mouse on a custom title bar).
-static QWidget* dockTitleBar(QDockWidget* dock, QWidget* extra)
+/// then a small icon button for each of `actions` (e.g. the Jobs dock's Clear finished), then Float and Close
+/// like the standard title bar. The title is an ElidedLabel (`<dock>DockTitle`). Dragging the title and
+/// double-clicking it to float or dock work as before (QDockWidget handles the mouse on a custom title bar).
+static QWidget* dockTitleBar(QDockWidget* dock, QWidget* extra, const QList<QAction*>& actions = {})
 {
     auto* bar = new QWidget;
     bar->setObjectName(dock->objectName() + QStringLiteral("TitleBar"));
     auto* lay = new QHBoxLayout(bar);
     lay->setContentsMargins(6, 1, 1, 1);
     lay->setSpacing(2);
-    auto* title = new DockTitle(dock->windowTitle());
+    auto* title = new ElidedLabel(dock->windowTitle());
     title->setObjectName(dock->objectName() + QStringLiteral("DockTitle"));
-    QObject::connect(dock, &QDockWidget::windowTitleChanged, title, &DockTitle::setFullText);
+    QObject::connect(dock, &QDockWidget::windowTitleChanged, title, &ElidedLabel::setFullText);
     lay->addWidget(title, 1);
     if (extra) lay->addWidget(extra);
-    auto tool = [&](QStyle::StandardPixmap icon, const QString& tip, const char* name) {
+    auto tool = [&](const QIcon& icon, const QString& tip, const QString& name) {
         auto* b = new QToolButton;
         b->setObjectName(name);
-        b->setIcon(dock->style()->standardIcon(icon, nullptr, dock));
+        b->setIcon(icon);
         b->setToolTip(tip);
         b->setAutoRaise(true);
         b->setFocusPolicy(Qt::NoFocus);
@@ -121,8 +96,11 @@ static QWidget* dockTitleBar(QDockWidget* dock, QWidget* extra)
         lay->addWidget(b);
         return b;
     };
-    QToolButton* flt = tool(QStyle::SP_TitleBarNormalButton, Window::tr("Float or dock"), "dockFloat");
-    QToolButton* cls = tool(QStyle::SP_TitleBarCloseButton, Window::tr("Close"), "dockClose");
+    for (QAction* a : actions)   // the button follows the action (enabled, text), the click runs it
+        tool(a->icon(), a->text(), a->objectName())->setDefaultAction(a);
+    const auto standard = [dock](QStyle::StandardPixmap p) { return dock->style()->standardIcon(p, nullptr, dock); };
+    QToolButton* flt = tool(standard(QStyle::SP_TitleBarNormalButton), Window::tr("Float or dock"), "dockFloat");
+    QToolButton* cls = tool(standard(QStyle::SP_TitleBarCloseButton), Window::tr("Close"), "dockClose");
     QObject::connect(flt, &QToolButton::clicked, dock, [dock] { dock->setFloating(!dock->isFloating()); });
     QObject::connect(cls, &QToolButton::clicked, dock, &QDockWidget::close);
     auto features = [dock, flt, cls] {
@@ -223,7 +201,9 @@ Window::Window()
     // Job queue lives in a dock at the bottom; hidden until the first job is started.
     m_jobsDock = new QDockWidget(tr("Jobs"), this);
     m_jobsDock->setObjectName("jobs");
-    m_jobsDock->setWidget(new JobPanel(m_jobsDock));
+    auto* jobs = new JobPanel(m_jobsDock);
+    m_jobsDock->setWidget(jobs);
+    m_jobsDock->setTitleBarWidget(dockTitleBar(m_jobsDock, nullptr, {jobs->clearAction()}));   // Clear finished beside Close
     addDockWidget(Qt::BottomDockWidgetArea, m_jobsDock);
     m_jobsDock->hide();
 
@@ -250,7 +230,7 @@ Window::Window()
     m_previewDock->setTitleBarWidget(dockTitleBar(m_previewDock, m_preview->editBar()));   // Edit beside the dock's buttons
     // its title: what the preview says (the name of the file or folder on screen; "Preview" while there is none)
     connect(m_preview, &PreviewPane::titleChanged, this, [this](const QString& title) {
-        if (auto* t = dynamic_cast<DockTitle*>(m_previewDock->findChild<QLabel*>("previewDockTitle")))
+        if (auto* t = m_previewDock->findChild<ElidedLabel*>("previewDockTitle"))
             t->setFullText(title.isEmpty() ? m_previewDock->windowTitle() : title);
     });
     addDockWidget(Qt::RightDockWidgetArea, m_previewDock);
@@ -284,7 +264,16 @@ void Window::reloadAllToolbars()
 }
 
 /// Shows the job queue dock and brings it to the front.
-void Window::showJobs() { m_jobsDock->show(); m_jobsDock->raise(); }
+/// Shows the Jobs dock. Opened from hidden (and docked), it gets the height of one job (JobPanel::sizeHint),
+/// so the file displays keep their room; a dock made taller stays so while it is open.
+void Window::showJobs()
+{
+    const bool opening = m_jobsDock->isHidden();
+    m_jobsDock->show();
+    m_jobsDock->raise();
+    if (opening && !m_jobsDock->isFloating())   // the dock's size hint: the panel's plus its title bar
+        resizeDocks({m_jobsDock}, {m_jobsDock->sizeHint().height()}, Qt::Vertical);
+}
 
 /// Shows find results (FindResults, "find:<n>") in a tab: the current one if it shows find results
 /// already, else another unlocked find-results tab of this window, else a new tab. Returns its pane.

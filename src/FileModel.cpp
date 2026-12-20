@@ -9,7 +9,9 @@
 #include "Archive.h"
 
 #include <QCoreApplication>
+#include <QAbstractFileIconProvider>
 #include <QFileIconProvider>
+#include <QHash>
 #include <QPixmap>
 #include <QPointer>
 #ifdef Q_OS_WIN
@@ -22,9 +24,35 @@
 
 using C = DisplayConfig;
 
+namespace {
+/// Qt's own icon provider for file lists, with the Type text of a file kept per extension. QFileSystemModel
+/// asks for it again for every file in the folder each time the folder changes, on the GUI thread, and Qt
+/// finds it in the MIME database, reading the start of the file when the name is not enough: deleting
+/// 4000 files from a folder on screen kept the window busy for seconds. Files without an extension, folders
+/// and drives ask Qt each time. The first file of an extension decides its text. GUI thread only (Qt calls
+/// type() only from there).
+class TypeCache : public QAbstractFileIconProvider
+{
+public:
+    QString type(const QFileInfo& info) const override
+    {
+        const QString suffix = info.isFile() ? info.suffix().toLower() : QString();
+        if (suffix.isEmpty()) return QAbstractFileIconProvider::type(info);
+        auto it = m_types.constFind(suffix);
+        if (it == m_types.constEnd()) it = m_types.insert(suffix, QAbstractFileIconProvider::type(info));
+        return it.value();
+    }
+
+private:
+    mutable QHash<QString, QString> m_types;   // extension (lower case) -> Type text
+};
+}
+
 FileModel::FileModel(QObject* parent)
     : QFileSystemModel(parent)
 {
+    static TypeCache types;   // one for every list: the texts are the same everywhere
+    setIconProvider(&types);
     m_iconPool.setMaxThreadCount(2);   // the shell does not get faster with more threads; keeps the disk calm
     m_iconPool.setExpiryTimeout(-1);   // keep the threads (and their COM setup)
     m_placeholder = QFileIconProvider().icon(QAbstractFileIconProvider::File);

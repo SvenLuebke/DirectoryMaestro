@@ -223,7 +223,8 @@ static void renameItem(Window* l, FilePane* p, const QString& src, const QString
 }
 
 /// Starts the walks and reports when the last one is done: one folder with its numbers, several
-/// with their total.
+/// with their total. Walks `only` if given, else the selected folders; with no folder selected every
+/// folder in the list (each gets its size in the Size column), and the folder shown when it has none.
 static void getFolderSize(Window* l, const QString& only)
 {
     FilePane* p = l->source();
@@ -232,6 +233,7 @@ static void getFolderSize(Window* l, const QString& only)
     else if (p) {
         for (const QString& s : p->selectedPaths())
             if (p->isFolder(s)) dirs << s;
+        if (dirs.isEmpty()) dirs = p->shownFolders();
         if (dirs.isEmpty() && !p->isResults()) dirs << p->path();
     }
     if (dirs.isEmpty()) return;

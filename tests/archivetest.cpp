@@ -13,13 +13,17 @@
 #include "../src/FileView.h"
 #include "../src/Job.h"
 #include "../src/PathBar.h"
+#include "../src/PreviewPane.h"
 #include "../src/PreferencesDialog.h"
 #include "../src/RemoteModel.h"
 #include "../src/Sftp.h"
+#include "../src/Window.h"
 
 #include <QTimeZone>
 #include <QApplication>
 #include <QComboBox>
+#include <QTreeView>
+#include <QClipboard>
 #include <QDir>
 #include <QFile>
 #include <QLineEdit>
@@ -515,7 +519,7 @@ int main(int argc, char** argv)
             QStringList files;
             for (const QUrl& u : urls) {
                 CHECK(u.isLocalFile());
-                CHECK(u.toLocalFile().startsWith(ArchiveMimeData::tempRoot() + '/'));
+                CHECK(u.toLocalFile().startsWith(Archive::tempRoot() + '/'));
                 files << QFileInfo(u.toLocalFile()).fileName();
             }
             files.sort();
@@ -554,8 +558,75 @@ int main(int argc, char** argv)
             CHECK(!qobject_cast<ArchiveMimeData*>(mime.get())->extracted());
             CHECK(QFileInfo::exists(zip));   // nothing was taken out of the archive
         }
-        QDir(ArchiveMimeData::tempRoot()).removeRecursively();
+        QDir(Archive::tempRoot()).removeRecursively();
         std::printf("drag out: ok\n");
+    }
+
+    // ------------------------------------------------------------ 4c. programs on items inside an archive
+    if (have7z) {
+        // the helper: files and folders, two items with the same name, a path outside any archive
+        QString folder;
+        QStringList errors;
+        const QStringList got = Archive::unpack({zip + "/top.txt", zip + "/docs", sevenZ + "/top.txt", root + "/x.txt"},
+                                                &folder, &errors);
+        CHECK(got.size() == 4 && folder.startsWith(Archive::tempRoot() + '/'));
+        CHECK(got.value(0) == folder + "/top.txt" && readFile(got.value(0)) == "top level\n");
+        CHECK(got.value(1) == folder + "/docs" && readFile(got.value(1) + "/deep/b.txt") == "bee\n");
+        CHECK(got.value(2) == folder + "/2/top.txt" && readFile(got.value(2)) == "top level\n");
+        CHECK(got.value(3).isEmpty() && errors.size() == 1);
+
+        // the preview: a file is unpacked, read and its copy removed again; a folder is counted from the listing
+        QDir(Archive::tempRoot()).removeRecursively();
+        PreviewPane::Content pc = PreviewPane::load(zip + "/top.txt");
+        CHECK(pc.kind == "text" && pc.text == "top level\n");
+        CHECK(QDir(Archive::tempRoot()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty());
+        pc = PreviewPane::load(zip + "/docs");
+        CHECK(pc.kind == "folder" && pc.text.startsWith("1 folder") && pc.text.contains(", 1 file"));
+        pc = PreviewPane::load(zip + "/nothing.txt");
+        CHECK(pc.kind == "error");
+
+        // a program line run on a selection inside an archive gets unpacked copies, and runs in their folder
+        CommandRegistry::instance().registerBuiltins();
+        Window* l = Window::openNew(zip);
+        FilePane* p = l->source();
+        CHECK(p && p->isArchive());
+        QTreeView* v = p->view();
+        CHECK(waitFor([&] { return v->model()->rowCount(v->rootIndex()) >= 4; }));
+        settle();
+        v->selectionModel()->clearSelection();
+        for (int i = 0; i < v->model()->rowCount(v->rootIndex()); ++i) {
+            const QModelIndex ix = v->model()->index(i, 0, v->rootIndex());
+            if (ix.data().toString() == "top.txt" || ix.data().toString() == "docs")
+                v->selectionModel()->select(ix, QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        }
+#ifdef Q_OS_WIN
+        const QString prog = "cmd";
+#else
+        const QString prog = "sh";
+#endif
+        QStringList gotArgs;
+        QString gotDir;
+        int runs = 0;
+        CommandRegistry::setExternalHook([&](const QString&, const QStringList& a, const QString& d) { gotArgs = a; gotDir = d; ++runs; });
+        l->runCommand(prog + " {F!} {D!}", {});
+        CHECK(runs == 1 && gotArgs.size() == 2);
+        const QString file = QDir::fromNativeSeparators(gotArgs.value(0)), dir = QDir::fromNativeSeparators(gotArgs.value(1));
+        CHECK(file.startsWith(Archive::tempRoot() + '/') && file.endsWith("/top.txt") && readFile(file) == "top level\n");
+        CHECK(dir == QFileInfo(file).path() + "/docs" && readFile(dir + "/a.txt").size() == 5000);
+        CHECK(QDir(gotDir) == QDir(QFileInfo(file).path()));
+        CHECK(QFileInfo::exists(zip));   // the archive itself is untouched
+        // only what the codes stand for is unpacked
+        l->runCommand(prog + " {f!}", {});
+        CHECK(runs == 2 && gotArgs.size() == 1 && !QFileInfo::exists(QFileInfo(QDir::fromNativeSeparators(gotArgs.value(0))).path() + "/docs"));
+        // commands of Directory Maestro itself get the paths in the archive (a copy job reads them from there)
+        QApplication::clipboard()->clear();
+        l->runCommand("edit.copyPath", {{"paths", "{f!}"}});
+        CHECK(QDir::fromNativeSeparators(QApplication::clipboard()->text().trimmed()) == zip + "/top.txt");
+        CommandRegistry::setExternalHook({});
+        l->close();
+        settle();
+        QDir(Archive::tempRoot()).removeRecursively();
+        std::printf("programs on archive items: ok\n");
     }
 
     // ------------------------------------------------------------ 5. copying out (jobs)

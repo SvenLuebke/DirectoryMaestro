@@ -95,8 +95,12 @@ LRESULT CALLBACK forwardMenuMessages(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, 
     return DefSubclassProc(hwnd, msg, wp, lp);
 }
 
-// Shows `cm` at the cursor and runs the chosen entry.
-bool trackAndInvoke(HWND hwnd, IContextMenu* cm, bool extended, ShellMenu::Extras* extras)
+/// Shows `cm` at the cursor and runs the chosen entry (or tells the caller which of Directory Maestro's own
+/// `extras` was chosen). `folder` is given to the entry as its working directory: commands registered in the
+/// registry with "%V" (for the background of a folder: "Open Git Bash here", "Open PowerShell window here",
+/// "Open in Terminal") take the folder from there; without it they fail with "no application is associated".
+/// Returns whether the menu was shown.
+bool trackAndInvoke(HWND hwnd, IContextMenu* cm, bool extended, ShellMenu::Extras* extras, const std::wstring& folder)
 {
     HMENU menu = CreatePopupMenu();
     if (!menu) return false;
@@ -123,6 +127,7 @@ bool trackAndInvoke(HWND hwnd, IContextMenu* cm, bool extended, ShellMenu::Extra
             info.hwnd = hwnd;
             info.lpVerb = MAKEINTRESOURCEA(cmd - kFirstId);
             info.lpVerbW = MAKEINTRESOURCEW(cmd - kFirstId);
+            info.lpDirectoryW = folder.empty() ? nullptr : folder.c_str();
             info.nShow = SW_SHOWNORMAL;
             info.ptInvoke = pt;
             cm->InvokeCommand(reinterpret_cast<LPCMINVOKECOMMANDINFO>(&info));
@@ -145,6 +150,19 @@ struct FreeBitmaps
     }
     ~FreeBitmaps() { if (extras) freeAll(extras->items); }
 };
+
+/// The folder `path` is in, as a working directory: `C:\a\b.txt` gives `C:\a`, `C:\a` gives `C:\`
+/// (a drive's root keeps its backslash). Used by showForItems.
+std::wstring parentFolder(const std::wstring& path)
+{
+    std::wstring p = path;
+    while (p.size() > 3 && (p.back() == L'\\' || p.back() == L'/')) p.pop_back();
+    const size_t cut = p.find_last_of(L"\\/");
+    if (cut == std::wstring::npos) return {};
+    std::wstring dir = p.substr(0, cut);
+    if (dir.size() == 2 && dir[1] == L':') dir += L'\\';
+    return dir;
+}
 
 struct ComInit {   // Qt has usually initialised COM/OLE on the GUI thread already; that is fine
     HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -179,7 +197,7 @@ bool showForItems(void* window, const std::vector<std::wstring>& paths, bool ext
         IContextMenu* cm = nullptr;
         if (SUCCEEDED(parent->GetUIObjectOf(hwnd, static_cast<UINT>(children.size()), children.data(),
                                             IID_IContextMenu, nullptr, reinterpret_cast<void**>(&cm)))) {
-            shown = trackAndInvoke(hwnd, cm, extended, extras);
+            shown = trackAndInvoke(hwnd, cm, extended, extras, parentFolder(paths.front()));
             cm->Release();
         }
         parent->Release();
@@ -205,7 +223,7 @@ bool showForFolder(void* window, const std::wstring& folder, bool extended, Extr
         if (sf) {
             IContextMenu* cm = nullptr;
             if (SUCCEEDED(sf->CreateViewObject(hwnd, IID_IContextMenu, reinterpret_cast<void**>(&cm)))) {
-                shown = trackAndInvoke(hwnd, cm, extended, extras);
+                shown = trackAndInvoke(hwnd, cm, extended, extras, folder);
                 cm->Release();
             }
             sf->Release();

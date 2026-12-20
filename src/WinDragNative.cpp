@@ -166,9 +166,12 @@ private:
 
 // ---------------------------------------------------------------- the drop source
 
+// The drag goes on while the button that started it is held, and drops when it is let go; Esc or the other
+// button cancels. A drag with the right button lets the target ask what to do (Explorer shows its menu).
 class DropSource final : public IDropSource
 {
 public:
+    explicit DropSource(bool right) : m_right(right) {}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override
     {
         if (!out) return E_POINTER;
@@ -185,16 +188,21 @@ public:
     }
     HRESULT STDMETHODCALLTYPE QueryContinueDrag(BOOL escape, DWORD keys) override
     {
-        if (escape || (keys & MK_RBUTTON)) return DRAGDROP_S_CANCEL;   // Esc, or the other button: stop
-        // grfKeyState can lag behind (Qt reads the buttons itself for the same reason)
-        const bool left = (GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000) != 0;
-        if (!(keys & MK_LBUTTON) || !left) return DRAGDROP_S_DROP;
+        const DWORD own = m_right ? MK_RBUTTON : MK_LBUTTON, other = m_right ? MK_LBUTTON : MK_RBUTTON;
+        if (escape || (keys & other)) return DRAGDROP_S_CANCEL;   // Esc, or the other button: stop
+        // grfKeyState can lag behind (Qt reads the buttons itself for the same reason); with swapped buttons
+        // the logical left one is the physical right one
+        const bool swapped = GetSystemMetrics(SM_SWAPBUTTON) != 0;
+        const int vk = m_right == swapped ? VK_LBUTTON : VK_RBUTTON;
+        const bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
+        if (!(keys & own) || !down) return DRAGDROP_S_DROP;
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD) override { return DRAGDROP_S_USEDEFAULTCURSORS; }
 
 private:
     LONG m_refs = 1;
+    bool m_right;
 };
 
 static HGLOBAL makeDropFiles(const std::vector<std::wstring>& paths)
@@ -234,7 +242,8 @@ static HBITMAP makeBitmap(const WinDragImage& img)
 
 }   // namespace
 
-WinDragResult winDragFiles(const std::vector<std::wstring>& paths, unsigned allowedEffects, const WinDragImage* image)
+WinDragResult winDragFiles(const std::vector<std::wstring>& paths, unsigned allowedEffects, const WinDragImage* image,
+                           bool rightButton)
 {
     WinDragResult r;
     if (paths.empty()) return r;
@@ -242,7 +251,7 @@ WinDragResult winDragFiles(const std::vector<std::wstring>& paths, unsigned allo
     if (!drop) return r;
     auto* data = new DataObject;
     data->addGlobal(CF_HDROP, drop);
-    auto* source = new DropSource;
+    auto* source = new DropSource(rightButton);
 
     // the picture under the pointer, drawn by the shell (and by every target that uses its helper)
     if (image && image->bgraPremultiplied && image->width > 0 && image->height > 0) {
@@ -278,7 +287,7 @@ WinDragResult winDragFiles(const std::vector<std::wstring>& paths, unsigned allo
             r.onOwnWindow = true;
             POINT c = pt;
             ScreenToClient(w, &c);
-            PostMessageW(w, WM_LBUTTONUP, 0, MAKELPARAM(c.x, c.y));
+            PostMessageW(w, rightButton ? WM_RBUTTONUP : WM_LBUTTONUP, 0, MAKELPARAM(c.x, c.y));
         }
     }
     source->Release();

@@ -15,6 +15,12 @@ void setToolTipDelay(int ms);
 int toolTipDelay();
 // the toolbars' drag handle drawn as this picture (the icon theme's "builtin-toolbar-grip"); null: the style's own
 void setToolbarGrip(const QIcon& grip);
+// Light or dark (Preferences > General > Appearance): "system", "light" or "dark"
+void setColorScheme(const QString& scheme);
+QString colorScheme();
+QStringList colorSchemes();
+bool colorSchemeSupported();   // false before Qt 6.8: the system decides
+bool isDark();                 // the palette in use is a dark one
 constexpr int kDefaultToolTipDelay = 700;
 constexpr int kDefaultRadius = 6;
 constexpr int kMaxRadius = 14;

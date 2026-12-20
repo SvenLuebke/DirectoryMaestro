@@ -4,6 +4,7 @@
 #include <QStringList>
 #include <QTimer>
 #include <QPersistentModelIndex>
+#include <QPointer>
 #include <QVariantMap>
 #include <QWidget>
 #include <functional>
@@ -43,7 +44,9 @@ public:
 
     QString path() const { return m_path; }
     QStringList selectedPaths() const;
+    QModelIndexList selectedRowIndexes() const;
     QStringList selectedOrCurrentPaths() const;
+    QStringList shownFolders() const;
     QString pasteTarget() const;
     QString currentItemPath() const;
     bool currentIsDir() const;
@@ -54,6 +57,7 @@ public:
     bool isArchive() const;
     bool isResults() const;
     bool isServer() const { return m_isRemote && !isArchive(); }
+    void showDisconnected(const QString& server);
     bool isLoading() const;
     QString remoteError() const;
     static QString displayPath(const QString& path);
@@ -170,6 +174,11 @@ private:
     QPersistentModelIndex m_slowIdx;
     QPoint m_slowPress;
     bool m_slowArmed = false;
+    bool rightButtonEvent(QAbstractItemView* v, QEvent* ev);
+    void dropFiles(const QStringList& sources, const QString& target, Qt::DropAction action, bool ask);
+    QPointer<QAbstractItemView> m_rightView;   ///< pressed with the right button here: menu on release, drag on moving
+    QPoint m_rightPress;
+    QString m_rightTarget;                     ///< "file", "folder" or "empty" under the press
 private:
     bool navigate(const QString& path, bool record);
     void goWhenReachable(const QString& path, const QString& root, bool record);
@@ -224,6 +233,7 @@ private:
     QLabel *m_fbFiles, *m_fbDirs, *m_fbHiddenFiles, *m_fbHiddenDirs;
     QString m_filterKey = QStringLiteral("*");
     bool m_filterFolders = true;
+    bool m_filterCloseOnAction = true;
     FileView* m_view;
     FileIconView* m_iconView;
     QStackedWidget* m_viewStack;

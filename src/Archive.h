@@ -20,7 +20,8 @@
 //   "unrar" - UnRAR64.dll / UnRAR.dll (RARLAB's UnRAR DLL) or libunrar.so: rar only
 // Both are loaded at run time. When the library an extension names is not there, "unrar" falls back
 // to 7-Zip (which reads RAR too); without any library, archives open in their default application.
-// Archives are read-only here: copy items out of them.
+// Archives are read-only here: copy items out of them. Programs and drags to other programs get
+// copies unpacked into a temporary folder (unpack); changes to those copies stay there.
 // Each function is described at its definition in Archive.cpp.
 namespace Archive {
 
@@ -64,6 +65,9 @@ bool items(const QString& archive, const QString& inner, QList<Item>* out, QStri
 
 QStringList extract(const QString& archive, const QHash<int, QString>& targets,
                     const std::function<bool(qint64 bytes)>& progress);
+
+QString tempRoot();
+QStringList unpack(const QStringList& paths, QString* folder, QStringList* errors);
 
 void forget(const QString& archive);
 void forgetPasswords();

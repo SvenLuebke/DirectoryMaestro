@@ -199,7 +199,7 @@ QString& lastHint()
     return h;
 }
 
-static void runDrag(QAbstractItemView* view, Qt::DropActions supported, Qt::DropAction defaultAction);
+static void runDrag(QAbstractItemView* view, Qt::DropActions supported, Qt::DropAction defaultAction, Qt::MouseButton button);
 
 namespace {
 // After a drag the button release may never reach the list (Windows' own drag loop takes it), so the
@@ -230,14 +230,29 @@ protected:
         return QObject::eventFilter(o, e);
     }
 };
+
+/// The test hook of startDrag (setTestHook); empty: real drags.
+std::function<void(QAbstractItemView*, Qt::MouseButton)>& testHook()
+{
+    static std::function<void(QAbstractItemView*, Qt::MouseButton)> hook;
+    return hook;
+}
 }
 
-void startDrag(QAbstractItemView* view, Qt::DropActions supported, Qt::DropAction defaultAction)
+/// Tests: startDrag calls `hook` (with the view and the button) instead of dragging; an empty hook ends that.
+void setTestHook(std::function<void(QAbstractItemView*, Qt::MouseButton)> hook) { testHook() = std::move(hook); }
+
+/// Drags the selection of `view` out, as QAbstractItemView would, with the picture of Preferences > Drag and
+/// Drop. `button`: the button it is dragged with; with the right one it drops when that one is let go, and
+/// the target asks what to do (our file displays: Copy here / Move here; Explorer: its menu). The selection
+/// stays as it was. Used by FileView / FileIconView (left button) and FilePane (right button).
+void startDrag(QAbstractItemView* view, Qt::DropActions supported, Qt::DropAction defaultAction, Qt::MouseButton button)
 {
     // the selection as it was: a drag never changes it (moved items drop out of it by themselves)
     const QItemSelection before = view->selectionModel()->selection();
     const QPersistentModelIndex current = view->selectionModel()->currentIndex();
-    runDrag(view, supported, defaultAction);
+    if (testHook()) testHook()(view, button);   // tests: no real drag (the system's drag loop would block)
+    else runDrag(view, supported, defaultAction, button);
     if (!view->selectionModel()) return;
     if (view->selectionModel()->selection() != before)
         view->selectionModel()->select(before, QItemSelectionModel::ClearAndSelect);
@@ -255,7 +270,7 @@ void startDrag(QAbstractItemView* view, Qt::DropActions supported, Qt::DropActio
     f->armed = true;
 }
 
-static void runDrag(QAbstractItemView* view, Qt::DropActions supported, Qt::DropAction defaultAction)
+static void runDrag(QAbstractItemView* view, Qt::DropActions supported, Qt::DropAction defaultAction, Qt::MouseButton button)
 {
     // one index per item (column 0), in the order shown, only what can be dragged
     QModelIndexList items;
@@ -301,7 +316,8 @@ static void runDrag(QAbstractItemView* view, Qt::DropActions supported, Qt::Drop
         if (supported & Qt::CopyAction) allowed |= 1;   // DROPEFFECT_COPY
         if (supported & Qt::MoveAction) allowed |= 2;   // DROPEFFECT_MOVE
         if (supported & Qt::LinkAction) allowed |= 4;   // DROPEFFECT_LINK
-        const WinDragResult r = winDragFiles(paths, allowed ? allowed : 1u, img.isNull() ? nullptr : &wi);
+        const WinDragResult r = winDragFiles(paths, allowed ? allowed : 1u, img.isNull() ? nullptr : &wi,
+                                             button == Qt::RightButton);
         delete mime;
         done = !r.dropped ? Qt::IgnoreAction : (r.effect & 2) ? Qt::MoveAction : (r.effect & 4) ? Qt::LinkAction : Qt::CopyAction;
         if (r.dropped) return;

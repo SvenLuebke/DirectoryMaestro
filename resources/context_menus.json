@@ -21,7 +21,9 @@
       {"command": "file.delete"},
       {"command": "file.deletePermanent"},
       {"type": "separator"},
-      {"command": "edit.copyPath", "args": {"paths": "{targets}"}, "id": "copyPath"}
+      {"command": "edit.copyPath", "args": {"paths": "{targets}"}, "id": "copyPath"},
+      {"type": "separator"},
+      {"command": "nav.disconnect", "args": {"path": "{target}"}, "id": "disconnect", "when": ["connected"]}
     ]
   },
   "background": {
@@ -35,7 +37,9 @@
       {"command": "edit.selectAll"},
       {"command": "view.filter"},
       {"type": "separator"},
-      {"command": "edit.copyPath", "args": {"paths": "{targets}"}, "id": "copyPath"}
+      {"command": "edit.copyPath", "args": {"paths": "{targets}"}, "id": "copyPath"},
+      {"type": "separator"},
+      {"command": "nav.disconnect", "args": {"path": "{target}"}, "id": "disconnect", "when": ["connected"]}
     ]
   },
   "drive": {
@@ -66,7 +70,9 @@
       {"command": "tab.new", "shortcut": "Ctrl+T"},
       {"command": "tab.close", "shortcut": "Ctrl+W"},
       {"command": "tab.closeOthers"},
-      {"command": "tab.closeRight"}
+      {"command": "tab.closeRight"},
+      {"type": "separator"},
+      {"command": "nav.disconnect", "args": {"path": "{target}"}, "id": "disconnect", "when": ["connected"]}
     ]
   },
   "windowsFiles": {"position": "top", "items": [

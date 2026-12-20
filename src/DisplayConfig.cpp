@@ -16,6 +16,7 @@
 #include "FindResults.h"
 #include "PathEdit.h"
 #include "JobQueue.h"
+#include "Job.h"
 #include "Archive.h"
 #include "DragImage.h"
 #include "StatusBar.h"
@@ -289,6 +290,7 @@ DisplayConfig DisplayConfig::fromJsonOver(DisplayConfig c, const QJsonObject& o)
     const QJsonObject fb = o.value("filterBar").toObject();
     if (fb.contains("key")) c.filterKey = fb.value("key").toString().left(1);
     c.filterFolders = fb.value("filterFolders").toBool(c.filterFolders);
+    c.filterCloseOnAction = fb.value("closeOnAction").toBool(c.filterCloseOnAction);
     if (o.value("windowTitle").isString()) c.windowTitle = o.value("windowTitle").toString();
     c.showHidden = o.value("showHidden").toBool(c.showHidden);
     if (sizeFormats().contains(o.value("sizeFormat").toString())) c.sizeFormat = o.value("sizeFormat").toString();
@@ -346,6 +348,8 @@ DisplayConfig DisplayConfig::fromJsonOver(DisplayConfig c, const QJsonObject& o)
     c.buttonRadius = qBound(0, o.value("appearance").toObject().value("buttonRadius").toInt(c.buttonRadius), 14);
     c.tooltipDelay = qBound(0, o.value("appearance").toObject().value("tooltipDelay").toInt(c.tooltipDelay), 5000);
     c.expertMode = o.value("appearance").toObject().value("expertMode").toBool(c.expertMode);
+    if (const QString s = o.value("appearance").toObject().value("colorScheme").toString(); ButtonStyle::colorSchemes().contains(s))
+        c.colorScheme = s;
     {
         const QJsonObject wp = o.value("windowsProperties").toObject();
         c.propsEnabled = wp.value("enabled").toBool(c.propsEnabled);
@@ -366,6 +370,7 @@ DisplayConfig DisplayConfig::fromJsonOver(DisplayConfig c, const QJsonObject& o)
     const QJsonObject jobs = o.value("jobs").toObject();
     c.jobsShown = qBound(1, jobs.value("shown").toInt(c.jobsShown), 1000);
     c.logEntries = qBound(10, jobs.value("logEntries").toInt(c.logEntries), 100000);
+    c.copyName = jobs.value("copyName").toString(c.copyName);
     {
         if (o.value("admin").toObject().contains("durations")) {
             QStringList parts;
@@ -389,6 +394,7 @@ DisplayConfig DisplayConfig::fromJsonOver(DisplayConfig c, const QJsonObject& o)
     const QJsonObject previewObj = o.value("preview").toObject();
     c.previewWrap = previewObj.value("wrap").toBool(c.previewWrap);
     c.previewLineNumbers = previewObj.value("lineNumbers").toBool(c.previewLineNumbers);
+    c.previewTabWidth = qBound(1, previewObj.value("tabWidth").toInt(c.previewTabWidth), 16);
     const QJsonObject tabsObj = o.value("tabs").toObject();
     c.tabsHideSingle = tabsObj.value("hideSingle").toBool(c.tabsHideSingle);
     c.tabsCloseButtons = tabsObj.value("closeButtons").toBool(c.tabsCloseButtons);
@@ -445,7 +451,7 @@ QJsonObject DisplayConfig::toJson() const
         {"openMenusOnHover", openMenusOnHover},
         {"lockToolbars", lockToolbars},
         {"statusBar", QJsonArray::fromStringList(statusBar.split('\n'))},
-        {"filterBar", QJsonObject{{"key", filterKey}, {"filterFolders", filterFolders}}},
+        {"filterBar", QJsonObject{{"key", filterKey}, {"filterFolders", filterFolders}, {"closeOnAction", filterCloseOnAction}}},
         {"mouse", mouseJson()},
         {"fileTypes", [this] {
             QJsonArray a;
@@ -463,13 +469,13 @@ QJsonObject DisplayConfig::toJson() const
                              {"alternateRows", alternateRows}, {"alternateColor", alternateColor}}},
         {"language", language},
         {"drag", QJsonObject{{"image", dragImage}, {"opacity", dragOpacity}, {"label", dragLabel}}},
-        {"appearance", QJsonObject{{"buttonRadius", buttonRadius}, {"tooltipDelay", tooltipDelay}, {"expertMode", expertMode}}},
+        {"appearance", QJsonObject{{"buttonRadius", buttonRadius}, {"tooltipDelay", tooltipDelay}, {"expertMode", expertMode}, {"colorScheme", colorScheme}}},
         {"windowsProperties", QJsonObject{{"enabled", propsEnabled}, {"network", propsNetwork}, {"cloud", propsCloud}}},
         {"backdrops", QJsonObject{{"fileDisplay", fileBackdrop.toJson()}, {"window", windowBackdrop.toJson()}}},
         {"tray", QJsonObject{{"icon", trayIcon}, {"keepRunning", trayKeepRunning}}},
-        {"preview", QJsonObject{{"wrap", previewWrap}, {"lineNumbers", previewLineNumbers}}},
+        {"preview", QJsonObject{{"wrap", previewWrap}, {"lineNumbers", previewLineNumbers}, {"tabWidth", previewTabWidth}}},
         {"rename", QJsonObject{{"inPlace", renameInPlace}, {"onClick", renameOnClick}, {"select", renameSelect}}},
-        {"jobs", QJsonObject{{"shown", jobsShown}, {"logEntries", logEntries}}},
+        {"jobs", QJsonObject{{"shown", jobsShown}, {"logEntries", logEntries}, {"copyName", copyName}}},
         {"undo", QJsonObject{{"steps", undoSteps}, {"trashOverwritten", undoTrashOverwritten}}},
         {"findResults", QJsonObject{{"kept", findResultsKept}}},
         {"admin", QJsonObject{{"durations", [this] { QJsonArray a; for (int m : adminDurations) a << m; return a; }()}}},
@@ -510,15 +516,16 @@ bool DisplayConfig::save(const DisplayConfig& cfg)
 bool DisplayConfig::operator==(const DisplayConfig& o) const
 {
     return columns == o.columns && resultsColumns == o.resultsColumns && sortColumn == o.sortColumn && sortDescending == o.sortDescending
-        && foldersFirst == o.foldersFirst && selectByName == o.selectByName && windowTitle == o.windowTitle && statusBar == o.statusBar && showHidden == o.showHidden && sizeFormat == o.sizeFormat && openMenusOnHover == o.openMenusOnHover && lockToolbars == o.lockToolbars && filterKey == o.filterKey && filterFolders == o.filterFolders && mouseJson() == o.mouseJson() && fileTypes == o.fileTypes && recursive == o.recursive && recursiveDepth == o.recursiveDepth && viewMode == o.viewMode && thumbnailSize == o.thumbnailSize && thumbnailShape == o.thumbnailShape && thumbnailGap == o.thumbnailGap && thumbnailLayout == o.thumbnailLayout && thumbnailWheelRows == o.thumbnailWheelRows && nameMargin == o.nameMargin && fontSize == o.fontSize
+        && foldersFirst == o.foldersFirst && selectByName == o.selectByName && windowTitle == o.windowTitle && statusBar == o.statusBar && showHidden == o.showHidden && sizeFormat == o.sizeFormat && openMenusOnHover == o.openMenusOnHover && lockToolbars == o.lockToolbars && filterKey == o.filterKey && filterFolders == o.filterFolders && filterCloseOnAction == o.filterCloseOnAction && mouseJson() == o.mouseJson() && fileTypes == o.fileTypes && recursive == o.recursive && recursiveDepth == o.recursiveDepth && viewMode == o.viewMode && thumbnailSize == o.thumbnailSize && thumbnailShape == o.thumbnailShape && thumbnailGap == o.thumbnailGap && thumbnailLayout == o.thumbnailLayout && thumbnailWheelRows == o.thumbnailWheelRows && nameMargin == o.nameMargin && fontSize == o.fontSize
         && rowSpacing == o.rowSpacing && alternateRows == o.alternateRows && alternateColor == o.alternateColor
-        && language == o.language && dragImage == o.dragImage && dragOpacity == o.dragOpacity && dragLabel == o.dragLabel && buttonRadius == o.buttonRadius && tooltipDelay == o.tooltipDelay && expertMode == o.expertMode && propsEnabled == o.propsEnabled && propsNetwork == o.propsNetwork && propsCloud == o.propsCloud && fileBackdrop == o.fileBackdrop && windowBackdrop == o.windowBackdrop
+        && language == o.language && dragImage == o.dragImage && dragOpacity == o.dragOpacity && dragLabel == o.dragLabel && buttonRadius == o.buttonRadius && tooltipDelay == o.tooltipDelay && expertMode == o.expertMode && colorScheme == o.colorScheme && propsEnabled == o.propsEnabled && propsNetwork == o.propsNetwork && propsCloud == o.propsCloud && fileBackdrop == o.fileBackdrop && windowBackdrop == o.windowBackdrop
         && trayIcon == o.trayIcon && trayKeepRunning == o.trayKeepRunning
         && renameInPlace == o.renameInPlace && renameOnClick == o.renameOnClick && renameSelect == o.renameSelect
-        && jobsShown == o.jobsShown && logEntries == o.logEntries
+        && jobsShown == o.jobsShown && logEntries == o.logEntries && copyName == o.copyName
         && undoSteps == o.undoSteps && adminDurations == o.adminDurations && undoTrashOverwritten == o.undoTrashOverwritten && iconTheme == o.iconTheme
         && findResultsKept == o.findResultsKept
         && previewWrap == o.previewWrap && previewLineNumbers == o.previewLineNumbers
+        && previewTabWidth == o.previewTabWidth
         && pathAliases == o.pathAliases && tabsHideSingle == o.tabsHideSingle && tabsCloseButtons == o.tabsCloseButtons && tabIcons == o.tabIcons
         && pathActiveBorder == o.pathActiveBorder && pathActiveBack == o.pathActiveBack && pathButtonsInner == o.pathButtonsInner
         && pathInactiveBorder == o.pathInactiveBorder && pathInactiveBack == o.pathInactiveBack
@@ -542,6 +549,7 @@ void DisplayConfig::applyGlobal() const
 {
     DragImage::setStyle(dragImage, dragOpacity);
     DragImage::setDropLabelEnabled(dragLabel);
+    ButtonStyle::setColorScheme(colorScheme);   // first: it may change the style the others go over
     ButtonStyle::setRadius(buttonRadius);
     ButtonStyle::setToolTipDelay(tooltipDelay);
     setExpert(expertMode);
@@ -559,6 +567,7 @@ void DisplayConfig::applyGlobal() const
     PathAliases::set(aliases);
     JobQueue::instance().setMaxShown(jobsShown);
     FileLog::setMaxEntries(logEntries);
+    Job::setCopyPattern(copyName);
     Undo::setMaxSteps(undoSteps);
     Undo::setTrashOverwritten(undoTrashOverwritten);
     FindResults::setKept(findResultsKept);

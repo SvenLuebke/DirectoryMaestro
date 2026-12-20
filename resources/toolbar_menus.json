@@ -160,6 +160,9 @@
           "command": "settings.reloadScripts"
         },
         {
+          "command": "script.stop"
+        },
+        {
           "type": "separator"
         },
         {

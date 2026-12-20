@@ -6,29 +6,67 @@
 #include <QVariantMap>
 #include <functional>
 
+class FilePane;
 class Window;
 class QJSEngine;
+
+// Scripts run in a thread of their own (Scripting::start). What touches windows, lists or dialogs is done on the
+// GUI thread while the script waits (onGui in ScriptApi.cpp); files and programs are handled in the script's thread.
+// Each function is described at its definition in ScriptApi.cpp.
+
+// One side as scripts see it: window.source (the active side) and window.dest (the other side in
+// dual-pane, else the last used other window). Names and relative paths are taken in its folder.
+// What it is reads without parentheses (side.path, side.selected); what it does is a function (side.select()).
+// Made on the GUI thread (it watches a pane), then moved to the script's thread; m_pane is read on the GUI thread only.
+class ScriptPane : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(QString path READ path)              // its folder
+    Q_PROPERTY(QStringList selected READ selected)  // the selected items (full paths)
+    Q_PROPERTY(QString focused READ focused)        // the item with the focus ("" if none)
+public:
+    explicit ScriptPane(FilePane* pane);
+    QString path() const;
+    QStringList selected() const;
+    QString focused() const;
+    Q_INVOKABLE int select(const QStringList& namesOrPaths);   // selects these; returns how many were found
+    Q_INVOKABLE bool goTo(const QString& path);           // opens a folder there
+    Q_INVOKABLE void refresh();                           // reads its folder again
+    Q_INVOKABLE QString toString() const { return path(); }   // "in " + window.dest, or a side as a path: its folder
+
+private:
+    QPointer<FilePane> m_pane;   // read on the GUI thread only
+};
 
 // The `window` object scripts see. Everything works on the window the script was started from.
 // Paths use the system's separators on the way out and accept either kind on the way in.
 class ScriptApi : public QObject
 {
     Q_OBJECT
+    // What the window is reads without parentheses, read afresh each time; what it does is a function.
+    Q_PROPERTY(QJSValue source READ source)            // the active side: window.source.selected
+    Q_PROPERTY(QJSValue dest READ dest)                // the other side (null if none): window.dest.path
+    Q_PROPERTY(bool isDual READ isDual)                // the window shows two sides
+    Q_PROPERTY(QStringList selected READ selected)     // = source.selected
+    Q_PROPERTY(QString focused READ focused)           // = source.focused
 public:
-    ScriptApi(Window* l, QJSEngine* engine, std::function<void()> pauseWatchdog);
+    ScriptApi(const QPointer<Window>& l, QJSEngine* engine);
+    // The sides handed out: deleted by the caller once the engine is gone.
+    QList<ScriptPane*> takeSides() { QList<ScriptPane*> out; out.swap(m_sides); return out; }
     void setScriptName(const QString& name) { m_name = name; }   // "hello.js": the start of output() lines
 
-    // --- where we are
-    Q_INVOKABLE QString source() const;            // folder of the source pane
-    Q_INVOKABLE QString dest() const;              // folder of the destination ("" if none)
-    Q_INVOKABLE QStringList selected() const;      // selected items (full paths)
-    Q_INVOKABLE QString focused() const;           // the item with the focus ("" if none)
+    // --- where we are: the sides (ScriptPane), and shortcuts for the source
+    QJSValue source() const;
+    QJSValue dest() const;
+    bool isDual() const;
+    QStringList selected() const;
+    QString focused() const;
     // --- window
     Q_INVOKABLE bool run(const QString& commandId, const QVariantMap& args = {});   // any command
-    Q_INVOKABLE bool goTo(const QString& path);
+    Q_INVOKABLE bool goTo(const QString& path);                // = source.goTo(path)
     Q_INVOKABLE void newTab(const QString& path);
-    Q_INVOKABLE int select(const QStringList& namesOrPaths);   // selects these items in the source; returns how many
-    Q_INVOKABLE void refresh();
+    Q_INVOKABLE int select(const QStringList& namesOrPaths);   // = source.select(...)
+    Q_INVOKABLE void refresh();                                // = source.refresh()
     // --- talking to the user
     Q_INVOKABLE void message(const QString& text);              // status bar
     Q_INVOKABLE void alert(const QString& text);
@@ -59,8 +97,9 @@ public:
 
 private:
     QString clean(const QString& p) const;
-    QPointer<Window> m_window;
+    QJSValue side(bool dest) const;
+    QPointer<Window> m_window;   // read on the GUI thread only
+    mutable QList<ScriptPane*> m_sides;
     QJSEngine* m_engine;
-    std::function<void()> m_pause;   // dialogs and waiting do not count against the time limit
     QString m_name = QStringLiteral("script");
 };

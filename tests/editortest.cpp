@@ -336,10 +336,12 @@ int main(int argc, char** argv)
             p = at("view.sortBy size o");
             CHECK(p == (QStringList{"order="}));
             p = at("echo.exe {F");
-            CHECK(p == (QStringList{"{F!}", "{F?}"}));          // a program: the codes only
+            CHECK(p == (QStringList{"{F!}", "{F?}", "{Fd!}", "{Fd?}"}));   // a program: the codes only (also the destination's)
             CHECK(at("echo.exe -n").isEmpty());
             p = at("item.run notepad.exe {f");
-            CHECK(p == (QStringList{"{f!}", "{f?}"}));
+            CHECK(p == (QStringList{"{f!}", "{f?}", "{fd!}", "{fd?}"}));
+            p = at("item.run notepad.exe {fd");
+            CHECK(p == (QStringList{"{fd!}", "{fd?}"}));        // the destination's alone
             CHECK(at("// nav").isEmpty() && at("nav.goto \"D:\\My go").isEmpty() && at("view.sortBy order=desc").isEmpty());
             CHECK(at("nav.goto D:\\x\n/* a\nnav").isEmpty() && !at("nav.goto D:\\x\n/* a */\nnav").isEmpty());
             // taking one replaces the whole word, also the part after the cursor
@@ -565,6 +567,9 @@ int main(int argc, char** argv)
                 auto* cmd = ed.findChild<QPlainTextEdit*>("contextCommand");
                 CHECK(cmd && cmd->isReadOnly() && cmd->toPlainText().startsWith("nav.goto")
                       && !ed.findChild<QToolButton*>("contextChooseFolder")->isEnabled());
+                // the scripts folder button stays usable (it only opens the folder; not clicked here)
+                auto* scripts = ed.findChild<QToolButton*>("contextOpenScripts");
+                CHECK(scripts && scripts->isEnabled() && !scripts->icon().isNull() && scripts->toolTip().contains("scripts folder"));
                 const int n = tree->topLevelItemCount();
                 remove->click();   // greyed: nothing happens
                 CHECK(tree->topLevelItemCount() == n);

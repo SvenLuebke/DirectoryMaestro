@@ -1,4 +1,5 @@
 #include "PreviewPane.h"
+#include "ButtonStyle.h"
 #include "DisplayConfig.h"
 #include "Archive.h"
 #include "Async.h"
@@ -37,6 +38,7 @@
 #include <QScrollBar>
 #include <QStyleOptionSlider>
 #include <QKeyEvent>
+#include <algorithm>
 #include <QLineEdit>
 #include <QTextBlock>
 #include <QMouseEvent>
@@ -316,6 +318,12 @@ public:
         updateMargin();
     }
     bool numbers() const { return m_on; }
+    /// A tab is as wide as `chars` characters of the text's font, also after the font changed (Ctrl+wheel).
+    void setTabChars(int chars)
+    {
+        m_tabChars = chars;
+        fitTabs();
+    }
     /// The width of the numbers' column: the digits of the last line, and a little room (0 when off).
     int numbersWidth() const
     {
@@ -329,6 +337,12 @@ protected:
     {
         QPlainTextEdit::resizeEvent(e);
         placeArea();
+    }
+    /// A new font (zoomed): the tabs keep their width in characters.
+    void changeEvent(QEvent* e) override
+    {
+        QPlainTextEdit::changeEvent(e);
+        if (e->type() == QEvent::FontChange) fitTabs();
     }
 
 private:
@@ -374,8 +388,12 @@ private:
         }
     }
 
+    /// Sets the tab distance from m_tabChars and the font's width of a space.
+    void fitTabs() { setTabStopDistance(m_tabChars * QFontMetricsF(font()).horizontalAdvance(u' ')); }
+
     Area* m_area;
     bool m_on = false;
+    int m_tabChars = 4;
 };
 
 PreviewPane::PreviewPane(QWidget* parent) : QWidget(parent)
@@ -588,12 +606,63 @@ QImage PreviewPane::readPicture(const QString& path, int maxSide, QSize* full)
     return img;
 }
 
+/// The largest file inside an archive that the preview unpacks (bigger ones would keep a worker busy for long).
+static constexpr qint64 kMaxArchivePreview = 100 * 1024 * 1024;
+
+/// load for an item inside an archive (Archive::isInside): a folder shows its counts from the archive's listing,
+/// a file is unpacked into a temp folder (Archive::unpack), loaded from there like any file and the copy removed
+/// again (text and pictures are held in memory). Files over kMaxArchivePreview are not unpacked. Runs on a worker.
+static PreviewPane::Content loadFromArchive(const QString& path, int maxTextBytes, const QString& mode)
+{
+    PreviewPane::Content c;
+    QString archive, inner, err;
+    QList<Archive::Item> items;
+    if (!Archive::split(path, &archive, &inner) || !Archive::items(archive, inner, &items, &err) || items.isEmpty()) {
+        c.kind = "error";
+        c.text = err.isEmpty() ? QCoreApplication::translate("PreviewPane", "Not found") : err;
+        return c;
+    }
+    const Archive::Item& item = items.first();
+    if (item.isDir) {
+        QList<Remote::Entry> entries;
+        if (!Archive::list(archive, inner, &entries, &err)) { c.kind = "error"; c.text = err; return c; }
+        const int dirs = int(std::count_if(entries.cbegin(), entries.cend(), [](const Remote::Entry& e) { return e.isDir; }));
+        c.kind = "folder";
+        c.text = QCoreApplication::translate("PreviewPane", "%n folder(s)", nullptr, dirs) + QStringLiteral(", ")
+                 + QCoreApplication::translate("PreviewPane", "%n file(s)", nullptr, int(entries.size()) - dirs);
+        if (item.modified.isValid()) c.info = QLocale().toString(item.modified, QLocale::ShortFormat);
+        return c;
+    }
+    if (item.size > kMaxArchivePreview) {
+        c.kind = "none";
+        c.text = QCoreApplication::translate("PreviewPane", "Too large to unpack for the preview");
+        c.info = FolderSize::sizeText(item.size);
+        return c;
+    }
+    QString folder;
+    QStringList errors;
+    const QString local = Archive::unpack({path}, &folder, &errors).value(0);
+    if (local.isEmpty()) {
+        c.kind = "error";
+        c.text = errors.join(QStringLiteral("\n"));
+    } else {
+        c = PreviewPane::load(local, maxTextBytes, mode);
+    }
+    QDir(folder).removeRecursively();
+    return c;
+}
+
+/// What the preview shows for path (a file, folder or item inside an archive), read on a worker thread.
+/// maxTextBytes limits the text read; mode is "" (as its content says), "image", "text" or "hex".
+/// Example: load("C:/a/b.txt").kind == "text"
 PreviewPane::Content PreviewPane::load(const QString& path, int maxTextBytes, const QString& mode)
 {
     Content c;
-    if (Vfs::isVirtual(path) && !(Archive::isInside(path) && QFileInfo(path).isFile())) {
+    if (Vfs::isVirtual(path) && !QFileInfo::exists(path)) {
+        if (Archive::isInside(path)) return loadFromArchive(path, maxTextBytes, mode);
         c.kind = "none";
-        c.text = QCoreApplication::translate("PreviewPane", "No preview for items inside archives or on servers");
+        c.text = Remote::isRemote(path) ? QCoreApplication::translate("PreviewPane", "No preview for items on servers")
+                                        : QCoreApplication::translate("PreviewPane", "No preview for this item");
         return c;
     }
     const QFileInfo fi(path);
@@ -883,7 +952,9 @@ void PreviewPane::showFindCount()
     else if (none) m_findCount->setText(tr("Not found"));
     else if (const int cur = findCurrent()) m_findCount->setText(tr("%1 of %2").arg(cur).arg(m_matchStarts.size()));
     else m_findCount->setText(tr("%n match(es)", nullptr, int(m_matchStarts.size())));
-    m_findEdit->setStyleSheet(none ? QStringLiteral("background:#f6d5d1;") : QString());
+    // a red tint for "not found", dark red on a dark palette (the text stays the palette's)
+    m_findEdit->setStyleSheet(!none ? QString() : ButtonStyle::isDark() ? QStringLiteral("background:#5c2b29;")
+                                                                         : QStringLiteral("background:#f6d5d1;"));
 }
 
 bool PreviewPane::findNext(bool backward)
@@ -1150,8 +1221,6 @@ void PreviewPane::setLineNumbers(bool on)
     static_cast<NumberedText*>(m_text)->setNumbers(on && m_kind == "text");
 }
 
-/// Takes the preview settings: wrapping and line numbers. At the window's start and when Preferences are
-/// applied (Window::applyDisplayToAll).
 /// The mode buttons' pictures from the icon theme in use ("image-x-generic", "text-x-generic",
 /// "application-octet-stream"), 16 x 16; a button whose picture the theme lacks shows its word.
 /// Called at the start and by applyDisplay (after a change of the icon theme).
@@ -1166,11 +1235,14 @@ void PreviewPane::updateModeIcons()
     }
 }
 
+/// Takes the preview settings: wrapping, line numbers and the width of a tab. At the window's start and when
+/// Preferences are applied (Window::applyDisplayToAll).
 void PreviewPane::applyDisplay(const DisplayConfig& cfg)
 {
     updateModeIcons();   // the icon theme may have changed
     setWordWrap(cfg.previewWrap);
     setLineNumbers(cfg.previewLineNumbers);
+    static_cast<NumberedText*>(m_text)->setTabChars(cfg.previewTabWidth);
 }
 
 /// The preview's own menu switched wrapping (wrap) or the line numbers (else) to on: saved as the setting
