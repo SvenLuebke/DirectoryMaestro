@@ -3090,6 +3090,8 @@ int main(int argc, char** argv)
             if (other) {
                 other->goTo(R + "/js");
                 CHECK(waitFor([&] { return other->path() == QDir::cleanPath(R + "/js") && other->view()->model()->rowCount(other->view()->rootIndex()) >= 4; }));
+                // the file api.js wrote, in the source's list (on macOS the file watcher tells it later)
+                CHECK(waitFor([&] { return rowByName(p->view(), p->view()->rootIndex(), "made.txt").isValid(); }));
                 err.clear();
                 CHECK(Scripting::runCode(l, R"(
                     if (!window.isDual) throw new Error("isDual");

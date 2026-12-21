@@ -484,7 +484,7 @@ FilePane::FilePane(const QString& path, QWidget* parent)
     connect(m_view->selectionModel(), &QItemSelectionModel::selectionChanged,
             this, [this] { scheduleStats(false); });
     connect(m_view, &FileView::filesDropped, this, &FilePane::dropFiles);
-    connect(m_view, &QTreeView::activated, this, &FilePane::onItemActivated);   // double-click or Enter
+    connect(m_view, &QTreeView::activated, this, &FilePane::onItemActivated);   // double-click (Enter: eventFilter)
     connect(m_view, &FileView::emptyDoubleClicked, this, [this] { runMouseAction("empty", "double"); });
     connect(m_pathEdit, &QLineEdit::returnPressed, this, [this] {
         const QString typed = m_pathEdit->text();
@@ -2106,6 +2106,13 @@ bool FilePane::eventFilter(QObject* obj, QEvent* ev)
         if (!m_filterKey.isEmpty() && ke->text() == m_filterKey) { openFilterBar(); return true; }
         if (ke->key() == Qt::Key_Escape && filterBarVisible()) { closeFilterBar(); return true; }
         if (ke->key() == Qt::Key_Backspace) { goUp(); return true; }
+        // Enter opens the current item on every system (Qt's lists start renaming on macOS instead)
+        if ((ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter)
+            && (ke->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier) {
+            const QModelIndex cur = static_cast<QAbstractItemView*>(obj)->currentIndex();
+            if (cur.isValid()) onItemActivated(cur);
+            return true;
+        }
     }
     return QWidget::eventFilter(obj, ev);
 }

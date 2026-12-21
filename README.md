@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.1.2--alpha-orange">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.1.3--alpha-orange">
   <img alt="C++17" src="https://img.shields.io/badge/C%2B%2B-17-blue">
   <img alt="Qt 6" src="https://img.shields.io/badge/Qt-6-41cd52">
   <img alt="Platforms" src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows-lightgrey">
