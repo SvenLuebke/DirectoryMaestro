@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #include "JobQueue.h"
 #include "FolderSize.h"
 #include "InternalCommands.h"

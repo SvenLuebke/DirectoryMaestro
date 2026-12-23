@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 // Not compiled: lists the labels and titles of the built-in toolbars (resources/toolbar_*.json) so that
 // lupdate puts them into the translation files. ToolbarBuilder translates labels in the "Toolbars"
 // context when it builds the bars; labels you typed yourself stay as they are unless a translation

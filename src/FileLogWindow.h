@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #pragma once
 // Tools > Log: two tabs. "File Actions" is the log of FileLog.h as a table (newest first), with a filter;
 // "Output" shows the text messages of Messages.h (what did not work, warnings).

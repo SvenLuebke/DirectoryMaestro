@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #include "Layouts.h"
 #include "Window.h"
 #include "Icons.h"
@@ -876,6 +878,9 @@ void Window::setActiveSide(int side)
 }
 
 /// The current tab of the active side gets the "active" path field; every other one the inactive look.
+/// The keyboard focus goes along when it is in another file display of this window: otherwise it would make
+/// that side active again as soon as it comes back (for example when a dialog such as Connect to Server closes),
+/// and commands would act on the side without the colour.
 void Window::updateActiveMarks()
 {
     for (int side = 0; side < 2; ++side) {
@@ -884,6 +889,12 @@ void Window::updateActiveMarks()
             if (auto* t = qobject_cast<FolderTab*>(m_sides[side]->widget(i)))
                 t->setActive(t == cur && side == m_activeSide);
     }
+    FilePane* src = source();
+    for (QWidget* w = QApplication::focusWidget(); src && w && w->window() == this; w = w->parentWidget())
+        if (auto* p = qobject_cast<FilePane*>(w)) {
+            if (p != src) src->currentView()->setFocus();
+            break;
+        }
 }
 
 /// Closes tab i of side (a locked tab only shows a message); the last tab of the window closes the window.

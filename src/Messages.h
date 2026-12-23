@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #pragma once
 // Text messages for the person using the program: the "Output" tab of the Log window (Tools > Log).
 // Anything that did not work and has no better place to say so writes a line here (instead of qWarning:

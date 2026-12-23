@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #include "Layouts.h"
 #include "Tray.h"
 #include "Window.h"
@@ -9,6 +11,7 @@
 #include <QPainterPath>
 #include <QPointer>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QSystemTrayIcon>
 
 namespace Tray {
@@ -75,8 +78,18 @@ static void bringToFront(Window* l)
     l->activateWindow();
 }
 
+static bool g_sessionPending = false;   // openSessionOnFirstWindow
+
+/// After a start in the notification area only (main, --tray): the first window the icon opens (a click, New
+/// Window, a window from its menu) comes back with the last session, as a normal start would show it.
+void openSessionOnFirstWindow() { g_sessionPending = true; }
+
 static Window* openWindow()
 {
+    if (g_sessionPending) {
+        g_sessionPending = false;
+        return Layouts::openLastSession();
+    }
     // the folder of the window closed last, else the home folder
     const QString last = QSettings().value("window/lastFolder").toString();
     return Window::openNew(!last.isEmpty() && QDir(last).exists() ? last : QDir::homePath());
@@ -142,10 +155,14 @@ QMenu* buildMenu(QWidget* parent)
     return m;
 }
 
+/// Shows or removes the icon and sets whether Directory Maestro keeps running without a window (only with the
+/// icon). In Qt's test mode (tests, --screenshot) there is no icon: Windows remembers every program file that
+/// showed one as an entry of its own in the taskbar settings, so a copy in the build folder would add one.
+/// Called by DisplayConfig::applyGlobal.
 void apply(bool show, bool keepRunning)
 {
     g_keepRunning = keepRunning;
-    if (show && available()) {
+    if (show && available() && !QStandardPaths::isTestModeEnabled()) {
         if (!g_icon) {
             g_icon = new QSystemTrayIcon(appIcon(), qApp);
             g_icon->setObjectName("trayIcon");

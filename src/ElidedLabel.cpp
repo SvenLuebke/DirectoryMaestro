@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #include "ElidedLabel.h"
 
 /// A label for `text`, shortened by `mode` when it is wider than the label. Its width comes from the layout

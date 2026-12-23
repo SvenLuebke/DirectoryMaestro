@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #include "Layouts.h"
 #include "AdminMode.h"
 #include <cstdio>
@@ -29,6 +31,15 @@
 // application into the paths and the registry key).
 static const char kOrganization[] = "SvenLuebke";
 static const char kApplication[] = "Directory Maestro";
+
+/// Runs Directory Maestro until it ends; returns its exit code. Used by main for a start with a window and for
+/// one in the notification area only.
+static int runEventLoop(QApplication& app)
+{
+    const int rc = app.exec();
+    FolderSize::cancelAll();   // a long folder size walk must not keep Directory Maestro from quitting
+    return rc;
+}
 
 int main(int argc, char** argv)
 {
@@ -78,6 +89,7 @@ int main(int argc, char** argv)
     QString screenshot;
     int screenshotDelay = -1;   // --screenshot-delay <ms>: the wait after the last command; -1: the default
     bool dual = false, editor = false;
+    bool inTray = false;   // --tray: the login entry's "only in the notification area"
     QString prefsPage, prefsSearch;
     QList<QPair<QString, QVariantMap>> commands;   // --command id[:{json args}] (development aid)
     const QStringList args = app.arguments();
@@ -85,6 +97,8 @@ int main(int argc, char** argv)
         if (args[i] == "--screenshot" && i + 1 < args.size()) screenshot = args[++i];
         else if (args[i] == "--screenshot-delay" && i + 1 < args.size()) screenshotDelay = qBound(0, args[++i].toInt(), 600000);
         else if (args[i] == "--dual") dual = true;
+        else if (args[i] == "--autostart") {}   // started with the login (Platform::setAutostart); a marker only
+        else if (args[i] == "--tray") inTray = true;
         else if (args[i] == "--admin-minutes" && i + 1 < args.size()) AdminMode::begin(qint64(qBound(1, args[++i].toInt(), 1440)) * 60000);
         else if (args[i] == "--editor") editor = true;
         else if (args[i] == "--prefs" && i + 1 < args.size()) prefsPage = args[++i];
@@ -99,8 +113,17 @@ int main(int argc, char** argv)
         else { start = args[i]; startGiven = true; }
     }
 
-    Window* l = Window::openNew(start);
-    if (!startGiven && screenshot.isEmpty()) Layouts::restoreSession(l);   // the folders of the last session
+    // --tray: no window while the tray icon is shown and keeps Directory Maestro running; the first window
+    // opened from it brings back the last session (Tray::openSessionOnFirstWindow)
+    if (inTray && !startGiven && screenshot.isEmpty() && commands.isEmpty()) {
+        DisplayConfig::load().applyGlobal();   // the tray icon, as the first window would set it up
+        if (Tray::keepsRunning()) {
+            Tray::openSessionOnFirstWindow();
+            return runEventLoop(app);
+        }
+    }
+    // without a folder on the command line: the folders of the last session
+    Window* l = !startGiven && screenshot.isEmpty() ? Layouts::openLastSession() : Window::openNew(start);
     if (dual) l->setDual(true);
     int delay = 400;
     for (const auto& c : std::as_const(commands)) {   // run commands one after another, giving models time to load
@@ -127,7 +150,5 @@ int main(int argc, char** argv)
             QTimer::singleShot(settle, &app, [l, screenshot, &app] { l->grab().save(screenshot); app.quit(); });
         }
     }
-    const int rc = app.exec();
-    FolderSize::cancelAll();   // a long folder size walk must not keep Directory Maestro from quitting
-    return rc;
+    return runEventLoop(app);
 }

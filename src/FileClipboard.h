@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #pragma once
 // Files on the system clipboard (Edit > Copy / Cut / Paste, Ctrl+C / Ctrl+X / Ctrl+V), in the formats
 // other file managers use: file URLs plus "Preferred DropEffect" (Windows Explorer),

@@ -4,7 +4,9 @@ if(NOT DEFINED CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_CONFIGURATION_TYPES "Release;Debug;RelWithDebInfo;MinSizeRel" CACHE STRING "")
 endif()
 
-project(DirectoryMaestro VERSION 0.1.3 LANGUAGES CXX)
+# the version is the newest git tag v<major>.<minor>.<patch> (cmake/version_from_git.cmake)
+include(cmake/version_from_git.cmake)
+project(DirectoryMaestro VERSION ${DIRMAESTRO_PROJECT_VERSION} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -276,7 +278,9 @@ endif()
 
 if(APPLE)
     install(TARGETS DirectoryMaestro BUNDLE DESTINATION ".")
-    install(FILES README.md DESTINATION ".")
+    # the licences: Directory Maestro's (GPL-3.0) and those of the libraries in the bundle (THIRD-PARTY-NOTICES.md)
+    install(FILES README.md LICENSE THIRD-PARTY-NOTICES.md DESTINATION ".")
+    install(DIRECTORY licenses DESTINATION ".")
 
     set(CPACK_GENERATOR "DragNDrop")
     set(CPACK_PACKAGE_NAME "DirectoryMaestro")
@@ -297,7 +301,9 @@ if(UNIX AND NOT APPLE)
                        \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/directorymaestro\" SYMBOLIC)")
     install(FILES packaging/directorymaestro.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
     install(FILES packaging/directorymaestro.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
-    install(FILES README.md DESTINATION ${CMAKE_INSTALL_DOCDIR})
+    install(FILES README.md LICENSE THIRD-PARTY-NOTICES.md DESTINATION ${CMAKE_INSTALL_DOCDIR})
+    # Debian looks for the licence in /usr/share/doc/<package>/copyright (the package is "directorymaestro")
+    install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/directorymaestro RENAME copyright)
 
     set(CPACK_GENERATOR "DEB")
     set(CPACK_PACKAGE_NAME "directorymaestro")
@@ -364,6 +370,7 @@ set_tests_properties(dnd-and-roles PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offsc
 add_executable(displaytest tests/displaytest.cpp)
 find_package(Qt6 REQUIRED COMPONENTS Test Network)
 target_link_libraries(displaytest PRIVATE maestro_core Qt6::Test)
+target_compile_definitions(displaytest PRIVATE DIRMAESTRO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")   # the licence files
 add_test(NAME display-and-tabs COMMAND displaytest)
 set_tests_properties(display-and-tabs PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #pragma once
 #include <QPersistentModelIndex>
 #include <QPointer>
@@ -65,6 +67,10 @@ private:
     QWidget* buildTrayPage();
     class QCheckBox* m_trayIcon = nullptr;
     class QCheckBox* m_trayKeepRunning = nullptr;
+    class QCheckBox* m_autostart = nullptr;        // Start: with the login (Platform::setAutostart)
+    class QCheckBox* m_autostartTray = nullptr;    //   only in the notification area (--tray)
+    class QLabel* m_autostartOther = nullptr;      //   the entry starts another program file
+    void applyAutostart();
     Backdrop::Spec backdropFromUi(int which) const;   // 0 = file displays, 1 = window window
     void refreshBackdropPreview(int which);
     struct BackdropUi { QLineEdit* image = nullptr; QComboBox* mode = nullptr; class QSpinBox* opacity = nullptr; QLabel* preview = nullptr; };
@@ -113,6 +119,7 @@ private:
     QCheckBox* m_previewWrap = nullptr;
     QCheckBox* m_previewLineNumbers = nullptr;
     QSpinBox* m_previewTabWidth = nullptr;
+    QSpinBox* m_previewServerMB = nullptr;
     QCheckBox* m_tabsCloseButtons = nullptr;
     QCheckBox* m_pathButtonsInner = nullptr;
     QCheckBox* m_tabDoubleClose = nullptr;

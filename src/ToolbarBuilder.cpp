@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #include "ContextMenu.h"
 #include "UtilsJson.h"
 #include "Messages.h"

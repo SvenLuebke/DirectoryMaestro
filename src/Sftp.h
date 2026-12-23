@@ -1,7 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #pragma once
 #include <QDateTime>
 #include <QList>
 #include <QMutex>
+#include <QSet>
 #include <QString>
 #include <functional>
 #include <memory>
@@ -106,6 +109,7 @@ public:
     static std::shared_ptr<Connection> shared(const Location& loc, QString* err);
     static std::shared_ptr<Connection> open(const Location& loc, QString* err);
     static void dropShared(const Location& loc);
+    static bool dropSharedExcept(const QSet<QString>& keys);
     static std::shared_ptr<Connection> existing(const Location& loc);
 
     // Paths here are paths on the server ("/srv/x", Location::path), not URLs. A function returning bool
@@ -125,6 +129,7 @@ public:
     bool symlink(const QString& target, const QString& linkPath, QString* err = nullptr);
     std::unique_ptr<File> openFile(const QString& path, bool write, QString* err = nullptr, uint mode = 0644);
     bool freeSpace(const QString& path, qint64* freeBytes, qint64* totalBytes);
+    bool download(const QString& path, const QString& localFile, qint64 maxBytes = -1, QString* err = nullptr);
     bool isAlive();
     QString lastError() const;
 

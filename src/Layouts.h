@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #pragma once
 #include <QDialog>
 #include <QJsonObject>
@@ -43,6 +45,7 @@ bool load(Window* l, const QString& name, bool newWindow = false);   // false if
 QString sessionFile();
 void saveSession(Window* l);
 bool restoreSession(Window* l);                             // false if there is none
+Window* openLastSession();                                  // a new window in the home folder, then the session
 
 }
 

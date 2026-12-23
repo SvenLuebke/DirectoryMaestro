@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #include "Job.h"
 #include "AdminMode.h"
 #include "PreferencesDialog.h"
@@ -30,6 +32,7 @@
 #include "ToolbarBuilder.h"
 #include "MenuHover.h"
 #include "Tray.h"
+#include "Platform.h"
 
 #include <QCheckBox>
 #include "SettingsSets.h"
@@ -126,9 +129,10 @@ PreferencesDialog::PreferencesDialog(QWidget* parent)
     addPage("sets", tr("General"), tr("Settings Sets"), buildSetsPage(),
             {tr("set"), tr("sets"), tr("profile"), tr("group"), tr("switch"), tr("backup"), tr("export"), tr("reset"),
              tr("defaults"), tr("fresh"), tr("configuration")});
-    addPage("tray", tr("General"), tr("Tray Icon"), buildTrayPage(),
+    addPage("tray", tr("General"), tr("Start and Tray Icon"), buildTrayPage(),
             {tr("tray"), tr("notification area"), tr("system tray"), tr("icon"), tr("background"),
-             tr("keep running"), tr("taskbar")});
+             tr("keep running"), tr("taskbar"), tr("start"), tr("startup"), tr("autostart"), tr("login"), tr("log in"),
+             tr("sign in")});
     addPage("admin", tr("General"), tr("Administrator Mode"), buildAdminPage(),
             {tr("admin"), tr("administrator"), tr("elevated"), tr("uac"), tr("rights"), tr("minutes"), tr("time")});
     addPage("columns", tr("File Displays"), tr("Columns and Sorting"), buildColumnsPage(),
@@ -1342,6 +1346,15 @@ QWidget* PreferencesDialog::buildPreviewPage()
     m_previewTabWidth->setSuffix(tr(" characters"));
     m_previewTabWidth->setToolTip(tr("How wide a tab is in the preview's text, counted in characters of its font"));
     form->addRow(tr("Tab width"), m_previewTabWidth);
+    m_previewServerMB = new QSpinBox;
+    m_previewServerMB->setObjectName("previewServerMB");
+    m_previewServerMB->setRange(0, 1024);
+    m_previewServerMB->setPrefix(tr("up to "));
+    m_previewServerMB->setSuffix(tr(" MB"));
+    m_previewServerMB->setSpecialValueText(tr("no preview"));
+    m_previewServerMB->setToolTip(tr("Files on SFTP servers are downloaded for the preview each time they are shown. "
+                                     "A larger picture is not shown; of other files only the start is fetched."));
+    form->addRow(tr("Files on servers"), m_previewServerMB);
     auto* note = new QLabel(tr("<small>Wrapping and line numbers can also be switched with a right-click in the preview's text.</small>"));
     note->setWordWrap(true);
     form->addRow(QString(), note);
@@ -1424,9 +1437,60 @@ QWidget* PreferencesDialog::buildTrayPage()
         none->setWordWrap(true);
         lay->addWidget(none);
     }
+    // Start: kept in the system's own entry (Platform::autostart), not in the settings, read here and written by apply
+    lay->addSpacing(12);
+    lay->addWidget(new QLabel(tr("<b>Start</b>")));
+    m_autostart = new QCheckBox(tr("Start Directory Maestro when I log in"));
+    m_autostart->setObjectName("autostart");
+    m_autostartTray = new QCheckBox(tr("Only the icon in the notification area, without a window"));
+    m_autostartTray->setObjectName("autostartTray");
+    m_autostartTray->setToolTip(tr("Needs the icon above and \"keep running\". A click on the icon then opens a "
+                                   "window with the folders of the last session."));
+    m_autostartOther = new QLabel;
+    m_autostartOther->setObjectName("autostartOther");
+    m_autostartOther->setWordWrap(true);
+    m_autostartOther->hide();
+    lay->addWidget(m_autostart);
+    auto* startIndent = new QHBoxLayout;
+    startIndent->addSpacing(20);
+    startIndent->addWidget(m_autostartTray, 1);
+    lay->addLayout(startIndent);
+    lay->addWidget(m_autostartOther);
+    const Platform::Autostart entry = Platform::autostart();
+    m_autostart->setChecked(entry.on);
+    m_autostartTray->setChecked(entry.args.contains(QStringLiteral("--tray")));
+    if (entry.on && !Platform::pathsEqual(entry.program, Platform::autostartProgram())) {
+        m_autostartOther->setText(tr("<small>It starts %1 now. OK makes it start this program.</small>")
+                                      .arg(entry.program.toHtmlEscaped()));
+        m_autostartOther->show();
+    }
     lay->addStretch(1);
     connect(m_trayIcon, &QCheckBox::toggled, m_trayKeepRunning, &QWidget::setEnabled);
+    // without the icon kept running, a start in the notification area would show nothing
+    auto trayStart = [this] {
+        m_autostartTray->setEnabled(m_autostart->isChecked() && m_trayIcon->isChecked() && m_trayKeepRunning->isChecked());
+    };
+    for (QCheckBox* b : {m_autostart, m_trayIcon, m_trayKeepRunning}) connect(b, &QCheckBox::toggled, this, trayStart);
+    trayStart();
     return w;
+}
+
+/// Writes the system's entry for starting with the login (Platform::setAutostart) when the Start options differ
+/// from it, or when it starts another program file. Not a display setting: Settings Sets and the defaults leave
+/// it alone. Used by apply.
+void PreferencesDialog::applyAutostart()
+{
+    const bool on = m_autostart->isChecked();
+    QStringList args{QStringLiteral("--autostart")};
+    if (m_autostartTray->isChecked()) args << QStringLiteral("--tray");
+    const Platform::Autostart now = Platform::autostart();
+    if (on == now.on && (!on || (now.args == args && Platform::pathsEqual(now.program, Platform::autostartProgram()))))
+        return;
+    QString err;
+    if (!Platform::setAutostart(on, args, &err))
+        QMessageBox::warning(this, tr("Preferences"), err);
+    else
+        m_autostartOther->hide();
 }
 
 QWidget* PreferencesDialog::buildAdminPage()
@@ -2427,6 +2491,7 @@ void PreferencesDialog::load(const DisplayConfig& c)
     m_previewWrap->setChecked(c.previewWrap);
     m_previewLineNumbers->setChecked(c.previewLineNumbers);
     m_previewTabWidth->setValue(c.previewTabWidth);
+    m_previewServerMB->setValue(c.previewServerMB);
     m_tabsCloseButtons->setChecked(c.tabsCloseButtons);
     m_pathButtonsInner->setChecked(c.pathButtonsInner);
     m_tabDoubleClose->setChecked(c.mouseAction("tab", "double").command == QLatin1String(Cmd::TabClose));
@@ -2520,6 +2585,7 @@ DisplayConfig PreferencesDialog::currentDisplay() const
     c.previewWrap = m_previewWrap->isChecked();
     c.previewLineNumbers = m_previewLineNumbers->isChecked();
     c.previewTabWidth = m_previewTabWidth->value();
+    c.previewServerMB = m_previewServerMB->value();
     c.tabsCloseButtons = m_tabsCloseButtons->isChecked();
     c.pathButtonsInner = m_pathButtonsInner->isChecked();
     c.pathActiveBorder = m_pathColorButtons.value("activeBorder")->property("color").toString();
@@ -2570,6 +2636,7 @@ bool PreferencesDialog::apply()
     m_loaded = c;
     MenuHover::setEnabled(c.openMenusOnHover);
     c.applyGlobal();
+    applyAutostart();
     refreshArchiveStatus();
     Window::applyDisplayToAll(c);
     // the new-tab key lives with the toolbar items (File > New Tab), not in the display settings

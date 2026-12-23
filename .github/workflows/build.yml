@@ -27,6 +27,8 @@ jobs:
       VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\vcpkg-cache
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # with the tags: the version is the newest tag (cmake/version_from_git.cmake)
 
       # Qt with aqtinstall run directly (install-qt-action hid its error message), cached in C:\Qt
       - uses: actions/setup-python@v6
@@ -108,7 +110,8 @@ jobs:
           windeployqt --release --no-compiler-runtime --dir $out "$out\DirectoryMaestro.exe"
           Copy-Item "$env:VCPKG_ROOT_X64\bin\*.dll" $out                           # libssh + OpenSSL + zlib
           Copy-Item "C:\Program Files\7-Zip\7z.dll" $out -ErrorAction SilentlyContinue   # archives as folders
-          Copy-Item README.md, LICENSE* $out -ErrorAction SilentlyContinue
+          Copy-Item README.md, LICENSE, THIRD-PARTY-NOTICES.md $out                 # the licences (also of the DLLs)
+          Copy-Item -Recurse licenses $out
           # windeployqt adds Qt Quick with its helpers, as the program uses Qt's script engine (Qml); the
           # program needs none of it (dumpbin /dependents: Core, Gui, Widgets, Qml -> Network, Svg; libssh
           # -> libcrypto). Without these about 45 of 91 MB: software OpenGL, D3D compiler, Qt Quick, the QML
@@ -148,6 +151,8 @@ jobs:
             libssh-dev qt6-svg-plugins 7zip fonts-dejavu-core
 
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # with the tags: the version is the newest tag (cmake/version_from_git.cmake)
 
       - name: Build
         run: |
@@ -180,6 +185,8 @@ jobs:
     runs-on: macos-15   # arm64
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # with the tags: the version is the newest tag (cmake/version_from_git.cmake)
 
       - name: Packages
         run: brew install cmake ninja qt libssh

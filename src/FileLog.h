@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #pragma once
 // The file action log: what copy / move / delete / rename / new folder did, one entry per item that was
 // asked for (a copied folder is one entry). Kept in memory and in <app data>/file_actions.log (tab

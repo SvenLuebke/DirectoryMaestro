@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 // The last line every test program prints: its result and the platform it ran on, so a result copied out of a
 // build log (GitHub Actions: Linux, Windows, macOS) says where it came from.
 #pragma once

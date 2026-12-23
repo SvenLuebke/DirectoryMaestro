@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 // Languages (translations/maestro_*.ts, Preferences > General > Language) and the drag picture
 // (Preferences > File Displays > Drag and Drop).
 #include "TestResult.h"

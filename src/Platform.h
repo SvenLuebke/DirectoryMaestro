@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #pragma once
 #include <QString>
 #include <QStringList>
@@ -44,5 +46,18 @@ QStringList knownFolderNames();
 // file model cannot open by their \\server path (\\wsl.localhost\Debian). "" and *error on failure;
 // "" elsewhere.
 QString driveForShare(const QString& share, QString* error = nullptr);
+
+// Starting with the person's login (Preferences > General > Start and Tray Icon): the system's own entry is the only
+// place this is kept. Windows: a value under HKCU\...\CurrentVersion\Run; Linux: an XDG autostart .desktop
+// file; macOS: a LaunchAgent. In Qt's test mode (tests, --screenshot's sandbox) a file in the test folders
+// stands in for it, so the system is never changed there.
+struct Autostart {
+    bool on = false;
+    QString program;    // the program file the entry starts (native separators)
+    QStringList args;   // what follows it ("--autostart", "--tray")
+};
+Autostart autostart();
+QString autostartProgram();   // what setAutostart writes: this program (on Linux the AppImage, when run from one)
+bool setAutostart(bool on, const QStringList& args = {}, QString* error = nullptr);
 
 }

@@ -1,6 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #pragma once
-// "Item already exists": the item being copied / moved and the one already in the destination one
-// above the other in a table (size, modified, type, folder), with what differs marked, and the choices:
+// "Item already exists": the item already in the destination ("Existing", left) and the one being copied /
+// moved ("New file", right) side by side in a table (name, path, size, modified), with what differs marked, and the choices:
 // Overwrite, Overwrite if Newer, Keep Both, Skip, Cancel Job; "for all remaining conflicts" makes the
 // answer hold for the rest of the job.
 #include "Job.h"
@@ -18,7 +20,7 @@ class ConflictDialog : public QDialog
     Q_OBJECT
 public:
     struct Info {
-        QString path, name, folder, type;
+        QString path, name, folder;
         bool known = false;    // size and date are known (not for items on a server)
         bool isDir = false;
         qint64 size = -1;
@@ -31,11 +33,9 @@ public:
     ConflictDialog(const QString& src, const QString& dst, QWidget* parent = nullptr);
     Job::Conflict answer() const { return m_answer; }
     QString summary() const;     // the comparison line ("The item being copied is newer and larger.")
-    // the items as one table, a row each (title, [preview or icon], [name], size, modified, [type], folder; iconSize 0: no picture), so
-    // every value sits above its counterpart; what differs from `other` is marked ("newer", "larger").
-    // Cells are named <id><Column>: "sourceSize", "targetFolder", "oldModified", ...
+    // the items side by side, a column each; described at its definition in ConflictDialog.cpp
     struct Row { const Info* info; const Info* other; QString title; QString id; };
-    static QFrame* compareTable(const QList<Row>& rows, bool withName, bool withType, int iconSize, const QString& objectName);
+    static QFrame* compareTable(const QList<Row>& rows, bool withName, int iconSize, const QString& objectName);
 
 private:
     void choose(Job::Conflict one, Job::Conflict all);
@@ -46,7 +46,7 @@ private:
 };
 
 // Renaming onto a name that is taken: the old file (the one already called that) and the new file (the
-// one being renamed) one above the other, and the choices: Overwrite (asked a second time: the old file
+// one being renamed) side by side, and the choices: Overwrite (asked a second time: the old file
 // goes to the trash), Change Name (back to the name editor with the name typed), Cancel.
 class RenameConflictDialog : public QDialog
 {

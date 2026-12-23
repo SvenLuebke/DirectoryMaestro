@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 // Headless tests for the Job engine (copy / move / delete / conflicts).
 #include "TestResult.h"
 #include "../src/Job.h"

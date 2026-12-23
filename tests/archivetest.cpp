@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 // Archives as folders: 7-Zip (7z.so / 7z.dll) and UnRAR (libunrar.so / UnRAR64.dll), chosen per extension.
 // Test archives are made with the 7z program; the RAR ones come from tests/data/rar (RAR cannot be
 // written with free tools). Parts whose library is missing are skipped.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #pragma once
 // Renaming in the file display itself (F2 / File > Rename): an editor over the name, opened by
 // FilePane::startRename(). What is selected in it at first follows Preferences > File Displays > Renaming:

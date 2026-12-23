@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 // Windows Explorer context menu. Only compiled on Windows (see CMakeLists.txt).
 #include "ShellMenu.h"
 

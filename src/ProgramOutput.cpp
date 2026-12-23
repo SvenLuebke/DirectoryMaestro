@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #include "ProgramOutput.h"
 #include "Icons.h"
 #include <QApplication>

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 // File operation commands: copy, move, delete, rename. They only gather the
 // arguments; the work happens in a Job on the queue.
 #include "BatchRename.h"

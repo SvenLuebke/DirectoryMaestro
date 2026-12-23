@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 // Headless tests for: drag & drop of files into a pane, drag & drop in the toolbar editor,
 // SOURCE/DEST roles across windows, and "the mount watcher does not spin the CPU".
 #include "TestResult.h"
@@ -422,7 +424,14 @@ int main(int argc, char** argv)
             CHECK(e->selectedText() == "report.final");
             QTest::keyClicks(e, "summary");   // typing replaces the selection, the extension stays
             CHECK(e->text() == "summary.pdf");
+            // the Enter that ends renaming does not open the file as well (it goes on to the list)
+            QStringList ran;
+            const QMetaObject::Connection spy = QObject::connect(p, &FilePane::commandRequested, p,
+                [&](const QString& cmd, const QVariantMap&) { ran << cmd; });
             QTest::keyClick(e, Qt::Key_Return);
+            QTest::qWait(100);
+            QObject::disconnect(spy);
+            CHECK(ran.filter("item.").isEmpty());
             CHECK(waitFor([&] { return QFile::exists(R + "/ren/summary.pdf"); }));
             CHECK(!QFile::exists(R + "/ren/report.final.pdf"));
             CHECK(readAll(R + "/ren/summary.pdf") == "pdf");
@@ -554,16 +563,16 @@ int main(int argc, char** argv)
             onDialog("renameConflictDialog", [&](QWidget* d) {
                 shown = true;
                 auto lbl = [d](const char* n) { return d->findChild<QLabel*>(n); };
-                // a table: each value of the old file right above the same value of the new file
+                // a table: each value of the old file (left) beside the same value of the new file
                 bool table = true;
-                for (const char* col : {"Name", "Size", "Modified", "Folder"}) {
-                    QLabel* o = lbl(qPrintable(QStringLiteral("old") + col));
-                    QLabel* n = lbl(qPrintable(QStringLiteral("new") + col));
-                    table = table && o && n && o->geometry().center().y() < n->geometry().center().y()
-                         && (o->x() == n->x() || o->geometry().right() == n->geometry().right());   // sizes: right-aligned
+                for (const char* row : {"Name", "Size", "Modified"}) {
+                    QLabel* o = lbl(qPrintable(QStringLiteral("old") + row));
+                    QLabel* n = lbl(qPrintable(QStringLiteral("new") + row));
+                    table = table && o && n && o->geometry().center().y() == n->geometry().center().y()
+                         && o->geometry().right() < n->x();
                 }
                 framesOk = table && lbl("oldName")->text() == "a.txt" && lbl("newName")->text() == "b.txt";
-                framesOk = framesOk && !lbl("oldType") && !lbl("newType");   // no type column
+                framesOk = framesOk && !lbl("oldType") && !lbl("newType");   // no type row
                 datesOk = lbl("oldModified") && lbl("newModified") && lbl("oldModified")->text().contains("older")
                        && lbl("newModified")->text().contains("newer");
                 click(d, "renameChange");

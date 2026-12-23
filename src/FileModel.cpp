@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #include "FileModel.h"
 #include "Utils.h"
 #include "DisplayConfig.h"

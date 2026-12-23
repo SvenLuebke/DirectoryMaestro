@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #include "SettingsSets.h"
 #include "UtilsJson.h"
 #include "Layouts.h"
@@ -403,6 +405,16 @@ bool restoreSession(Window* l)
     if (o.value("tabs").toArray().isEmpty()) return false;
     apply(l, o);
     return true;
+}
+
+/// Opens the first window of a start without a folder: the home folder, then what the last session showed
+/// (restoreSession). Used by main and, after a start in the notification area only, by the tray icon
+/// (Tray::openSessionOnFirstWindow).
+Window* openLastSession()
+{
+    Window* l = Window::openNew(QDir::homePath());
+    restoreSession(l);
+    return l;
 }
 
 } // namespace Layouts

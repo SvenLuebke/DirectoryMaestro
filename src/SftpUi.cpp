@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #include "SftpUi.h"
 #include "UtilsJson.h"
 #include "CommandRegistry.h"
@@ -128,9 +130,11 @@ std::optional<Remote::Credentials> credentialsFor(const Remote::Location& loc)
     return c;
 }
 
-void connectTo(Window* l, const QString& url)
+/// Opens url (`sftp://user@host/path`) in pane, else in the window's source pane (the side with the colour).
+/// NavConnect passes the pane it started with, so a dialog in between can't change the side.
+void connectTo(Window* l, const QString& url, FilePane* pane = nullptr)
 {
-    FilePane* p = l ? l->source() : nullptr;
+    FilePane* p = pane ? pane : l ? l->source() : nullptr;
     if (!p) return;
     if (!Remote::available()) {
         QMessageBox::information(l, QObject::tr("Connect to Server"),
@@ -252,7 +256,7 @@ void addBookmarkEntries(QMenu* m, Window* l) { m->addActions(bookmarkActions(l, 
 void CmdRun::NavConnect(Window* l, Args args)
 {
     using namespace RemoteUi;
-    FilePane* p = l->source();
+    QPointer<FilePane> p = l->source();   // the side with the colour when the command started
     if (!p) return;
     QString url = args.value("url").toString();
     const QString name = args.value("bookmark").toString();
@@ -264,10 +268,10 @@ void CmdRun::NavConnect(Window* l, Args args)
     if (url.isEmpty()) {
         ConnectDialog dlg(l);
         if (p->isServer()) dlg.setUrl(p->path());
-        if (dlg.exec() != QDialog::Accepted) return;
+        if (dlg.exec() != QDialog::Accepted || !p) return;
         url = dlg.url();
     }
-    connectTo(l, url);
+    connectTo(l, url, p);
 }
 
 // the bookmarks as a menu (below the toolbar button that was pressed, else at the mouse)

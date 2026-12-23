@@ -251,6 +251,7 @@
     ],
     "preview": {
       "lineNumbers": false,
+      "serverMB": 10,
       "tabWidth": 4,
       "wrap": false
     },

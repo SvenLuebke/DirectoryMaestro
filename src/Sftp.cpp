@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #include "Messages.h"
 #include "Sftp.h"
 
@@ -568,6 +570,23 @@ void Connection::dropShared(const Location& loc)
     pool().remove(loc.key());
 }
 
+/// Closes the shared connections to every server not in keys (Location::key()): no file display shows a folder
+/// there any more (FilePane, after a tab or window closed or a display went elsewhere). Passwords typed in stay
+/// remembered, so going back connects without asking. False, and nothing closed, while another connection is
+/// being made (it may be waiting for a password): the caller tries again later. Never waits.
+bool Connection::dropSharedExcept(const QSet<QString>& keys)
+{
+    QList<std::shared_ptr<Connection>> closing;   // closed after the lock is released (that talks to the server)
+    if (!g_poolMutex.tryLock()) return false;
+    for (auto it = pool().begin(); it != pool().end();) {
+        if (keys.contains(it.key())) { ++it; continue; }
+        closing << it.value();
+        it = pool().erase(it);
+    }
+    g_poolMutex.unlock();
+    return true;
+}
+
 /// whether the session and its SFTP channel are still connected
 bool Connection::isAlive()
 {
@@ -684,6 +703,27 @@ QString Connection::readLink(const QString& path, QString* err)
 }
 
 /// Free and total bytes of the disk holding path; false when the server can't tell (no statvfs extension).
+/// Copies the file path on the server into localFile (replaced if it is there), at most maxBytes of it
+/// (-1: all). False and *err when it cannot be read or written. Runs on a worker thread. Used to open a
+/// server's file in its program (FilePane::openRemoteFile) and by the preview (only the start of a long text).
+/// Example: c->download("/srv/notes.txt", "C:/Temp/notes.txt", 64 * 1024, &err)
+bool Connection::download(const QString& path, const QString& localFile, qint64 maxBytes, QString* err)
+{
+    auto in = openFile(path, false, err);
+    if (!in) return false;
+    QFile out(localFile);
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) { if (err) *err = out.errorString(); return false; }
+    QByteArray buf(64 * 1024, Qt::Uninitialized);
+    for (qint64 left = maxBytes; left != 0;) {   // -1: until the end
+        const qint64 n = in->read(buf.data(), left < 0 ? buf.size() : qMin<qint64>(buf.size(), left));
+        if (n < 0) { if (err) *err = lastError(); return false; }
+        if (n == 0) break;
+        if (out.write(buf.constData(), n) != n) { if (err) *err = out.errorString(); return false; }
+        if (left > 0) left -= n;
+    }
+    return true;
+}
+
 bool Connection::freeSpace(const QString& path, qint64* freeBytes, qint64* totalBytes)
 {
     LOCK;
@@ -761,6 +801,7 @@ bool Connection::connectTo(const Location&, QString* err) { if (err) *err = noSu
 std::shared_ptr<Connection> Connection::open(const Location&, QString* err) { if (err) *err = noSupport(); return nullptr; }
 std::shared_ptr<Connection> Connection::shared(const Location&, QString* err) { if (err) *err = noSupport(); return nullptr; }
 void Connection::dropShared(const Location&) {}
+bool Connection::dropSharedExcept(const QSet<QString>&) { return true; }
 std::shared_ptr<Connection> Connection::existing(const Location&) { return nullptr; }
 QString Connection::home() { return {}; }
 bool Connection::list(const QString&, QList<Entry>*, QString* err, const std::function<bool()>&) { if (err) *err = noSupport(); return false; }
@@ -776,6 +817,7 @@ QString Connection::readLink(const QString&, QString*) { return {}; }
 bool Connection::symlink(const QString&, const QString&, QString*) { return false; }
 std::unique_ptr<File> Connection::openFile(const QString&, bool, QString*, uint) { return nullptr; }
 bool Connection::freeSpace(const QString&, qint64*, qint64*) { return false; }
+bool Connection::download(const QString&, const QString&, qint64, QString* err) { if (err) *err = noSupport(); return false; }
 bool Connection::isAlive() { return false; }
 QString Connection::lastError() const { return noSupport(); }
 QString Connection::sftpError(const QString&) { return noSupport(); }

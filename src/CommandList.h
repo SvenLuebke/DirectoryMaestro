@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 // Every command of Directory Maestro, once: its id (what toolbars, menus, keys and scripts name), its name
 // in the menus, its icon, whether it is on/off (Checkable), and what may be written after its name.
 // The id is used in code as Cmd::Name; the action is the function CmdRun::Name, written in the file that

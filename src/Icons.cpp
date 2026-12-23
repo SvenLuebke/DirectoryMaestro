@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #include "Icons.h"
 #include "IcoReader.h"
 #include "CommandRegistry.h"

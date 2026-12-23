@@ -1,10 +1,18 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #include "Platform.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QCoreApplication>
+#include <QProcess>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QSettings>
 #include <QStandardPaths>
+#include <memory>
 
 #ifdef Q_OS_WIN
 #  ifndef NOMINMAX
@@ -303,5 +311,140 @@ QString driveForShare(const QString& share, QString* error)
     return {};
 #endif
 }
+
+// ---------------------------------------------------------------- starting with the login
+
+/// The program the login entry starts: the AppImage when Directory Maestro runs from one (Linux; the program
+/// inside it lives in a folder that is gone after the run), else this program file. Native separators.
+QString autostartProgram()
+{
+    const QString appImage = qEnvironmentVariable("APPIMAGE");
+    return QDir::toNativeSeparators(!appImage.isEmpty() ? appImage : QCoreApplication::applicationFilePath());
+}
+
+/// The entry's command split into program and arguments (Autostart::on stays false for an empty one).
+static Autostart fromCommand(const QStringList& parts)
+{
+    Autostart a;
+    if (parts.isEmpty() || parts.first().isEmpty()) return a;
+    a.on = true;
+    a.program = QDir::toNativeSeparators(parts.first());
+    a.args = parts.mid(1);
+    return a;
+}
+
+#ifdef Q_OS_WIN
+/// The name of Directory Maestro's value under the Run key.
+static const QString kRunValue = QStringLiteral("Directory Maestro");
+
+/// The Run key of the current user, or in test mode an INI file in the test folders that stands in for it.
+static std::unique_ptr<QSettings> runKey()
+{
+    if (QStandardPaths::isTestModeEnabled())
+        return std::make_unique<QSettings>(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+                                               + QStringLiteral("/autostart-run.ini"), QSettings::IniFormat);
+    return std::make_unique<QSettings>(QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+                                       QSettings::NativeFormat);
+}
+
+/// What the Run key has for Directory Maestro (Windows).
+Autostart autostart() { return fromCommand(QProcess::splitCommand(runKey()->value(kRunValue).toString())); }
+
+/// Writes (on) or removes the Run value: "program" and args. False and *error when the key cannot be written.
+/// Example: setAutostart(true, {"--autostart"})
+bool setAutostart(bool on, const QStringList& args, QString* error)
+{
+    auto key = runKey();
+    if (on) key->setValue(kRunValue, QLatin1Char('"') + autostartProgram() + QLatin1Char('"')
+                                         + (args.isEmpty() ? QString() : QLatin1Char(' ') + args.join(QLatin1Char(' '))));
+    else key->remove(kRunValue);
+    key->sync();
+    if (key->status() != QSettings::NoError) {
+        if (error) *error = QCoreApplication::translate("Platform", "The entry for starting with Windows could not be written");
+        return false;
+    }
+    return true;
+}
+#else
+/// The entry's file: macOS ~/Library/LaunchAgents/directorymaestro.login.plist, else
+/// <XDG config>/autostart/directorymaestro.desktop; in test mode both in the test folders.
+static QString entryFile()
+{
+    const QString config = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+#  ifdef Q_OS_MACOS
+    const QString dir = QStandardPaths::isTestModeEnabled() ? config + QStringLiteral("/LaunchAgents")
+                                                           : QDir::homePath() + QStringLiteral("/Library/LaunchAgents");
+    return dir + QStringLiteral("/directorymaestro.login.plist");
+#  else
+    return config + QStringLiteral("/autostart/directorymaestro.desktop");
+#  endif
+}
+
+/// Text in an XML file (the LaunchAgent).
+static QString xmlEscaped(const QString& s) { return s.toHtmlEscaped(); }
+
+/// The entry file's text for program with args.
+static QString entryText(const QString& program, const QStringList& args)
+{
+#  ifdef Q_OS_MACOS
+    QString list = QStringLiteral("    <string>%1</string>\n").arg(xmlEscaped(program));
+    for (const QString& a : args) list += QStringLiteral("    <string>%1</string>\n").arg(xmlEscaped(a));
+    return QStringLiteral("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                          "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+                          "<plist version=\"1.0\">\n<dict>\n"
+                          "  <key>Label</key><string>directorymaestro.login</string>\n"
+                          "  <key>ProgramArguments</key>\n  <array>\n%1  </array>\n"
+                          "  <key>RunAtLoad</key><true/>\n"
+                          "</dict>\n</plist>\n").arg(list);
+#  else
+    QString exec = QLatin1Char('"') + program + QLatin1Char('"');   // read back with QProcess::splitCommand
+    for (const QString& a : args) exec += QLatin1Char(' ') + a;
+    return QStringLiteral("[Desktop Entry]\nType=Application\nName=Directory Maestro\nExec=%1\n"
+                          "Icon=directorymaestro\nX-GNOME-Autostart-enabled=true\n").arg(exec);
+#  endif
+}
+
+/// What the entry file has for Directory Maestro (Linux, macOS).
+Autostart autostart()
+{
+    QFile f(entryFile());
+    if (!f.open(QIODevice::ReadOnly)) return {};
+    const QString text = QString::fromUtf8(f.readAll());
+#  ifdef Q_OS_MACOS
+    QStringList parts;
+    const QString array = QRegularExpression(QStringLiteral("<key>ProgramArguments</key>\\s*<array>(.*?)</array>"),
+                                             QRegularExpression::DotMatchesEverythingOption).match(text).captured(1);
+    auto it = QRegularExpression(QStringLiteral("<string>(.*?)</string>")).globalMatch(array);
+    while (it.hasNext()) {
+        QString s = it.next().captured(1);
+        parts << s.replace(QStringLiteral("&lt;"), QStringLiteral("<")).replace(QStringLiteral("&gt;"), QStringLiteral(">"))
+                  .replace(QStringLiteral("&quot;"), QStringLiteral("\"")).replace(QStringLiteral("&amp;"), QStringLiteral("&"));
+    }
+    return fromCommand(parts);
+#  else
+    const QString exec = QRegularExpression(QStringLiteral("^Exec=(.*)$"), QRegularExpression::MultilineOption).match(text).captured(1);
+    return fromCommand(QProcess::splitCommand(exec));
+#  endif
+}
+
+/// Writes (on) or removes the entry file for program and args. False and *error when it cannot be written.
+/// Example: setAutostart(true, {"--autostart"})
+bool setAutostart(bool on, const QStringList& args, QString* error)
+{
+    const QString file = entryFile();
+    if (!on) {
+        if (!QFile::exists(file) || QFile::remove(file)) return true;
+        if (error) *error = QCoreApplication::translate("Platform", "%1 could not be removed").arg(file);
+        return false;
+    }
+    QDir().mkpath(QFileInfo(file).path());
+    QSaveFile f(file);
+    if (!f.open(QIODevice::WriteOnly) || f.write(entryText(autostartProgram(), args).toUtf8()) < 0 || !f.commit()) {
+        if (error) *error = QCoreApplication::translate("Platform", "%1 could not be written: %2").arg(file, f.errorString());
+        return false;
+    }
+    return true;
+}
+#endif
 
 } // namespace Platform

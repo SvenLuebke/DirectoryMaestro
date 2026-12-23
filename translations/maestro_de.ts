@@ -48,12 +48,28 @@
         <translation>Ein Dateimanager mit zwei Bereichen für Linux und Windows.</translation>
     </message>
     <message>
+        <source>Free software under the GNU General Public License, version 3 (GPL-3.0-only).&lt;br&gt;It comes with ABSOLUTELY NO WARRANTY. See Licences for details.</source>
+        <translation>Freie Software unter der GNU General Public License, Version 3 (GPL-3.0-only).&lt;br&gt;Sie wird OHNE JEDE GEWÄHRLEISTUNG bereitgestellt. Einzelheiten unter Lizenzen.</translation>
+    </message>
+    <message>
         <source>Copy</source>
         <translation>Kopieren</translation>
     </message>
     <message>
         <source>Copies version and system details to the clipboard (for bug reports)</source>
         <translation>Kopiert Version und Systemangaben in die Zwischenablage (für Fehlerberichte)</translation>
+    </message>
+    <message>
+        <source>Licences</source>
+        <translation>Lizenzen</translation>
+    </message>
+    <message>
+        <source>The licence of Directory Maestro and of the software that comes with it</source>
+        <translation>Die Lizenz von Directory Maestro und der mitgelieferten Software</translation>
+    </message>
+    <message>
+        <source>Overview</source>
+        <translation>Übersicht</translation>
     </message>
 </context>
 <context>
@@ -1117,28 +1133,12 @@ Codes für die Auswahl: {f} die erste Datei, {F} alle Dateien, {d} {D} Ordner, {
 <context>
     <name>ConflictDialog</name>
     <message>
-        <source>Folder</source>
-        <translation>Ordner</translation>
-    </message>
-    <message>
-        <source>File</source>
-        <translation>Datei</translation>
-    </message>
-    <message>
         <source>Item already exists</source>
         <translation>Eintrag ist schon vorhanden</translation>
     </message>
     <message>
         <source>&lt;b&gt;%1&lt;/b&gt; already exists in &lt;b&gt;%2&lt;/b&gt;.</source>
         <translation>&lt;b&gt;%1&lt;/b&gt; ist in &lt;b&gt;%2&lt;/b&gt; schon vorhanden.</translation>
-    </message>
-    <message>
-        <source>Being copied</source>
-        <translation>Wird kopiert</translation>
-    </message>
-    <message>
-        <source>Already there</source>
-        <translation>Schon vorhanden</translation>
     </message>
     <message>
         <source>Do this for all remaining conflicts of this job</source>
@@ -1185,6 +1185,14 @@ Codes für die Auswahl: {f} die erste Datei, {F} alle Dateien, {d} {D} Ordner, {
         <translation>Den ganzen Auftrag beenden</translation>
     </message>
     <message>
+        <source>Size (bytes)</source>
+        <translation>Größe (Bytes)</translation>
+    </message>
+    <message>
+        <source>Modification date</source>
+        <translation>Änderungsdatum</translation>
+    </message>
+    <message>
         <source>on the server</source>
         <translation>auf dem Server</translation>
     </message>
@@ -1204,24 +1212,16 @@ Codes für die Auswahl: {f} die erste Datei, {F} alle Dateien, {d} {D} Ordner, {
         <translation>kleiner</translation>
     </message>
     <message>
-        <source>%1 (%2 bytes)</source>
-        <translation>%1 (%2 Bytes)</translation>
+        <source>Existing</source>
+        <translation>Vorhanden</translation>
+    </message>
+    <message>
+        <source>New file</source>
+        <translation>Neue Datei</translation>
     </message>
     <message>
         <source>Name</source>
         <translation>Name</translation>
-    </message>
-    <message>
-        <source>Size</source>
-        <translation>Größe</translation>
-    </message>
-    <message>
-        <source>Modified</source>
-        <translation>Geändert</translation>
-    </message>
-    <message>
-        <source>Type</source>
-        <translation>Typ</translation>
     </message>
     <message>
         <source>newer</source>
@@ -2638,6 +2638,21 @@ Die Symbolnamen, die Directory Maestro verwendet:
     </message>
 </context>
 <context>
+    <name>Platform</name>
+    <message>
+        <source>The entry for starting with Windows could not be written</source>
+        <translation>Der Eintrag für den Start mit Windows konnte nicht geschrieben werden</translation>
+    </message>
+    <message>
+        <source>%1 could not be removed</source>
+        <translation>%1 konnte nicht entfernt werden</translation>
+    </message>
+    <message>
+        <source>%1 could not be written: %2</source>
+        <translation>%1 konnte nicht geschrieben werden: %2</translation>
+    </message>
+</context>
+<context>
     <name>PreferencesDialog</name>
     <message>
         <source>Preferences</source>
@@ -3064,10 +3079,6 @@ Die Symbolnamen, die Directory Maestro verwendet:
         <translation>nacht</translation>
     </message>
     <message>
-        <source>Tray Icon</source>
-        <translation>Infobereich-Symbol</translation>
-    </message>
-    <message>
         <source>tray</source>
         <translation>infobereich</translation>
     </message>
@@ -3086,6 +3097,30 @@ Die Symbolnamen, die Directory Maestro verwendet:
     <message>
         <source>taskbar</source>
         <translation>taskleiste</translation>
+    </message>
+    <message>
+        <source>start</source>
+        <translation>Start</translation>
+    </message>
+    <message>
+        <source>startup</source>
+        <translation>Systemstart</translation>
+    </message>
+    <message>
+        <source>autostart</source>
+        <translation>Autostart</translation>
+    </message>
+    <message>
+        <source>login</source>
+        <translation>Anmeldung</translation>
+    </message>
+    <message>
+        <source>log in</source>
+        <translation>anmelden</translation>
+    </message>
+    <message>
+        <source>sign in</source>
+        <translation>einloggen</translation>
     </message>
     <message>
         <source>alternating</source>
@@ -3570,6 +3605,26 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
         <translation>Zeilennummern zeigen</translation>
     </message>
     <message>
+        <source>up to </source>
+        <translation>bis </translation>
+    </message>
+    <message>
+        <source> MB</source>
+        <translation> MB</translation>
+    </message>
+    <message>
+        <source>no preview</source>
+        <translation>keine Vorschau</translation>
+    </message>
+    <message>
+        <source>Files on SFTP servers are downloaded for the preview each time they are shown. A larger picture is not shown; of other files only the start is fetched.</source>
+        <translation>Dateien auf SFTP-Servern werden für die Vorschau bei jedem Anzeigen heruntergeladen. Ein größeres Bild wird nicht gezeigt; von anderen Dateien wird nur der Anfang geholt.</translation>
+    </message>
+    <message>
+        <source>Files on servers</source>
+        <translation>Dateien auf Servern</translation>
+    </message>
+    <message>
         <source>None (only until Directory Maestro quits)</source>
         <translation>Keine (nur bis Directory Maestro beendet wird)</translation>
     </message>
@@ -3596,6 +3651,26 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
     <message>
         <source>&lt;i&gt;This desktop has no notification area: the icon cannot be shown.&lt;/i&gt;</source>
         <translation>&lt;i&gt;Dieser Desktop hat keinen Infobereich: das Symbol kann nicht gezeigt werden.&lt;/i&gt;</translation>
+    </message>
+    <message>
+        <source>&lt;b&gt;Start&lt;/b&gt;</source>
+        <translation>&lt;b&gt;Start&lt;/b&gt;</translation>
+    </message>
+    <message>
+        <source>Start Directory Maestro when I log in</source>
+        <translation>Directory Maestro bei der Anmeldung starten</translation>
+    </message>
+    <message>
+        <source>Only the icon in the notification area, without a window</source>
+        <translation>Nur das Symbol im Infobereich, ohne Fenster</translation>
+    </message>
+    <message>
+        <source>Needs the icon above and &quot;keep running&quot;. A click on the icon then opens a window with the folders of the last session.</source>
+        <translation>Braucht das Symbol oben und „weiterlaufen“. Ein Klick auf das Symbol öffnet dann ein Fenster mit den Ordnern der letzten Sitzung.</translation>
+    </message>
+    <message>
+        <source>&lt;small&gt;It starts %1 now. OK makes it start this program.&lt;/small&gt;</source>
+        <translation>&lt;small&gt;Zurzeit startet er %1. OK lässt ihn dieses Programm starten.&lt;/small&gt;</translation>
     </message>
     <message>
         <source>Right side: the buttons beside the path field on its left, towards the left side</source>
@@ -4487,6 +4562,10 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
         <translation>konfiguration</translation>
     </message>
     <message>
+        <source>Start and Tray Icon</source>
+        <translation>Start und Infobereich-Symbol</translation>
+    </message>
+    <message>
         <source>Undo</source>
         <translation>Rückgängig</translation>
     </message>
@@ -4870,8 +4949,16 @@ ein Programm und seine Argumente für Programm ausführen (notepad.exe {path}), 
         <translation>Zu groß, um es für die Vorschau zu entpacken</translation>
     </message>
     <message>
-        <source>No preview for items on servers</source>
-        <translation>Keine Vorschau für Einträge auf Servern</translation>
+        <source>Not connected to the server</source>
+        <translation>Nicht mit dem Server verbunden</translation>
+    </message>
+    <message>
+        <source>No preview for files on servers (Preferences &gt; Windows &gt; Preview)</source>
+        <translation>Keine Vorschau für Dateien auf Servern (Einstellungen &gt; Fenster &gt; Vorschau)</translation>
+    </message>
+    <message>
+        <source>Too large to download for the preview (Preferences &gt; Windows &gt; Preview)</source>
+        <translation>Zu groß zum Herunterladen für die Vorschau (Einstellungen &gt; Fenster &gt; Vorschau)</translation>
     </message>
     <message>
         <source>No preview for this item</source>

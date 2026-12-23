@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 // The worker thread blocks while the GUI thread shows the conflict dialog.
 // This test answers the dialog automatically and checks the outcome.
 #include "TestResult.h"
@@ -33,7 +35,6 @@
 #include "../src/ConflictDialog.h"
 #include <QTemporaryDir>
 #include <QTimer>
-#include <QMimeDatabase>
 #include <cstdio>
 
 static int failures = 0;
@@ -160,36 +161,47 @@ int main(int argc, char** argv)
         CHECK(text("targetModified").contains("(older)"));
         const bool srcLarger = si.size > 52;
         CHECK(text("sourceSize").contains(srcLarger ? "(larger)" : "(smaller)"));
-        CHECK(dlg.findChild<QLabel*>("targetFolder") && dlg.findChild<QLabel*>("targetFolder")->toolTip() == QDir::toNativeSeparators(R + "/cmp/b"));   // the text may be shortened
-        // one table, the two items in rows: every value directly above its counterpart (same column, same x)
+        CHECK(!dlg.findChild<QLabel*>("targetPath") && !dlg.findChild<QLabel*>("sourcePath"));   // no path
+        // one table, a column per item ("Existing" left, "New file" right): every value beside its counterpart
         {
             QWidget* table = dlg.findChild<QWidget*>("conflictTable");
             auto* g = table ? qobject_cast<QGridLayout*>(table->layout()) : nullptr;
             CHECK(g);
-            for (const char* col : {"Size", "Modified", "Type", "Folder"}) {
-                QLabel* a = dlg.findChild<QLabel*>(QStringLiteral("source") + col);
-                QLabel* b = dlg.findChild<QLabel*>(QStringLiteral("target") + col);
+            for (const char* row : {"Title", "Size", "Modified"}) {
+                QLabel* a = dlg.findChild<QLabel*>(QStringLiteral("target") + row);
+                QLabel* b = dlg.findChild<QLabel*>(QStringLiteral("source") + row);
                 int ra = -1, ca = -1, rb = -1, cb = -1, span;
                 if (g && a && b) {
                     g->getItemPosition(g->indexOf(a), &ra, &ca, &span, &span);
                     g->getItemPosition(g->indexOf(b), &rb, &cb, &span, &span);
                 }
-                CHECK(a && b && ca == cb && rb == ra + 1);
+                CHECK(a && b && ra == rb && cb == ca + 1);
             }
+            CHECK(text("targetTitle").contains("Existing") && text("sourceTitle").contains("New file"));
+            CHECK(!dlg.findChild<QLabel*>("sourceName") && !dlg.findChild<QLabel*>("sourceType"));   // the name is in the line above; no type
+            CHECK(!dlg.findChild<QLabel*>("sourceIcon") && !dlg.findChild<QLabel*>("targetIcon"));
             dlg.show();
             QCoreApplication::processEvents();
-            CHECK(dlg.findChild<QLabel*>("sourceModified")->x() == dlg.findChild<QLabel*>("targetModified")->x());
-            CHECK(dlg.findChild<QLabel*>("sourceFolder")->x() == dlg.findChild<QLabel*>("targetFolder")->x());
-            // no picture column: the rows lie a text line apart
-            CHECK(!dlg.findChild<QLabel*>("sourceIcon") && !dlg.findChild<QLabel*>("targetIcon"));
-            const QLabel* st = dlg.findChild<QLabel*>("sourceTitle");
+            CHECK(dlg.findChild<QLabel*>("sourceModified")->y() == dlg.findChild<QLabel*>("targetModified")->y());
+            // the exact size without a unit (it is in the row's name)
+            CHECK(text("sourceSize").startsWith(QLocale().toString(si.size) + " <b>(") && !text("sourceSize").contains("bytes"));
+            // the first column names the rows, shown left of the values, in the normal text colour (no grey style)
+            QStringList names;
+            const QLabel* sizeName = nullptr;
+            for (QLabel* l : dlg.findChild<QWidget*>("conflictTable")->findChildren<QLabel*>("rowName")) {
+                names << l->text();
+                CHECK(l->isVisible() && l->width() >= l->sizeHint().width() && !l->text().contains("style"));
+                if (l->text() == "Size (bytes)") sizeName = l;
+            }
+            CHECK(names == (QStringList{"Size (bytes)", "Modification date"}));
+            CHECK(sizeName && sizeName->geometry().right() < dlg.findChild<QLabel*>("targetSize")->x()
+                  && qAbs(sizeName->geometry().center().y() - dlg.findChild<QLabel*>("targetSize")->geometry().center().y()) <= 1);
             const QLabel* tt = dlg.findChild<QLabel*>("targetTitle");
-            CHECK(st && tt && tt->y() - st->y() < 2 * st->fontMetrics().height() + 8);
+            const QLabel* st = dlg.findChild<QLabel*>("sourceTitle");
+            CHECK(tt && st && tt->x() < st->x());
             if (qEnvironmentVariableIsSet("DIRMAESTRO_SAVE_CONFLICT")) dlg.grab().save(qEnvironmentVariable("DIRMAESTRO_SAVE_CONFLICT"));   // to look at it
             dlg.hide();
         }
-        // the type in words, as Qt's MIME database has it ("PNG image", "Portable Network Graphics", ... by version and language)
-        CHECK(text("sourceType").contains(QMimeDatabase().mimeTypeForName("image/png").comment().toHtmlEscaped()));
         CHECK(dlg.summary().startsWith("The item being copied is newer and"));
         // same size and date: says so
         write(R + "/cmp/c/same.txt", "same");
@@ -197,6 +209,15 @@ int main(int argc, char** argv)
         const QDateTime t = QDateTime::currentDateTime().addDays(-1);
         for (const char* d : {"c", "d"}) { QFile f(R + "/cmp/" + d + "/same.txt"); CHECK(f.open(QIODevice::ReadWrite)); f.setFileTime(t, QFileDevice::FileModificationTime); }
         CHECK(ConflictDialog(R + "/cmp/c/same.txt", R + "/cmp/d/same.txt").summary().contains("probably the same file"));
+        // a larger file: the bytes as a grouped number ("3,000"), no unit
+        write(R + "/cmp/c/big.bin", QByteArray(3000, 'b'));
+        write(R + "/cmp/d/big.bin", "b");
+        {
+            ConflictDialog big(R + "/cmp/c/big.bin", R + "/cmp/d/big.bin");
+            QLabel* s = big.findChild<QLabel*>("sourceSize");
+            QLabel* o = big.findChild<QLabel*>("targetSize");
+            CHECK(s && s->text().startsWith(QLocale().toString(3000) + " <b>(") && o && o->text().startsWith("1 <b>("));
+        }
         // a folder: how many items it holds
         QDir().mkpath(R + "/cmp/dir/x"); write(R + "/cmp/dir/y.txt", "y");
         CHECK(ConflictDialog::describe(R + "/cmp/dir").children == 2);

@@ -9,10 +9,11 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.1.3--alpha-orange">
+  <img alt="Version" src="https://img.shields.io/github/v/tag/SvenLuebke/DirectoryMaestro?label=version&sort=semver&color=orange">
   <img alt="C++17" src="https://img.shields.io/badge/C%2B%2B-17-blue">
   <img alt="Qt 6" src="https://img.shields.io/badge/Qt-6-41cd52">
   <img alt="Platforms" src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows-lightgrey">
+  <a href="LICENSE"><img alt="License: GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-blue"></a>
 </p>
 
 <p align="center">
@@ -45,6 +46,7 @@
 - [Build on Windows](#build-on-windows)
 - [Build on macOS (Apple Silicon)](#build-on-macos-apple-silicon)
 - [Platform notes](#platform-notes)
+- [License](#license)
 
 ---
 
@@ -269,3 +271,18 @@ Toolbar items can be limited to one platform:
 ```
 
 Values: `"windows"`, `"linux"`, `"macos"` or `"unix"`.
+
+---
+
+## License
+
+Copyright (C) 2026 Sven Lübke
+
+Directory Maestro is free software, licensed under the **GNU General Public License, version 3 only**
+(GPL-3.0-only); see [`LICENSE`](LICENSE). It comes with **no warranty**. As an additional permission, it may
+be combined with the UnRAR library, which has a licence of its own.
+
+The downloads contain libraries of other projects (Qt, libssh, OpenSSL, zlib, 7-Zip) under their own licences
+(LGPL, Apache-2.0, zlib). [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) lists them, with the additional
+permission in full; the licence texts are in [`licenses/`](licenses/). In the program: *Help > About >
+Licences*.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #pragma once
 #include "DisplayConfig.h"
 
@@ -41,6 +43,7 @@ public:
     };
 
     explicit FilePane(const QString& path, QWidget* parent = nullptr);
+    ~FilePane() override;
 
     QString path() const { return m_path; }
     QStringList selectedPaths() const;

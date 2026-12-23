@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 // Remote folders (sftp://) against a private OpenSSH server on 127.0.0.1 with its own host key,
 // user keys and known_hosts. Skipped (passes) when sshd / ssh-keygen / libssh are not there.
 #include "TestResult.h"
@@ -9,6 +11,8 @@
 #include "../src/Job.h"
 #include "../src/JobQueue.h"
 #include "../src/PathBar.h"
+#include "../src/PreviewPane.h"
+#include "../src/DisplayConfig.h"
 #include "../src/RemoteModel.h"
 #include "../src/Sftp.h"
 #include "../src/SftpUi.h"
@@ -119,6 +123,8 @@ int main(int argc, char** argv)
         CHECK(Remote::Location::parse("sftp://nas/~").path.isEmpty());
         CHECK(Remote::Location::parse("sftp://nas/a//b/../c/").path == "/a/c");
         CHECK(Remote::Location::parse("SFTP://nas:22/x").url() == "sftp://nas/x");   // port 22 is not written
+        // the preview never connects by itself (that may ask for a password)
+        CHECK(PreviewPane::load("sftp://nobody@preview.invalid/a.txt").kind == "none");
         CHECK(Remote::Location::parse("sftp://[fe80::1]:2222/x").host == "fe80::1");
         CHECK(Remote::Location::parse("sftp://[fe80::1]:2222/x").port == 2222);
         CHECK(!Remote::Location::parse("/home/x").isValid());
@@ -320,6 +326,32 @@ int main(int argc, char** argv)
         CHECK(c->rename(R + "/sub/hello.txt", R + "/sub/hi.txt", &err) && QFile::exists(R + "/sub/hi.txt"));
         QList<Remote::Entry> entries;
         CHECK(c->list(R + "/sub", &entries, &err) && entries.size() == 1 && entries.value(0).name == "hi.txt");
+        {   // the preview: the server's file (of a long one only the start is fetched), a folder
+            const QByteArray longText = QByteArray(600 * 1024, 'a') + "\nend\n";
+            writeFile(R + "/sub/long.txt", longText);
+            PreviewPane::Content pc = PreviewPane::load(loc.url(R + "/sub/hi.txt"));
+            CHECK(pc.kind == "text" && pc.text == "hello remote" && !pc.truncated && pc.info.startsWith(FolderSize::sizeText(12)));
+            pc = PreviewPane::load(loc.url(R + "/sub/long.txt"));
+            CHECK(pc.kind == "text" && pc.truncated && pc.info.startsWith(FolderSize::sizeText(longText.size()))
+                  && !pc.text.contains("end"));
+            pc = PreviewPane::load(loc.url(R + "/sub"));
+            CHECK(pc.kind == "folder" && pc.text.contains("2"));
+            // the limit of Preferences > Windows > Preview: a larger picture is not downloaded, 0 = nothing is
+            writeFile(R + "/sub/big.png", QByteArray(2 * 1024 * 1024, 'p'));
+            PreviewPane pv;
+            DisplayConfig dc;
+            dc.previewServerMB = 1;
+            pv.applyDisplay(dc);
+            pc = PreviewPane::load(loc.url(R + "/sub/big.png"));
+            CHECK(pc.kind == "none" && pc.info.startsWith(FolderSize::sizeText(2 * 1024 * 1024)));
+            CHECK(PreviewPane::load(loc.url(R + "/sub/hi.txt")).kind == "text");
+            dc.previewServerMB = 0;
+            pv.applyDisplay(dc);
+            CHECK(PreviewPane::load(loc.url(R + "/sub/hi.txt")).kind == "none");
+            pv.applyDisplay(DisplayConfig());
+            QFile::remove(R + "/sub/big.png");
+            QFile::remove(R + "/sub/long.txt");
+        }
         {   // Get Folder Size on the server: walks the folders, links are not followed
             QDir().mkpath(R + "/sub/inner");
             writeFile(R + "/sub/inner/x.bin", QByteArray(300, 'x'));
@@ -497,6 +529,26 @@ int main(int argc, char** argv)
         QTest::keyClick(edit, Qt::Key_Return);
         CHECK(pane.isRemote() && pane.path() == base + R);
         CHECK(loaded.wait(10000));
+        // the connection closes when no display shows a folder of the server any more
+        const Remote::Location here = Remote::Location::parse(base + R);
+        CHECK(Remote::Connection::existing(here));
+        {
+            auto* other = new FilePane(L);   // a second display on the same server keeps it open
+            QSignalSpy otherLoaded(other, &FilePane::remoteLoaded);
+            other->goTo(base + R + "/folder");
+            CHECK(otherLoaded.wait(10000));
+            pane.goTo(L);
+            QTest::qWait(100);
+            CHECK(Remote::Connection::existing(here));
+            delete other;                    // as when its tab or window is closed
+            QTest::qWait(100);
+            CHECK(!Remote::Connection::existing(here));
+        }
+        pane.goTo(base + R);                 // back there: connected again
+        CHECK(loaded.wait(10000) && pane.remoteError().isEmpty() && Remote::Connection::existing(here));
+        pane.goTo(L);
+        QTest::qWait(100);
+        CHECK(!Remote::Connection::existing(here));
     }
 
     // ---------------------------------------------------------------- 7. key with passphrase

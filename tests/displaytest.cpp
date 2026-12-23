@@ -1,4 +1,6 @@
-﻿// Headless tests for: configurable columns and sorting, configurable double-click actions
+﻿// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
+// Headless tests for: configurable columns and sorting, configurable double-click actions
 // (including "parent folder" on empty space), the "+" button right after the last tab,
 // the recursive view, and the preferences dialog that edits all of it.
 #include "TestResult.h"
@@ -102,6 +104,7 @@
 #include <QTemporaryDir>
 #include <QSignalSpy>
 #include <QTest>
+#include <QDialog>
 #include <QTimer>
 #include <QToolTip>
 #include <QColorDialog>
@@ -121,6 +124,7 @@
 #include <QDrag>
 #include <QPointer>
 #include <QPlainTextEdit>
+#include <QTextBrowser>
 #include <QContextMenuEvent>
 #include <QRubberBand>
 #include <QScrollBar>
@@ -5187,6 +5191,10 @@ int main(int argc, char** argv)
                 CHECK(tabBox && tabBox->value() == 4 && tabBox->minimum() == 1 && tabBox->maximum() == 16);
                 if (tabBox) tabBox->setValue(8);
                 CHECK(dlg.currentDisplay().previewTabWidth == 8);
+                auto* serverBox = dlg.findChild<QSpinBox*>("previewServerMB");   // files on servers: up to 10 MB
+                CHECK(serverBox && serverBox->value() == 10 && serverBox->minimum() == 0);
+                if (serverBox) serverBox->setValue(0);
+                CHECK(dlg.currentDisplay().previewServerMB == 0);
             }
             // a tab is as wide as that many characters of the preview's font, also after zooming
             {
@@ -5203,6 +5211,11 @@ int main(int argc, char** argv)
                 QJsonObject wide = eight.toJson();
                 wide["preview"] = QJsonObject{{"tabWidth", 99}};
                 CHECK(DisplayConfig::fromJson(wide).previewTabWidth == 16);
+                eight.previewServerMB = 3;
+                CHECK(DisplayConfig::fromJson(eight.toJson()).previewServerMB == 3);
+                DisplayConfig four = eight;
+                four.previewServerMB = 4;
+                CHECK(!(four == eight));   // a change Preferences applies
                 pv->applyDisplay(before);
             }
             CHECK(DisplayConfig::save(before));
@@ -5713,6 +5726,29 @@ int main(int argc, char** argv)
         CHECK(l->activeSide() == 0 && entries.contains("tab.lock"));
         emit l->tabs(1)->tabMouseAction(2, "right");
         CHECK(l->activeSide() == 1 && l->tabs(1)->currentIndex() == 2);
+        // the keyboard focus goes along with the coloured side: when a dialog (Connect to Server) closes, the focus
+        // comes back and must not make the other side active again; also after Duplicate Tab from the tab menu
+        {
+            InternalCommands::setMenuHook([](QMenu*) {});
+            l->activateWindow();
+            CHECK(QTest::qWaitForWindowActive(l));
+            emit lt->pane()->activated();
+            lt->pane()->currentView()->setFocus();
+            CHECK(l->activeSide() == 0 && lt->pane()->isAncestorOf(QApplication::focusWidget()));
+            emit l->tabs(1)->tabMouseAction(2, "right");              // right-click on a tab of the other side
+            CHECK(l->activeSide() == 1 && l->source() == l->currentTab(1)->pane());
+            l->runCommand("tab.duplicate", {});
+            FolderTab* dup = l->currentTab(1);
+            CHECK(l->tabs(1)->count() == 4 && l->tabs(1)->currentIndex() == 3 && dup->pane()->isActive());
+            CHECK(dup->pane()->isAncestorOf(QApplication::focusWidget()));
+            QDialog dlg(l);
+            QTimer::singleShot(0, &dlg, &QDialog::accept);
+            dlg.exec();
+            QCoreApplication::processEvents();
+            CHECK(l->activeSide() == 1 && l->source() == dup->pane() && dup->pane()->isActive() && !lt->pane()->isActive());
+            l->runCommand("tab.close", {});
+            CHECK(l->tabs(1)->count() == 3 && l->tabs(1)->currentIndex() == 2);
+        }
         InternalCommands::setMenuHook({});
 
         // copying goes from the active side to the other one
@@ -5836,7 +5872,7 @@ int main(int argc, char** argv)
             CHECK(!Backdrop::get(Backdrop::FileDisplay).isOn() && !Backdrop::get(Backdrop::WindowFrame).isOn());
         }
 
-        // tray icon: Preferences > General > Tray Icon (offscreen there is no tray: nothing keeps running)
+        // tray icon: Preferences > General > Start and Tray Icon (offscreen there is no tray: nothing keeps running)
         {
 #ifdef Q_OS_WIN
             CHECK(DisplayConfig::defaults().trayIcon);
@@ -5855,8 +5891,8 @@ int main(int argc, char** argv)
             }
             DisplayConfig t = DisplayConfig::load();
             CHECK(t.trayIcon && t.trayKeepRunning && DisplayConfig::fromJson(t.toJson()) == t);
-            CHECK(Tray::keepsRunning() == (Tray::available() && Tray::icon()));
-            if (!Tray::available()) CHECK(!Tray::icon() && QApplication::quitOnLastWindowClosed());
+            // in test mode (tests, --screenshot) never an icon: Windows would list this program file in its settings
+            CHECK(!Tray::icon() && !Tray::keepsRunning() && QApplication::quitOnLastWindowClosed());
             CHECK(!Tray::appIcon().isNull() && Tray::appIcon().availableSizes().contains(QSize(16, 16)));
             QMenu* m = Tray::buildMenu(nullptr);
             QStringList names;
@@ -5869,6 +5905,61 @@ int main(int argc, char** argv)
             CHECK(DisplayConfig::save(t));
             t.applyGlobal();
             CHECK(!Tray::icon() && !Tray::keepsRunning() && QApplication::quitOnLastWindowClosed());
+        }
+        // start with the login: the system's entry (in test mode a file in the test folders), and its Preferences
+        {
+            CHECK(Platform::setAutostart(false));
+            CHECK(!Platform::autostart().on);
+            CHECK(Platform::setAutostart(true, {"--autostart", "--tray"}));
+            const Platform::Autostart a = Platform::autostart();
+            CHECK(a.on && Platform::pathsEqual(a.program, Platform::autostartProgram())
+                  && a.args == QStringList({"--autostart", "--tray"}));
+            const QString testConfig = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+#if defined(Q_OS_WIN)
+            CHECK(QFile::exists(testConfig + "/autostart-run.ini"));   // not the registry
+#elif defined(Q_OS_MACOS)
+            CHECK(QFile::exists(testConfig + "/LaunchAgents/directorymaestro.login.plist"));
+#else
+            CHECK(QFile::exists(testConfig + "/autostart/directorymaestro.desktop"));
+#endif
+            {
+                PreferencesDialog dlg;
+                auto* start = dlg.findChild<QCheckBox*>("autostart");
+                auto* trayOnly = dlg.findChild<QCheckBox*>("autostartTray");
+                auto* icon = dlg.findChild<QCheckBox*>("trayIcon");
+                auto* keep = dlg.findChild<QCheckBox*>("trayKeepRunning");
+                CHECK(start && trayOnly && icon && keep && start->isChecked() && trayOnly->isChecked());
+                if (start && trayOnly && icon && keep) {
+                    CHECK(!trayOnly->isEnabled());   // the icon is off: no start in the notification area
+                    icon->setChecked(true);
+                    keep->setChecked(true);
+                    CHECK(trayOnly->isEnabled());
+                    trayOnly->setChecked(false);
+                    dlg.apply();
+                    CHECK(Platform::autostart().on && Platform::autostart().args == QStringList{"--autostart"});
+                    start->setChecked(false);
+                    CHECK(!trayOnly->isEnabled());
+                    dlg.apply();
+                    CHECK(!Platform::autostart().on);
+                }
+            }
+            DisplayConfig off = DisplayConfig::load();
+            off.trayIcon = off.trayKeepRunning = false;
+            CHECK(DisplayConfig::save(off));
+            off.applyGlobal();
+            // after a start in the notification area only, the first window opened from it brings back the session
+            Layouts::saveSession(l);
+            const QString shown = l->source()->path();
+            const QList<Window*> had = Window::all();
+            Tray::openSessionOnFirstWindow();
+            QMenu* tm = Tray::buildMenu(nullptr);
+            for (QAction* act : tm->actions()) if (act->objectName() == "trayNewWindow") act->trigger();
+            delete tm;
+            Window* opened = nullptr;
+            for (Window* w : Window::all()) if (!had.contains(w)) opened = w;
+            CHECK(opened && opened->source() && opened->source()->path() == shown);
+            if (opened) opened->close();
+            settle();
         }
         for (FolderTab* t : l->allTabs()) t->setLocked(false);
         l->close();
@@ -7609,6 +7700,32 @@ int main(int argc, char** argv)
         d->findChild<QPushButton*>("aboutCopy")->click();
         CHECK(QApplication::clipboard()->text().startsWith("Directory Maestro " + AboutDialog::version())
               && QApplication::clipboard()->text().contains("Qt: "));
+        // the licence: a notice, and Licences shows the built-in texts (the notices and the whole GPL-3.0)
+        auto* licence = d->findChild<QLabel*>("aboutLicence");
+        CHECK(licence && licence->text().contains("GPL-3.0-only") && licence->text().contains("NO WARRANTY"));
+        d->findChild<QPushButton*>("aboutLicences")->click();
+        QDialog* lic = nullptr;
+        CHECK(waitFor([&] { lic = d->findChild<QDialog*>("licencesDialog"); return lic && lic->isVisible(); }));
+        if (lic) {
+            auto* notices = lic->findChild<QTextBrowser*>("licencesNotices");
+            auto* gpl = lic->findChild<QPlainTextEdit*>("licencesGpl");
+            CHECK(notices && notices->toPlainText().contains("GPL-3.0-only") && notices->toPlainText().contains("libssh")
+                  && notices->toPlainText().contains("UnRAR"));
+            CHECK(gpl && gpl->toPlainText().contains("GNU GENERAL PUBLIC LICENSE") && gpl->toPlainText().contains("Version 3, 29 June 2007"));
+            lic->close();
+        }
+        // every licence text THIRD-PARTY-NOTICES.md names is in the repository
+        {
+            QFile nf(":/legal/THIRD-PARTY-NOTICES.md");
+            CHECK(nf.open(QIODevice::ReadOnly));
+            static const QRegularExpression named(QStringLiteral("`(licenses/[^`]+)`"));
+            int n = 0;
+            for (auto it = named.globalMatch(QString::fromUtf8(nf.readAll())); it.hasNext(); ++n) {
+                const QString f = it.next().captured(1);
+                CHECK(QFile::exists(QStringLiteral(DIRMAESTRO_SOURCE_DIR "/") + f) || (qWarning() << "missing:" << f, false));
+            }
+            CHECK(n >= 5);
+        }
         d->close();
         l->close();
         settle();

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #include "Messages.h"
 #include "UtilsJson.h"
 #include "Commands.h"
@@ -395,6 +397,7 @@ DisplayConfig DisplayConfig::fromJsonOver(DisplayConfig c, const QJsonObject& o)
     c.previewWrap = previewObj.value("wrap").toBool(c.previewWrap);
     c.previewLineNumbers = previewObj.value("lineNumbers").toBool(c.previewLineNumbers);
     c.previewTabWidth = qBound(1, previewObj.value("tabWidth").toInt(c.previewTabWidth), 16);
+    c.previewServerMB = qBound(0, previewObj.value("serverMB").toInt(c.previewServerMB), 1024);
     const QJsonObject tabsObj = o.value("tabs").toObject();
     c.tabsHideSingle = tabsObj.value("hideSingle").toBool(c.tabsHideSingle);
     c.tabsCloseButtons = tabsObj.value("closeButtons").toBool(c.tabsCloseButtons);
@@ -473,7 +476,7 @@ QJsonObject DisplayConfig::toJson() const
         {"windowsProperties", QJsonObject{{"enabled", propsEnabled}, {"network", propsNetwork}, {"cloud", propsCloud}}},
         {"backdrops", QJsonObject{{"fileDisplay", fileBackdrop.toJson()}, {"window", windowBackdrop.toJson()}}},
         {"tray", QJsonObject{{"icon", trayIcon}, {"keepRunning", trayKeepRunning}}},
-        {"preview", QJsonObject{{"wrap", previewWrap}, {"lineNumbers", previewLineNumbers}, {"tabWidth", previewTabWidth}}},
+        {"preview", QJsonObject{{"wrap", previewWrap}, {"lineNumbers", previewLineNumbers}, {"tabWidth", previewTabWidth}, {"serverMB", previewServerMB}}},
         {"rename", QJsonObject{{"inPlace", renameInPlace}, {"onClick", renameOnClick}, {"select", renameSelect}}},
         {"jobs", QJsonObject{{"shown", jobsShown}, {"logEntries", logEntries}, {"copyName", copyName}}},
         {"undo", QJsonObject{{"steps", undoSteps}, {"trashOverwritten", undoTrashOverwritten}}},
@@ -525,7 +528,7 @@ bool DisplayConfig::operator==(const DisplayConfig& o) const
         && undoSteps == o.undoSteps && adminDurations == o.adminDurations && undoTrashOverwritten == o.undoTrashOverwritten && iconTheme == o.iconTheme
         && findResultsKept == o.findResultsKept
         && previewWrap == o.previewWrap && previewLineNumbers == o.previewLineNumbers
-        && previewTabWidth == o.previewTabWidth
+        && previewTabWidth == o.previewTabWidth && previewServerMB == o.previewServerMB
         && pathAliases == o.pathAliases && tabsHideSingle == o.tabsHideSingle && tabsCloseButtons == o.tabsCloseButtons && tabIcons == o.tabIcons
         && pathActiveBorder == o.pathActiveBorder && pathActiveBack == o.pathActiveBack && pathButtonsInner == o.pathButtonsInner
         && pathInactiveBorder == o.pathInactiveBorder && pathInactiveBack == o.pathInactiveBack

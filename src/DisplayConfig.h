@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #pragma once
 #include <QJsonObject>
 #include <QList>
@@ -161,6 +163,7 @@ struct DisplayConfig
     bool previewWrap = false;           // long lines wrap at the pane's width
     bool previewLineNumbers = false;    // the line numbers at the left
     int previewTabWidth = 4;            // a tab is as wide as this many characters (1 to 16)
+    int previewServerMB = 10;           // files on SFTP servers: the most downloaded for the preview, MB (0: none)
     // Preferences > File Displays > Dual Pane: the path field of the active (SOURCE) side and of the
     // others; "" = from the system colours (highlight / a tint of it, a gray border)
     QString pathActiveBorder, pathActiveBack, pathInactiveBorder, pathInactiveBack;

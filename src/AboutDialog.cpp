@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #include "AboutDialog.h"
 #include "BuildInfo.h"   // generated at every build (cmake/git_version.cmake)
 #include "ToolbarBuilder.h"
@@ -7,12 +9,17 @@
 #include <QClipboard>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QFile>
+#include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QImageReader>
 #include <QLabel>
 #include <QPainter>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSysInfo>
+#include <QTabWidget>
+#include <QTextBrowser>
 #include <QVBoxLayout>
 
 QString AboutDialog::gitHash() { return QStringLiteral(DIRMAESTRO_GIT_HASH); }
@@ -101,6 +108,14 @@ AboutDialog::AboutDialog(QWidget* parent) : QDialog(parent)
     text->addWidget(ver);
     auto* info = new QLabel(tr("A dual-pane file manager for Linux and Windows."));
     text->addWidget(info);
+    // the short notice the GPL asks interactive programs to show
+    auto* licence = new QLabel(QStringLiteral("Copyright © 2026 Sven Lübke<br>")
+                               + tr("Free software under the GNU General Public License, version 3 (GPL-3.0-only).<br>"
+                                    "It comes with ABSOLUTELY NO WARRANTY. See Licences for details."));
+    licence->setObjectName("aboutLicence");
+    licence->setTextFormat(Qt::RichText);
+    text->addSpacing(8);
+    text->addWidget(licence);
     auto* more = new QLabel(details().section('\n', 1).toHtmlEscaped().replace('\n', QStringLiteral("<br>")));
     more->setObjectName("aboutDetails");
     more->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -114,6 +129,45 @@ AboutDialog::AboutDialog(QWidget* parent) : QDialog(parent)
     copy->setObjectName("aboutCopy");
     copy->setToolTip(tr("Copies version and system details to the clipboard (for bug reports)"));
     connect(copy, &QPushButton::clicked, this, [] { QApplication::clipboard()->setText(details()); });
+    QPushButton* licences = buttons->addButton(tr("Licences"), QDialogButtonBox::ActionRole);
+    licences->setObjectName("aboutLicences");
+    licences->setToolTip(tr("The licence of Directory Maestro and of the software that comes with it"));
+    connect(licences, &QPushButton::clicked, this, [this] { showLicences(this); });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     lay->addWidget(buttons);
+}
+
+/// The licences window (About > Licences): the notices (THIRD-PARTY-NOTICES.md: the licence of Directory Maestro,
+/// its additional permission and the software that comes with it) and the full GPL-3.0 (LICENSE), both built in
+/// (resource `:/legal/`), so they are there whatever was copied along with the program. Not modal.
+/// Example: AboutDialog::showLicences(aboutDialog)
+QDialog* AboutDialog::showLicences(QWidget* parent)
+{
+    auto read = [](const QString& path) {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+    };
+    auto* d = new QDialog(parent);
+    d->setObjectName("licencesDialog");
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    d->setWindowTitle(tr("Licences"));
+    auto* lay = new QVBoxLayout(d);
+    auto* tabs = new QTabWidget;
+    auto* notices = new QTextBrowser;
+    notices->setObjectName("licencesNotices");
+    notices->setOpenExternalLinks(true);
+    notices->setMarkdown(read(QStringLiteral(":/legal/THIRD-PARTY-NOTICES.md")));
+    tabs->addTab(notices, tr("Overview"));
+    auto* gpl = new QPlainTextEdit(read(QStringLiteral(":/legal/LICENSE")));
+    gpl->setObjectName("licencesGpl");
+    gpl->setReadOnly(true);
+    gpl->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    tabs->addTab(gpl, QStringLiteral("GPL-3.0"));
+    lay->addWidget(tabs);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    connect(buttons, &QDialogButtonBox::rejected, d, &QDialog::reject);
+    lay->addWidget(buttons);
+    d->resize(760, 600);
+    d->show();
+    return d;
 }

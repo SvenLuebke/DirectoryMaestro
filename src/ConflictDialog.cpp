@@ -1,5 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #include "ConflictDialog.h"
 #include "Archive.h"
+#include "ElidedLabel.h"
 #include "Sftp.h"
 
 #include <QCheckBox>
@@ -12,7 +15,6 @@
 #include <QImageReader>
 #include <QLabel>
 #include <QLocale>
-#include <QMimeDatabase>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QStyle>
@@ -65,11 +67,6 @@ ConflictDialog::Info ConflictDialog::describe(const QString& path)
             }
         }
     }
-    if (i.isDir) i.type = tr("Folder");
-    else {
-        const QMimeType mt = QMimeDatabase().mimeTypeForFile(i.name, QMimeDatabase::MatchExtension);
-        i.type = mt.isDefault() ? tr("File") : mt.comment();
-    }
     return i;
 }
 
@@ -86,9 +83,9 @@ ConflictDialog::ConflictDialog(const QString& src, const QString& dst, QWidget* 
     head->setTextFormat(Qt::RichText);
     root->addWidget(head);
 
-    // one table: the item being copied above the one already there, each value above its counterpart
-    root->addWidget(compareTable({{&m_src, &m_dst, tr("Being copied"), "source"}, {&m_dst, &m_src, tr("Already there"), "target"}},
-                                 false, true, 0, "conflictTable"));
+    // one table: the item already there on the left, the new one on the right, each value beside its counterpart
+    root->addWidget(compareTable({{&m_dst, &m_src, tr("Existing"), "target"}, {&m_src, &m_dst, tr("New file"), "source"}},
+                                 false, 0, "conflictTable"));
 
     auto* sum = new QLabel(summary());
     sum->setObjectName("conflictSummary");
@@ -123,49 +120,53 @@ ConflictDialog::ConflictDialog(const QString& src, const QString& dst, QWidget* 
 }
 
 
-// The two items as a table: a row per item, a column per property, so the values to compare sit
-// directly above each other. Cells are named <id><Column> ("sourceSize", "oldModified", ...).
-QFrame* ConflictDialog::compareTable(const QList<Row>& rows, bool withName, bool withType, int iconSize, const QString& objectName)
+/// The items side by side, a column each (`rows` in order, left to right: the one already there first), a row
+/// per property: [picture], [name], size in bytes (the number alone; "3 items" for a folder, "on the server"),
+/// modification date; column 0 names the rows ("Size (bytes)", "Modification date"). What differs from the
+/// other item is marked ("newer", "larger"). withName: a row for the names (only when they differ, as when
+/// renaming; the copy conflict has the same name on both sides, said in the line above the table).
+/// Cells are named `<id><Property>`: "sourceSize", "oldName", "targetModified"; the column titles `<id>Title`. Used by ConflictDialog and RenameConflictDialog; iconSize 0: no picture row.
+/// Example: compareTable({{&dst, &src, tr("Existing"), "target"}, {&src, &dst, tr("New file"), "source"}}, false, 0, "conflictTable")
+QFrame* ConflictDialog::compareTable(const QList<Row>& rows, bool withName, int iconSize, const QString& objectName)
 {
     auto* frame = new QFrame;
     frame->setObjectName(objectName);
     frame->setFrameShape(QFrame::StyledPanel);
     auto* g = new QGridLayout(frame);
     g->setHorizontalSpacing(16);
+    g->setVerticalSpacing(4);
     const QLocale loc;
-    auto cell = [&](int row, int col, const QString& html, const QString& name, Qt::Alignment align = Qt::AlignLeft) {
-        auto* c = new QLabel(html);
+    auto place = [&](QLabel* c, int row, int col, const QString& name, Qt::Alignment align) {
         c->setObjectName(name);
-        c->setTextFormat(Qt::RichText);
         c->setTextInteractionFlags(Qt::TextSelectableByMouse);
         g->addWidget(c, row, col, align | Qt::AlignVCenter);
         return c;
     };
-    // columns: title, [picture], [name], size, modified, [type], folder (iconSize 0: no picture, rows a line high)
-    int next = 1;
-    const int cPic = iconSize > 0 ? next++ : -1;
-    const int cName = withName ? next++ : -1;
-    const int cSize = next++, cDate = next++;
-    const int cType = withType ? next++ : -1;
-    const int cFolder = next++;
-    g->setVerticalSpacing(4);
-    auto head = [&](int col, const QString& text, Qt::Alignment align = Qt::AlignLeft) {
-        cell(0, col, QStringLiteral("<span style='color:palette(mid)'>%1</span>").arg(text.toHtmlEscaped()), QString(), align);
+    auto cell = [&](int row, int col, const QString& html, const QString& name, Qt::Alignment align = Qt::AlignLeft) {
+        auto* c = new QLabel(html);
+        c->setTextFormat(Qt::RichText);
+        return place(c, row, col, name, align);
     };
-    if (withName) head(cName, tr("Name"));
-    head(cSize, tr("Size"), Qt::AlignRight);
-    head(cDate, tr("Modified"));
-    if (withType) head(cType, tr("Type"));
-    head(cFolder, tr("Folder"));
+    // rows: titles, [picture], [name], size, date; column 0 says what the row holds
+    int next = 1;
+    const int rPic = iconSize > 0 ? next++ : -1;
+    const int rName = withName ? next++ : -1;
+    const int rSize = next++, rDate = next++;
+    auto head = [&](int row, const QString& text) {
+        cell(row, 0, text.toHtmlEscaped(), QStringLiteral("rowName"));   // the normal text colour: a grey ("mid") hardly shows
+    };
+    if (withName) head(rName, tr("Name"));
+    head(rSize, tr("Size (bytes)"));
+    head(rDate, tr("Modification date"));
     auto mark = [](const QString& value, const QString& m) {
         return value.toHtmlEscaped() + (m.isEmpty() ? QString() : QStringLiteral(" <b>(%1)</b>").arg(m.toHtmlEscaped()));
     };
-    int row = 1;
+    int col = 1;
     for (const Row& r : rows) {
         const Info& i = *r.info;
         const Info& other = *r.other;
-        cell(row, 0, QStringLiteral("<b>%1</b>").arg(r.title.toHtmlEscaped()), r.id + "Title");
-        if (cPic >= 0) {
+        cell(0, col, QStringLiteral("<b>%1</b>").arg(r.title.toHtmlEscaped()), r.id + "Title");
+        if (rPic >= 0) {
             auto* pic = new QLabel;
             pic->setObjectName(r.id + "Icon");
             pic->setFixedSize(iconSize + 4, iconSize + 4);
@@ -178,19 +179,19 @@ QFrame* ConflictDialog::compareTable(const QList<Row>& rows, bool withName, bool
                                                                                              : icons.icon(QFileIconProvider::File);
                 pic->setPixmap(icon.pixmap(qMin(iconSize, 48), qMin(iconSize, 48)));
             }
-            g->addWidget(pic, row, cPic);
+            g->addWidget(pic, rPic, col, Qt::AlignLeft);
         }
-        if (withName) cell(row, cName, i.name.toHtmlEscaped(), r.id + "Name");
+        // the name takes the width the column gets (both columns get the same), not the one of its text
+        if (withName) place(new ElidedLabel(i.name, Qt::ElideMiddle), rName, col, r.id + "Name", Qt::AlignLeft);
         QString size, sizeMark;
         if (!i.known) size = tr("on the server");
         else if (i.isDir) size = tr("%n item(s)", nullptr, qMax(0, i.children));
         else if (i.size >= 0) {
-            const QString nice = loc.formattedDataSize(i.size);
-            size = i.size < 1024 ? nice : tr("%1 (%2 bytes)").arg(nice, loc.toString(i.size));
+            size = loc.toString(i.size);   // the unit is in the row's name
             if (other.known && !other.isDir && other.size >= 0)
                 sizeMark = i.size > other.size ? tr("larger") : i.size < other.size ? tr("smaller") : QString();
         }
-        cell(row, cSize, mark(size, sizeMark), r.id + "Size", Qt::AlignRight);
+        cell(rSize, col, mark(size, sizeMark), r.id + "Size");
         QString date, dateMark;
         if (i.known && i.modified.isValid()) {
             date = loc.toString(i.modified, loc.dateFormat(QLocale::ShortFormat) + QStringLiteral(" HH:mm:ss"));
@@ -199,15 +200,11 @@ QFrame* ConflictDialog::compareTable(const QList<Row>& rows, bool withName, bool
                 dateMark = d > 2000 ? tr("newer") : d < -2000 ? tr("older") : QString();
             }
         }
-        cell(row, cDate, mark(date, dateMark), r.id + "Modified");
-        if (withType) cell(row, cType, i.type.toHtmlEscaped(), r.id + "Type");
-        // a long path is shortened in the middle (paths have no spaces to wrap at); the whole one in the tooltip
-        QLabel* folder = cell(row, cFolder, QString(), r.id + "Folder");
-        folder->setText(folder->fontMetrics().elidedText(i.folder, Qt::ElideMiddle, 420).toHtmlEscaped());
-        folder->setToolTip(i.folder);
-        ++row;
+        cell(rDate, col, mark(date, dateMark), r.id + "Modified");
+        g->setColumnStretch(col, 1);
+        g->setColumnMinimumWidth(col, 240);
+        ++col;
     }
-    g->setColumnStretch(cFolder, 1);
     return frame;
 }
 
@@ -254,7 +251,7 @@ RenameConflictDialog::RenameConflictDialog(const QString& src, const QString& ex
     root->addWidget(head);
 
     root->addWidget(ConflictDialog::compareTable({{&oldFile, &newFile, tr("Old file"), "old"}, {&newFile, &oldFile, tr("New file"), "new"}},
-                                                 true, false, 0, "renameTable"));
+                                                 true, 0, "renameTable"));
     auto* note = new QLabel(tr("The new file is \"%1\", being renamed to \"%2\". Overwriting replaces the old file.")
                                 .arg(newFile.name, oldFile.name));
     note->setObjectName("renameNote");

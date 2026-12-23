@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #include "FilePane.h"
 #include "Commands.h"
 #include "FindResults.h"
@@ -169,6 +171,32 @@ private:
 };
 }
 
+/// Closes the SFTP connections no file display needs any more (Remote::Connection::dropSharedExcept): every
+/// display that exists counts, also those of hidden tabs. Queued, so a display being deleted is gone by then,
+/// and many changes at once check once. Another connection being made just then: tried again a second later.
+/// Called when a display goes to another folder and when it is deleted (its tab or window closed).
+static void dropUnusedConnections()
+{
+    static bool queued = false;
+    if (queued) return;
+    queued = true;
+    QTimer::singleShot(0, qApp, [] {
+        queued = false;
+        QSet<QString> used;
+        for (QWidget* w : QApplication::allWidgets())
+            if (auto* p = qobject_cast<FilePane*>(w); p && p->isServer())
+                used.insert(Remote::Location::parse(p->path()).key());
+        if (!Remote::Connection::dropSharedExcept(used))
+            QTimer::singleShot(1000, qApp, [] { dropUnusedConnections(); });
+    });
+}
+
+/// A display on a server going away may leave its connection unused (dropUnusedConnections).
+FilePane::~FilePane()
+{
+    if (m_isRemote) dropUnusedConnections();
+}
+
 /// Builds the pane: path bar (folder buttons and text field), filter bar, message banner, the detail list and
 /// the icon views over one model (local folders: FileModel; servers, archives, find results: RemoteModel), with
 /// the display settings of Preferences; then opens path. Example: new FilePane("C:/Users", tab)
@@ -225,6 +253,7 @@ FilePane::FilePane(const QString& path, QWidget* parent)
     m_banner->setObjectName("remoteBanner");
     m_banner->setWordWrap(true);
     m_banner->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    connect(this, &FilePane::pathChanged, this, [] { dropUnusedConnections(); });   // left a server, maybe
     m_banner->setContextMenuPolicy(Qt::CustomContextMenu);   // Copy: the selection, or the whole message
     connect(m_banner, &QWidget::customContextMenuRequested, this, [this] {
         auto* m = new QMenu(m_banner);
@@ -2106,9 +2135,11 @@ bool FilePane::eventFilter(QObject* obj, QEvent* ev)
         if (!m_filterKey.isEmpty() && ke->text() == m_filterKey) { openFilterBar(); return true; }
         if (ke->key() == Qt::Key_Escape && filterBarVisible()) { closeFilterBar(); return true; }
         if (ke->key() == Qt::Key_Backspace) { goUp(); return true; }
-        // Enter opens the current item on every system (Qt's lists start renaming on macOS instead)
+        // Enter opens the current item on every system (Qt's lists start renaming on macOS instead). Only when
+        // the list itself has the focus: the Enter that ends renaming comes here too, from the name editor
+        // (which lets it through after taking the name), and must not open the file
         if ((ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter)
-            && (ke->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier) {
+            && (ke->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier && static_cast<QWidget*>(obj)->hasFocus()) {
             const QModelIndex cur = static_cast<QAbstractItemView*>(obj)->currentIndex();
             if (cur.isValid()) onItemActivated(cur);
             return true;
@@ -2133,18 +2164,7 @@ void FilePane::openRemoteFile(const QString& url)
         const QString dir = QDir::tempPath() + QStringLiteral("/dirmaestro-sftp/") + key;
         QDir().mkpath(dir);
         const QString local = dir + '/' + Remote::fileName(url);
-        auto in = c->openFile(loc.path, false, &r.error);
-        if (!in) return r;
-        QFile out(local);
-        if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) { r.error = out.errorString(); return r; }
-        QByteArray buf(64 * 1024, Qt::Uninitialized);
-        for (;;) {
-            const qint64 n = in->read(buf.data(), buf.size());
-            if (n < 0) { r.error = c->lastError(); return r; }
-            if (n == 0) break;
-            out.write(buf.constData(), n);
-        }
-        r.local = local;
+        if (c->download(loc.path, local, -1, &r.error)) r.local = local;
         return r;
     }, [this](R r) {
         if (!r.error.isEmpty()) { showBanner(r.error, true); return; }

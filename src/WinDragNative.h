@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #pragma once
 // Windows only, no Qt: a file drag with a data object of our own (WinDragNative.cpp).
 //

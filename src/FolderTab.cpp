@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #include "IcoReader.h"
 #include "FolderTab.h"
 #include "FilePane.h"

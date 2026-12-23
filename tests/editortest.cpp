@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 // Headless test of the toolbar editor: load/save roundtrip and effect on live toolbars.
 #include "TestResult.h"
 #include "../src/TabArea.h"

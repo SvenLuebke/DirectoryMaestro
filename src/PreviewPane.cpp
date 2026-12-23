@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #include "PreviewPane.h"
 #include "ButtonStyle.h"
 #include "DisplayConfig.h"
@@ -9,6 +11,7 @@
 #include "IcoReader.h"
 #include "Icons.h"
 #include "SyntaxHighlighter.h"
+#include "Sftp.h"
 #include "Thumbnails.h"
 #include <QApplication>
 #include <QContextMenuEvent>
@@ -24,6 +27,8 @@
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QStackedWidget>
+#include <QTemporaryDir>
+#include <atomic>
 #include <QStringDecoder>
 #include <QStringEncoder>
 #include <QHBoxLayout>
@@ -652,7 +657,77 @@ static PreviewPane::Content loadFromArchive(const QString& path, int maxTextByte
     return c;
 }
 
-/// What the preview shows for path (a file, folder or item inside an archive), read on a worker thread.
+/// The size and time of a file as the preview's info line starts ("12 KB · 21.12.26 10:15"). Used by load and
+/// loadFromServer (which puts the server's values in place of its copy's).
+static QString sizeAndTime(qint64 size, const QDateTime& modified)
+{
+    return FolderSize::sizeText(size) + QStringLiteral(" · ") + QLocale().toString(modified, QLocale::ShortFormat);
+}
+
+/// The most the preview downloads of a file on a server, in MB (Preferences > Windows > Preview, "Files on
+/// servers"; 0: none). Set by PreviewPane::applyDisplay, read by loadFromServer on its worker.
+static std::atomic<int>& serverLimitMB()
+{
+    static std::atomic<int> mb{DisplayConfig().previewServerMB};
+    return mb;
+}
+
+/// load for an item on an SFTP server: a folder shows its counts, a file is downloaded into a temp folder
+/// (a picture whole; anything else only as much as the text view shows; never more than serverLimitMB, a
+/// larger picture not at all), loaded from there like any file, and the copy removed again. Uses the connection the file display has open and never
+/// connects itself (that may ask for a password). Runs on a worker.
+static PreviewPane::Content loadFromServer(const QString& path, int maxTextBytes, const QString& mode)
+{
+    PreviewPane::Content c;
+    const Remote::Location loc = Remote::Location::parse(path);
+    const auto conn = Remote::Connection::existing(loc);
+    if (!conn) {
+        c.kind = "none";
+        c.text = QCoreApplication::translate("PreviewPane", "Not connected to the server");
+        return c;
+    }
+    QString err;
+    const std::optional<Remote::Entry> e = conn->stat(loc.path, &err);
+    if (!e) {
+        c.kind = "error";
+        c.text = err.isEmpty() ? QCoreApplication::translate("PreviewPane", "Not found") : err;
+        return c;
+    }
+    if (e->isDir) {
+        QList<Remote::Entry> entries;
+        if (!conn->list(loc.path, &entries, &err)) { c.kind = "error"; c.text = err; return c; }
+        const int dirs = int(std::count_if(entries.cbegin(), entries.cend(), [](const Remote::Entry& x) { return x.isDir; }));
+        c.kind = "folder";
+        c.text = QCoreApplication::translate("PreviewPane", "%n folder(s)", nullptr, dirs) + QStringLiteral(", ")
+                 + QCoreApplication::translate("PreviewPane", "%n file(s)", nullptr, int(entries.size()) - dirs);
+        if (e->modified.isValid()) c.info = QLocale().toString(e->modified, QLocale::ShortFormat);
+        return c;
+    }
+    const qint64 limit = qint64(serverLimitMB()) * 1024 * 1024;
+    const bool picture = Thumbnailer::isImageFile(path) && (mode.isEmpty() || mode == QLatin1String("image"));
+    if (limit == 0 || (picture && e->size > limit)) {
+        c.kind = "none";
+        c.text = limit == 0 ? QCoreApplication::translate("PreviewPane", "No preview for files on servers (Preferences > Windows > Preview)")
+                            : QCoreApplication::translate("PreviewPane", "Too large to download for the preview (Preferences > Windows > Preview)");
+        c.info = sizeAndTime(e->size, e->modified);
+        return c;
+    }
+    QTemporaryDir dir;
+    const QString local = dir.path() + u'/' + Remote::fileName(path);
+    if (!dir.isValid() || !conn->download(loc.path, local, picture ? -1 : qMin(limit, qint64(maxTextBytes) + 8192), &err)) {
+        c.kind = "error";
+        c.text = err.isEmpty() ? dir.errorString() : err;
+        return c;
+    }
+    const QFileInfo copy(local);
+    const qint64 fetched = copy.size();
+    c = PreviewPane::load(local, maxTextBytes, mode);
+    c.info.replace(sizeAndTime(fetched, copy.lastModified()), sizeAndTime(e->size, e->modified));   // the server's file
+    if (e->size > fetched) c.truncated = true;
+    return c;
+}
+
+/// What the preview shows for path (a file, folder, item inside an archive or on an SFTP server), read on a worker thread.
 /// maxTextBytes limits the text read; mode is "" (as its content says), "image", "text" or "hex".
 /// Example: load("C:/a/b.txt").kind == "text"
 PreviewPane::Content PreviewPane::load(const QString& path, int maxTextBytes, const QString& mode)
@@ -660,9 +735,9 @@ PreviewPane::Content PreviewPane::load(const QString& path, int maxTextBytes, co
     Content c;
     if (Vfs::isVirtual(path) && !QFileInfo::exists(path)) {
         if (Archive::isInside(path)) return loadFromArchive(path, maxTextBytes, mode);
+        if (Remote::isRemote(path)) return loadFromServer(path, maxTextBytes, mode);
         c.kind = "none";
-        c.text = Remote::isRemote(path) ? QCoreApplication::translate("PreviewPane", "No preview for items on servers")
-                                        : QCoreApplication::translate("PreviewPane", "No preview for this item");
+        c.text = QCoreApplication::translate("PreviewPane", "No preview for this item");
         return c;
     }
     const QFileInfo fi(path);
@@ -681,9 +756,7 @@ PreviewPane::Content PreviewPane::load(const QString& path, int maxTextBytes, co
         c.text = QCoreApplication::translate("PreviewPane", "Not found");
         return c;
     }
-    const QString size = FolderSize::sizeText(fi.size());
-    const QString when = QLocale().toString(fi.lastModified(), QLocale::ShortFormat);
-    c.info = size + QStringLiteral(" · ") + when;
+    c.info = sizeAndTime(fi.size(), fi.lastModified());
 
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) {
@@ -1235,7 +1308,8 @@ void PreviewPane::updateModeIcons()
     }
 }
 
-/// Takes the preview settings: wrapping, line numbers and the width of a tab. At the window's start and when
+/// Takes the preview settings: wrapping, line numbers, the width of a tab and how much of a file on a server
+/// is downloaded. At the window's start and when
 /// Preferences are applied (Window::applyDisplayToAll).
 void PreviewPane::applyDisplay(const DisplayConfig& cfg)
 {
@@ -1243,6 +1317,7 @@ void PreviewPane::applyDisplay(const DisplayConfig& cfg)
     setWordWrap(cfg.previewWrap);
     setLineNumbers(cfg.previewLineNumbers);
     static_cast<NumberedText*>(m_text)->setTabChars(cfg.previewTabWidth);
+    serverLimitMB() = cfg.previewServerMB;
 }
 
 /// The preview's own menu switched wrapping (wrap) or the line numbers (else) to on: saved as the setting

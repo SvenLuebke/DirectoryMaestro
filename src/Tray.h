@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Sven Lübke
 #pragma once
 #include <QIcon>
 
@@ -6,7 +8,7 @@ class QSystemTrayIcon;
 class QWidget;
 
 // The tray icon (notification area): a click brings the last window to the front (or opens one), its
-// menu has New Window, the open windows, Preferences and Quit. Preferences > General > Tray Icon;
+// menu has New Window, the open windows, Preferences and Quit. Preferences > General > Start and Tray Icon;
 // "keep running" leaves Directory Maestro in the tray when the last window closes (only with the icon shown).
 namespace Tray {
 
@@ -18,5 +20,6 @@ QMenu* buildMenu(QWidget* parent);         // what the icon's menu shows (rebuil
 void activate();                           // what a click on the icon does
 QIcon appIcon();                           // Directory Maestro's icon, drawn (window, taskbar, tray)
 void quit();                               // closes every window, then ends Directory Maestro (also when it keeps running)
+void openSessionOnFirstWindow();           // started in the tray only: the first window opened brings back the session
 
 }
