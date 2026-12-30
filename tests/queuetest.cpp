@@ -45,6 +45,7 @@ static QByteArray read(const QString& p) { QFile f(p); CHECK(f.open(QIODevice::R
 
 int main(int argc, char** argv)
 {
+    hideOffscreenNotes();   // the offscreen platform's notes (TestResult.h)
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
     QTemporaryDir tmp;

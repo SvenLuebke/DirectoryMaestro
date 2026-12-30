@@ -28,11 +28,15 @@
 #include "Archive.h"
 #include "CommandRegistry.h"
 #include "Window.h"
+#include "Layouts.h"
 #include "StatusBar.h"
 #include "ToolbarBuilder.h"
 #include "MenuHover.h"
 #include "Tray.h"
 #include "Platform.h"
+#ifdef DIRMAESTRO_DBUS
+#  include "FileManagerService.h"
+#endif
 
 #include <QCheckBox>
 #include "SettingsSets.h"
@@ -132,7 +136,7 @@ PreferencesDialog::PreferencesDialog(QWidget* parent)
     addPage("tray", tr("General"), tr("Start and Tray Icon"), buildTrayPage(),
             {tr("tray"), tr("notification area"), tr("system tray"), tr("icon"), tr("background"),
              tr("keep running"), tr("taskbar"), tr("start"), tr("startup"), tr("autostart"), tr("login"), tr("log in"),
-             tr("sign in")});
+             tr("sign in"), tr("file manager"), tr("explorer"), tr("default"), tr("open folders")});
     addPage("admin", tr("General"), tr("Administrator Mode"), buildAdminPage(),
             {tr("admin"), tr("administrator"), tr("elevated"), tr("uac"), tr("rights"), tr("minutes"), tr("time")});
     addPage("columns", tr("File Displays"), tr("Columns and Sorting"), buildColumnsPage(),
@@ -148,6 +152,9 @@ PreferencesDialog::PreferencesDialog(QWidget* parent)
     addPage("archives", tr("File Displays"), tr("Archives"), buildArchivesPage(),
             {tr("archive"), tr("zip"), tr("7z"), tr("7-zip"), tr("rar"), tr("unrar"), tr("tar"), tr("extension"),
              tr("library"), tr("dll"), tr("vfs"), tr("compressed")});
+    addPage("servers", tr("File Displays"), tr("Servers (SFTP)"), buildServersPage(),
+            {tr("sftp"), tr("server"), tr("ssh"), tr("remote"), tr("refresh"), tr("reload"), tr("read again"),
+             tr("update"), tr("latest")});
     addPage("dragdrop", tr("File Displays"), tr("Drag and Drop"), buildDragPage(),
             {tr("drag"), tr("drop"), tr("drag image"), tr("picture"), tr("transparency"), tr("opacity"), tr("translucent")});
     addPage("rename", tr("File Displays"), tr("Renaming"), buildRenamePage(),
@@ -174,7 +181,8 @@ PreferencesDialog::PreferencesDialog(QWidget* parent)
     addPage("statusbar", tr("Windows"), tr("Status Bar"), buildStatusBarPage(),
             {tr("status"), tr("status bar"), tr("codes"), tr("free space"), tr("selected"), tr("hidden")});
     addPage("preview", tr("Windows"), tr("Preview"), buildPreviewPage(),
-            {tr("preview"), tr("text"), tr("wrap"), tr("word wrap"), tr("line numbers"), tr("long lines")});
+            {tr("preview"), tr("text"), tr("wrap"), tr("word wrap"), tr("line numbers"), tr("long lines"), tr("end"),
+             tr("tail"), tr("log"), tr("limit"), tr("size")});
     addPage("jobs", tr("Windows"), tr("Jobs and Log"), buildJobsPage(),
             {tr("job"), tr("queue"), tr("log"), tr("history"), tr("copy"), tr("move"), tr("delete"), tr("result"),
              tr("paste"), tr("name of a copy"), tr("keep both"), tr("same folder")});
@@ -1285,12 +1293,17 @@ QWidget* PreferencesDialog::buildSetsPage()
         QDesktopServices::openUrl(QUrl::fromLocalFile(SettingsSets::setsDir()));
     });
     row2->addStretch(1);
-    connect(button(tr("Reset Configuration..."), "resetAllSettings", row2), &QPushButton::clicked, this, [this] {
+    // Reset and Restore Configuration: the dialog closes first, so its own settings are not written back afterwards
+    const auto replaceWith = [this](const char* cmd) {
         if (Window::all().isEmpty()) return;
-        reject();   // the dialog's own settings must not be written back afterwards
+        reject();
         Window* l = Window::all().first();
-        QTimer::singleShot(0, l, [l] { l->runCommand(Cmd::SettingsResetAll, {}); });
-    });
+        QTimer::singleShot(0, l, [l, cmd] { l->runCommand(QLatin1String(cmd), {}); });
+    };
+    connect(button(tr("Reset Configuration..."), "resetAllSettings", row2), &QPushButton::clicked, this,
+            [replaceWith] { replaceWith(Cmd::SettingsResetAll); });
+    connect(button(tr("Restore Configuration..."), "restoreSettings", row2), &QPushButton::clicked, this,
+            [replaceWith] { replaceWith(Cmd::SettingsRestoreBackup); });
     lay->addLayout(row2);
     refreshSets();
     return w;
@@ -1346,6 +1359,21 @@ QWidget* PreferencesDialog::buildPreviewPage()
     m_previewTabWidth->setSuffix(tr(" characters"));
     m_previewTabWidth->setToolTip(tr("How wide a tab is in the preview's text, counted in characters of its font"));
     form->addRow(tr("Tab width"), m_previewTabWidth);
+    m_previewTextKB = new QSpinBox;
+    m_previewTextKB->setObjectName("previewTextKB");
+    m_previewTextKB->setRange(16, 64 * 1024);
+    m_previewTextKB->setSingleStep(256);
+    m_previewTextKB->setPrefix(tr("up to "));
+    m_previewTextKB->setSuffix(tr(" KB"));
+    m_previewTextKB->setToolTip(tr("Of a longer text only its start is shown (or its end, see below); a text shown "
+                                   "only in part cannot be edited. More takes longer each time a file is shown."));
+    form->addRow(tr("Text read"), m_previewTextKB);
+    m_previewEnd = new QLineEdit;
+    m_previewEnd->setObjectName("previewEndPatterns");
+    m_previewEnd->setPlaceholderText(tr("e.g. *.log, *.out"));
+    m_previewEnd->setToolTip(tr("Long text files with these names show their end, the newest lines of a log. The "
+                                "End button above the preview switches any long text between its start and its end."));
+    form->addRow(tr("Start at the end"), m_previewEnd);
     m_previewServerMB = new QSpinBox;
     m_previewServerMB->setObjectName("previewServerMB");
     m_previewServerMB->setRange(0, 1024);
@@ -1358,6 +1386,33 @@ QWidget* PreferencesDialog::buildPreviewPage()
     auto* note = new QLabel(tr("<small>Wrapping and line numbers can also be switched with a right-click in the preview's text.</small>"));
     note->setWordWrap(true);
     form->addRow(QString(), note);
+    return w;
+}
+
+/// Preferences > File Displays > Servers (SFTP): how often a server folder shown is read again.
+QWidget* PreferencesDialog::buildServersPage()
+{
+    auto* w = new QWidget;
+    auto* outer = new QVBoxLayout(w);
+    outer->setContentsMargins(0, 0, 0, 0);
+    auto* form = new QFormLayout;
+    outer->addLayout(form);
+    m_serverRefresh = new QSpinBox;
+    m_serverRefresh->setObjectName("serverRefresh");
+    m_serverRefresh->setRange(0, 3600);
+    m_serverRefresh->setPrefix(tr("every "));
+    m_serverRefresh->setSuffix(tr(" seconds"));
+    m_serverRefresh->setSpecialValueText(tr("Off (only Refresh, F5)"));
+    m_serverRefresh->setToolTip(tr("Each time, the folder's list is fetched from the server: a short request, "
+                                   "but one per open server folder"));
+    form->addRow(tr("Read the folder shown again"), m_serverRefresh);
+    auto* note = new QLabel(tr("<small>A server does not tell when its files change, unlike the local disks. A server "
+                               "folder is read when it is opened, after Refresh (F5) and after a copy or move into "
+                               "it; with this option also on its own. Selection and scroll position stay; the "
+                               "preview reads its file again when the folder changed.</small>"));
+    note->setWordWrap(true);
+    outer->addWidget(note);
+    outer->addStretch(1);
     return w;
 }
 
@@ -1464,6 +1519,34 @@ QWidget* PreferencesDialog::buildTrayPage()
                                       .arg(entry.program.toHtmlEscaped()));
         m_autostartOther->show();
     }
+    m_singleInstance = new QCheckBox(tr("A new start opens a window in the Directory Maestro that runs already"));
+    m_singleInstance->setObjectName("singleInstance");
+    m_singleInstance->setToolTip(tr("Started again (its program, a shortcut, a folder opened with it): the running "
+                                    "Directory Maestro opens the new window, with the folder if one was given. Off: "
+                                    "each start is a Directory Maestro of its own, with its own windows."));
+    lay->addWidget(m_singleInstance);
+    // Folders: kept in the system's own entries (Platform::folderHandler), read here and written by apply
+    if (Platform::folderHandlerSupported()) {
+        lay->addSpacing(12);
+        lay->addWidget(new QLabel(tr("<b>Folders</b>")));
+#ifdef Q_OS_WIN
+        m_folderHandler = new QCheckBox(tr("Open folders with Directory Maestro instead of Explorer"));
+        auto* about = new QLabel(tr("<small>Folders and drives opened on the desktop or from other programs, and Win+E, "
+                                    "open in Directory Maestro; their menu also has \"Open in Directory Maestro\". "
+                                    "Explorer stays for the desktop and the taskbar, and some programs' \"Show in "
+                                    "folder\" still opens it. Off: Explorer again.</small>"));
+#else
+        m_folderHandler = new QCheckBox(tr("Open folders with Directory Maestro instead of the desktop's file manager"));
+        auto* about = new QLabel(tr("<small>Folders opened on the desktop or from other programs, and their \"Show in "
+                                    "folder\", open in Directory Maestro. Off: the file manager used before again.</small>"));
+#endif
+        m_folderHandler->setObjectName("folderHandler");
+        m_folderHandler->setChecked(Platform::folderHandler().on);
+        about->setWordWrap(true);
+        about->setContentsMargins(20, 0, 0, 0);
+        lay->addWidget(m_folderHandler);
+        lay->addWidget(about);
+    }
     lay->addStretch(1);
     connect(m_trayIcon, &QCheckBox::toggled, m_trayKeepRunning, &QWidget::setEnabled);
     // without the icon kept running, a start in the notification area would show nothing
@@ -1491,6 +1574,26 @@ void PreferencesDialog::applyAutostart()
         QMessageBox::warning(this, tr("Preferences"), err);
     else
         m_autostartOther->hide();
+}
+
+/// Writes or removes the system's entries for opening folders (Platform::setFolderHandler) when the box differs
+/// from them, or when they open another program file; with them on, other programs' "Show in folder" reaches
+/// this Directory Maestro at once (Linux). Not a display setting: Settings Sets and the defaults leave it alone.
+/// Used by apply.
+void PreferencesDialog::applyFolderHandler()
+{
+    if (!m_folderHandler) return;
+    const bool on = m_folderHandler->isChecked();
+    const Platform::FolderHandler now = Platform::folderHandler();
+    if (on == now.on && (!on || Platform::pathsEqual(now.program, Platform::autostartProgram()))) return;
+    QString err;
+    if (!Platform::setFolderHandler(on, &err)) {
+        QMessageBox::warning(this, tr("Preferences"), err);
+        return;
+    }
+#ifdef DIRMAESTRO_DBUS
+    if (on) FileManagerService::start();
+#endif
 }
 
 QWidget* PreferencesDialog::buildAdminPage()
@@ -1565,6 +1668,10 @@ QWidget* PreferencesDialog::buildTabsPage()
     m_tabsCloseButtons = new QCheckBox(tr("Show a close button on each tab"));
     m_tabsCloseButtons->setObjectName("tabsCloseButtons");
     form->addRow(QString(), m_tabsCloseButtons);
+    m_tabsRows = new QCheckBox(tr("Show all tabs: those that don't fit go on to further rows"));
+    m_tabsRows->setObjectName("tabsRows");
+    m_tabsRows->setToolTip(tr("Off: one row of tabs, with arrow buttons to scroll it"));
+    form->addRow(QString(), m_tabsRows);
     m_tabDoubleClose = new QCheckBox(tr("Double-click closes a tab (locked tabs stay open)"));
     m_tabDoubleClose->setObjectName("tabDoubleClose");
     m_tabDoubleClose->setToolTip(tr("The same as Preferences > Mouse > Tab > Double-click: Close Tab"));
@@ -1912,7 +2019,7 @@ void PreferencesDialog::addAliasRow(const QString& name, const QString& path, bo
     const int r = m_aliasTable->rowCount();
     m_aliasTable->insertRow(r);
     m_aliasTable->setItem(r, 0, new QTableWidgetItem(name));
-    m_aliasTable->setItem(r, 1, new QTableWidgetItem(Remote::isRemote(path) ? path : QDir::toNativeSeparators(path)));
+    m_aliasTable->setItem(r, 1, new QTableWidgetItem(Vfs::shownPath(path)));
     showAliasOn(m_aliasTable, r, enabled, expertShown());
 }
 
@@ -2008,6 +2115,11 @@ QWidget* PreferencesDialog::buildMousePage()
     m_selectBy->addItem(tr("Clicking anywhere in its row"), false);
     m_selectBy->addItem(tr("Clicking its name only (the rest of the row is empty space)"), true);
     selForm->addRow(tr("Select a file by"), m_selectBy);
+    m_selectFolderLeft = new QCheckBox(tr("Going up selects the folder you came from"));
+    m_selectFolderLeft->setObjectName("selectFolderLeft");
+    m_selectFolderLeft->setToolTip(tr("When a folder above the one shown opens (Up, Backspace, Back, a click in "
+                                      "the path bar), the subfolder you came out of is the selected item"));
+    selForm->addRow(QString(), m_selectFolderLeft);
     lay->addLayout(selForm);
     auto* targets = new QTabWidget;
     targets->setObjectName("mouseTargets");
@@ -2327,7 +2439,7 @@ void PreferencesDialog::storeFileType()
     if (m_typeLoading || m_typeRow < 0 || m_typeRow >= m_types.size()) return;
     C::FileType& t = m_types[m_typeRow];
     t.name = m_typeName->text();
-    t.patterns = m_typePatterns->text().split(QRegularExpression(QStringLiteral("[;,\\s]+")), Qt::SkipEmptyParts);
+    t.patterns = DisplayConfig::splitPatterns(m_typePatterns->text());
     for (auto it = m_typeBoxes.cbegin(); it != m_typeBoxes.cend(); ++it) {
         const QString cmd = it.value()->currentData().toString();
         QLineEdit* argsEdit = m_typeArgs.value(it.key());
@@ -2383,6 +2495,18 @@ QWidget* PreferencesDialog::buildToolbarsPage()
     lay->addSpacing(8);
     lay->addWidget(m_lockToolbars);
     lay->addWidget(m_menuHover);
+    m_driveLabelChars = new QSpinBox;
+    m_driveLabelChars->setObjectName("driveLabelChars");
+    m_driveLabelChars->setRange(0, 200);
+    m_driveLabelChars->setSpecialValueText(tr("no limit"));
+    m_driveLabelChars->setSuffix(tr(" characters"));
+    m_driveLabelChars->setToolTip(tr("A longer name of a drive is cut, ending in \"\u2026\"; its tool tip has the whole name. "
+                                     "0: never cut."));
+    auto* driveRow = new QHBoxLayout;
+    driveRow->addWidget(new QLabel(tr("Drive buttons: longest name")));
+    driveRow->addWidget(m_driveLabelChars);
+    driveRow->addStretch(1);
+    lay->addLayout(driveRow);
     lay->addStretch(1);
     return w;
 }
@@ -2427,6 +2551,7 @@ void PreferencesDialog::load(const DisplayConfig& c)
     for (auto it = m_mouseBoxes.cbegin(); it != m_mouseBoxes.cend(); ++it)
         setAction(it.value(), c.mouse.value(it.key()));
     m_selectBy->setCurrentIndex(c.selectByName ? 1 : 0);
+    m_selectFolderLeft->setChecked(c.selectFolderLeft);
     m_filterKey->setText(c.filterKey);
     m_title->setText(c.windowTitle);
     m_statusDef->setPlainText(c.statusBar);
@@ -2446,6 +2571,7 @@ void PreferencesDialog::load(const DisplayConfig& c)
     m_viewDefault->setCurrentIndex(qMax(0, m_viewDefault->findData(c.viewMode)));
     m_menuHover->setChecked(c.openMenusOnHover);
     m_lockToolbars->setChecked(c.lockToolbars);
+    m_driveLabelChars->setValue(c.driveLabelChars);
     m_thumbSize->setValue(c.thumbnailSize);
     m_thumbWheel->setValue(c.thumbnailWheelRows);
     m_thumbShape->setCurrentIndex(qMax(0, m_thumbShape->findData(c.thumbnailShape)));
@@ -2461,6 +2587,7 @@ void PreferencesDialog::load(const DisplayConfig& c)
     findChild<QToolButton*>("alternateColorAuto")->setEnabled(c.alternateRows);
     refreshAltColor();
     m_undoSteps->setValue(c.undoSteps);
+    m_serverRefresh->setValue(c.serverRefreshSeconds);
     m_findKept->setValue(c.findResultsKept);
     m_adminDurations->setText(AdminMode::formatDurations(c.adminDurations));
     m_undoTrash->setChecked(c.undoTrashOverwritten);
@@ -2475,6 +2602,7 @@ void PreferencesDialog::load(const DisplayConfig& c)
     for (QPushButton* b : std::as_const(m_buttonSamples)) b->setProperty("maestroButtonRadius", c.buttonRadius);
     m_trayIcon->setChecked(c.trayIcon);
     m_trayKeepRunning->setChecked(c.trayKeepRunning);
+    m_singleInstance->setChecked(c.singleInstance);
     m_trayKeepRunning->setEnabled(c.trayIcon);
     for (int i = 0; i < 2; ++i) {
         const Backdrop::Spec& s = i == 0 ? c.fileBackdrop : c.windowBackdrop;
@@ -2492,7 +2620,10 @@ void PreferencesDialog::load(const DisplayConfig& c)
     m_previewLineNumbers->setChecked(c.previewLineNumbers);
     m_previewTabWidth->setValue(c.previewTabWidth);
     m_previewServerMB->setValue(c.previewServerMB);
+    m_previewTextKB->setValue(c.previewTextKB);
+    m_previewEnd->setText(c.previewEndPatterns.join(QStringLiteral(", ")));   // typed: also ";" or blanks
     m_tabsCloseButtons->setChecked(c.tabsCloseButtons);
+    m_tabsRows->setChecked(c.tabsRows);
     m_pathButtonsInner->setChecked(c.pathButtonsInner);
     m_tabDoubleClose->setChecked(c.mouseAction("tab", "double").command == QLatin1String(Cmd::TabClose));
     m_pathColorButtons.value("activeBorder")->setProperty("color", c.pathActiveBorder);
@@ -2538,6 +2669,7 @@ DisplayConfig PreferencesDialog::currentDisplay() const
     for (auto it = m_mouseBoxes.cbegin(); it != m_mouseBoxes.cend(); ++it)
         c.mouse[it.key()] = action(it.value(), m_loaded.mouse.value(it.key()));
     c.selectByName = m_selectBy->currentData().toBool();
+    c.selectFolderLeft = m_selectFolderLeft->isChecked();
     c.filterKey = m_filterKey->text();
     c.windowTitle = m_title->text().isEmpty() ? C::defaults().windowTitle : m_title->text();
     c.statusBar = m_statusDef->toPlainText().trimmed().isEmpty() ? StatusCodes::defaultDefinition()
@@ -2551,6 +2683,7 @@ DisplayConfig PreferencesDialog::currentDisplay() const
     c.viewMode = m_viewDefault->currentData().toString();
     c.openMenusOnHover = m_menuHover->isChecked();
     c.lockToolbars = m_lockToolbars->isChecked();
+    c.driveLabelChars = m_driveLabelChars->value();
     c.thumbnailSize = m_thumbSize->value();
     c.thumbnailWheelRows = m_thumbWheel->value();
     c.thumbnailShape = m_thumbShape->currentData().toString();
@@ -2562,6 +2695,7 @@ DisplayConfig PreferencesDialog::currentDisplay() const
     c.alternateRows = m_altRows->isChecked();
     c.alternateColor = m_altColor->property("color").toString();
     c.undoSteps = m_undoSteps->value();
+    c.serverRefreshSeconds = m_serverRefresh->value();
     c.findResultsKept = m_findKept->value();
     {
         const QList<int> d = AdminMode::parseDurations(m_adminDurations->text());
@@ -2578,6 +2712,7 @@ DisplayConfig PreferencesDialog::currentDisplay() const
     c.fileBackdrop = backdropFromUi(0);
     c.trayIcon = m_trayIcon->isChecked();
     c.trayKeepRunning = m_trayKeepRunning->isChecked();
+    c.singleInstance = m_singleInstance->isChecked();
     c.windowBackdrop = backdropFromUi(1);
     c.dragLabel = m_dragLabel->isChecked();
     c.renameInPlace = m_renameInPlace->isChecked();
@@ -2586,7 +2721,10 @@ DisplayConfig PreferencesDialog::currentDisplay() const
     c.previewLineNumbers = m_previewLineNumbers->isChecked();
     c.previewTabWidth = m_previewTabWidth->value();
     c.previewServerMB = m_previewServerMB->value();
+    c.previewTextKB = m_previewTextKB->value();
+    c.previewEndPatterns = DisplayConfig::splitPatterns(m_previewEnd->text());
     c.tabsCloseButtons = m_tabsCloseButtons->isChecked();
+    c.tabsRows = m_tabsRows->isChecked();
     c.pathButtonsInner = m_pathButtonsInner->isChecked();
     c.pathActiveBorder = m_pathColorButtons.value("activeBorder")->property("color").toString();
     c.pathActiveBack = m_pathColorButtons.value("activeBackground")->property("color").toString();
@@ -2637,6 +2775,7 @@ bool PreferencesDialog::apply()
     MenuHover::setEnabled(c.openMenusOnHover);
     c.applyGlobal();
     applyAutostart();
+    applyFolderHandler();
     refreshArchiveStatus();
     Window::applyDisplayToAll(c);
     // the new-tab key lives with the toolbar items (File > New Tab), not in the display settings
@@ -2658,13 +2797,11 @@ bool PreferencesDialog::apply()
         box.addButton(tr("Later"), QMessageBox::RejectRole);
         box.exec();
         if (box.clickedButton() == now) {
-            // the same folder again, in a fresh Directory Maestro; this one closes (asking about running jobs)
-            QStringList args;
-            if (!Window::all().isEmpty() && Window::all().first()->source()) args << Window::all().first()->source()->path();
-            QTimer::singleShot(0, qApp, [args] {
-                qApp->closeAllWindows();
-                if (Window::all().isEmpty()) {
-                    QProcess::startDetached(QCoreApplication::applicationFilePath(), args);
+            // the same windows again, in a fresh Directory Maestro (a start without a folder brings back the
+            // session); this one closes (asking about running jobs)
+            QTimer::singleShot(0, qApp, [] {
+                if (Layouts::closeAllWindows()) {   // the session with all windows, as at Quit
+                    QProcess::startDetached(QCoreApplication::applicationFilePath(), QStringList());
                     qApp->quit();
                 }
             });

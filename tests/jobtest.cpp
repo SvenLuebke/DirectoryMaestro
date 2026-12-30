@@ -35,6 +35,7 @@ static Job::State runJob(Job::Type t, const QStringList& src, const QString& dst
 
 int main(int argc, char** argv)
 {
+    hideOffscreenNotes();   // the offscreen platform's notes (TestResult.h)
     QCoreApplication app(argc, argv);
     QTemporaryDir tmp;
     const QString R = tmp.path();

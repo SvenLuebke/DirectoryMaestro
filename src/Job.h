@@ -64,6 +64,13 @@ public:
     QList<QPair<QString, QString>> trashedItems() const;        // Delete to the trash: (path, path in trash)
     QList<QPair<QString, QString>> overwrittenToTrash() const;  // overwritten targets: (path, path in trash)
 
+    // Compare Folders: each source goes to its own full target path (same order as sources(); destination()
+    // is then the folder they all are below), and every conflict gets the same answer without asking.
+    void setTargets(const QStringList& targets) { m_targets = targets; }
+    void setAnswer(Conflict answer) { m_sticky = answer; }
+    QSet<QString> touchedFolders() const;
+    static bool isNewer(const QDateTime& a, const QDateTime& b);
+
     void cancel() { m_cancel = true; }
     void run(const Resolver& resolver);   // blocking; call from a worker thread
 
@@ -120,6 +127,7 @@ private:
     Type m_type;
     QStringList m_sources;
     QString m_dest;
+    QStringList m_targets;   // setTargets; empty: destination folder + the source's name
     bool m_toTrash;
 
     std::atomic<int> m_state{Queued};

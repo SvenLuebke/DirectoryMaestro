@@ -40,12 +40,14 @@ bool remove(const QString& name);                           // not Default, not 
 bool rename(const QString& from, const QString& to);        // not Default
 void apply(Window* l, const QJsonObject& layout);           // the window part only
 bool load(Window* l, const QString& name, bool newWindow = false);   // false if unknown
-// The session: what the window showed when it was closed (both sides' tabs, single or dual pane, view,
-// toolbars), in <config>/session.json; a start without a folder on the command line brings it back.
+// The session: every open window as it was when Directory Maestro ended (each with its place and size, both
+// sides' tabs, single or dual pane, view, toolbars), in <config>/session.json; a start without a folder on the
+// command line brings them all back.
 QString sessionFile();
-void saveSession(Window* l);
-bool restoreSession(Window* l);                             // false if there is none
-Window* openLastSession();                                  // a new window in the home folder, then the session
+void saveSession();                                         // every open window
+int restoreSession(Window* first);                          // the number of windows brought back, 0 if none
+Window* openLastSession();                                  // the session's windows; returns the SOURCE window
+bool closeAllWindows();                                     // saves the session, then closes every window
 
 }
 

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Keep Filter: a pushpin, tilted, in the colours of the other built-in icons -->
+  <g transform="rotate(45 12 12)">
+    <path d="M12 16.5 V23" stroke="#24456B" stroke-width="1.6" stroke-linecap="round"/>
+    <path d="M8.5 2 H15.5 Q16.5 2 16.5 3 Q16.5 4 15.5 4 H15 L15.5 10.5 Q18.5 12 18.5 15.5 V16.5 H5.5 V15.5 Q5.5 12 8.5 10.5 L9 4 H8.5 Q7.5 4 7.5 3 Q7.5 2 8.5 2Z"
+          fill="#1683ED" stroke="#24456B" stroke-linejoin="round"/>
+    <path d="M10.3 5 L10 10.5" stroke="#FFFFFF" stroke-width="1" stroke-linecap="round" opacity=".7"/>
+  </g>
+</svg>

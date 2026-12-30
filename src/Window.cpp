@@ -24,6 +24,7 @@
 #include "ToolbarBuilder.h"
 #include "ToolbarEditor.h"
 
+#include <algorithm>
 #include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
@@ -40,6 +41,7 @@
 #include <QDockWidget>
 #include <QSplitter>
 #include "PreviewPane.h"
+#include "ComparePanel.h"
 #include "FindPanel.h"
 #include "FileView.h"
 #include "SingleWindow.h"
@@ -135,7 +137,6 @@ Window::Window()
     m_split->setObjectName("sides");
     m_split->setChildrenCollapsible(false);
     const DisplayConfig startCfg = DisplayConfig::load();
-    const bool hideSingle = startCfg.tabsHideSingle, closeButtons = startCfg.tabsCloseButtons;
     for (int side = 0; side < 2; ++side) {
         // a column per side: its tabs, and under them its own status bar
         auto* column = new QWidget(m_split);
@@ -159,8 +160,7 @@ Window::Window()
         m_side[side].column = column;
         m_side[side].bar = bar;
         m_side[side].sections = sections;
-        area->setHideSingle(hideSingle);
-        area->setCloseButtons(closeButtons);
+        area->applyDisplay(startCfg);
         m_sides[side] = area;
         m_split->addWidget(column);
         connect(area, &TabArea::newTabRequested, this, [this, side] {
@@ -224,6 +224,18 @@ Window::Window()
     connect(m_findDock, &QDockWidget::visibilityChanged, this, [this](bool on) { if (!on) m_find->stop(); });
     connect(m_find, &FindPanel::keepFolderToggled, this, [this](bool on) { if (!on) syncFindFolder(true); });
 
+    // Compare Folders: where Find is, as a tab beside it when both are open
+    m_compare = new ComparePanel(this);
+    m_compareDock = new QDockWidget(tr("Compare Folders"), this);
+    m_compareDock->setObjectName("compare");
+    m_compareDock->setWidget(m_compare);
+    addDockWidget(Qt::BottomDockWidgetArea, m_compareDock);
+    tabifyDockWidget(m_findDock, m_compareDock);
+    m_compareDock->hide();
+    connect(m_compareDock, &QDockWidget::visibilityChanged, this, [this](bool on) {
+        if (!on && m_compareDock->isHidden()) m_compare->clear();   // closed (not just behind Find's tab)
+    });
+
     m_preview = new PreviewPane;
     m_preview->applyDisplay(startCfg);
     m_previewDock = new QDockWidget(tr("Preview"), this);
@@ -244,10 +256,14 @@ Window::Window()
 
     // Drive buttons follow the changes the MountWatcher reports (Linux: the kernel tells it; Windows: device
     // notifications and a poll in a worker thread).
-    connect(&MountWatcher::instance(), &MountWatcher::volumesChanged, this, [this] {
-        for (auto& tb : m_driveBars)
-            if (tb) ToolbarBuilder::fillDrives(tb, this);
-    });
+    connect(&MountWatcher::instance(), &MountWatcher::volumesChanged, this, &Window::refillDrives);
+}
+
+/// Fills the window's drive bars again (ToolbarBuilder::fillDrives): the drives changed, or how they are labelled.
+void Window::refillDrives()
+{
+    for (auto& tb : m_driveBars)
+        if (tb) ToolbarBuilder::fillDrives(tb, this);
 }
 
 /// Takes the window out of the window lists; a folder tree docked here moves to another window.
@@ -309,6 +325,20 @@ FindPanel* Window::showFind()
     m_findDock->raise();
     m_find->focusInput();
     return m_find;
+}
+
+/// Opens the Compare Folders panel (in the dock with Find) comparing `left` and `right`; while it is open the
+/// file lists show the result in their Compare column. Returns it. Tools > Compare Folders
+/// (CmdRun::FileCompareFolders). Example: window->showCompare("D:/a", "E:/a")
+ComparePanel* Window::showCompare(const QString& left, const QString& right)
+{
+    const bool opening = m_compareDock->isHidden();
+    m_compareDock->show();
+    m_compareDock->raise();
+    if (opening && !m_compareDock->isFloating())   // as low as its buttons: the file lists keep the room
+        resizeDocks({m_compareDock}, {m_compareDock->sizeHint().height()}, Qt::Vertical);
+    m_compare->setFolders(left, right);
+    return m_compare;
 }
 
 /// While the find panel is open its folder follows the SOURCE folder (navigating, another tab or side),
@@ -408,7 +438,7 @@ StatusInfo Window::statusInfo(int side) const
         in.viewMode = vm == QLatin1String("list") ? tr("List") : vm == QLatin1String("icons") ? tr("Small Icons")
                     : vm == QLatin1String("thumbnails") ? tr("Thumbnails") : p->isRecursive() ? tr("Recursive") : tr("Details");
         const QString path = p->path();
-        in.dir = FilePane::displayPath(path);
+        in.dir = Vfs::shownPath(path);
         in.name = Remote::isRemote(path) ? Remote::fileName(path) : QFileInfo(path).fileName();
         if (in.name.isEmpty()) in.name = in.dir;   // "/" or "C:\"
     }
@@ -416,10 +446,10 @@ StatusInfo Window::statusInfo(int side) const
     // this is the SOURCE window. Single layout: this window's role among the windows.
     if (m_dual) {
         const FolderTab* other = currentTab(1 - side);
-        if (other && other->source()) in.dest = FilePane::displayPath(other->source()->path());
+        if (other && other->source()) in.dest = Vfs::shownPath(other->source()->path());
         if (role() == SourceRole) in.windowState = side == m_activeSide ? tr("SOURCE") : tr("DEST");
     } else {
-        if (const FilePane* d = dest()) in.dest = FilePane::displayPath(d->path());
+        if (const FilePane* d = dest()) in.dest = Vfs::shownPath(d->path());
         switch (role()) {
         case SourceRole: in.windowState = tr("SOURCE"); break;
         case DestRole: in.windowState = tr("DEST"); break;
@@ -454,7 +484,7 @@ void Window::applyDisplayToAll(const DisplayConfig& cfg)
         }
     for (Window* l : std::as_const(s_all)) {
         if (l->m_preview) l->m_preview->applyDisplay(cfg);
-        for (TabArea* a : l->m_sides) { a->setHideSingle(cfg.tabsHideSingle); a->setCloseButtons(cfg.tabsCloseButtons); }
+        for (TabArea* a : l->m_sides) a->applyDisplay(cfg);
         l->updateActiveMarks();   // the path field colours
         l->updatePathActions(&cfg);   // where the bars beside the path are
         l->update();              // the backdrops
@@ -477,17 +507,33 @@ void Window::setDockCorners()
 /// state holds them too, and one saved before they were set would put the bottom docks across the whole
 /// window. Returns what restoreState returns. Every restore of a window state goes through here.
 ///
+/// `placedBy` is the configured placement the state was saved with (barPlacement); a null string (a state
+/// saved before it was kept) counts as unchanged, so an upgrade keeps the bars where they are. When the configuration places the bars otherwise now (an area or a break changed in
+/// Customize Toolbars or in setup.json), the bars go where it says (ToolbarBuilder::placeBars); the docks
+/// stay as saved. Bars the person dragged elsewhere under the same configuration stay where they were.
+///
 /// First a restore that Qt still holds back is settled. A state restored while the window was hidden and
 /// maximized (openNew) waits in QMainWindowLayout for the final size, and a second restoreState soon after
 /// (the session or a layout, Layouts::apply) deletes the layout items it still points to: the next layout
 /// pass then crashed (pure virtual call). splitDockWidget settles it first (Qt's applyRestoredState); the
 /// split itself (Find above Jobs, as the constructor makes them) is replaced by the state right after.
-bool Window::restoreWindowState(const QByteArray& state)
+bool Window::restoreWindowState(const QByteArray& state, const QString& placedBy)
 {
     splitDockWidget(m_findDock, m_jobsDock, Qt::Vertical);
     const bool ok = restoreState(state);
     setDockCorners();
+    if (m_compare->left().isEmpty()) m_compareDock->hide();   // a saved state may show it: there is no comparison
+    if (!placedBy.isNull() && placedBy != m_barPlacement) ToolbarBuilder::placeBars(this, ToolbarBuilder::loadConfig());
     return ok;
+}
+
+/// The window's toolbars made from the configuration (not the bars beside the path fields).
+QList<QToolBar*> Window::configBars() const
+{
+    QList<QToolBar*> out;
+    for (const auto& tb : m_configBars)
+        if (tb) out << tb;
+    return out;
 }
 
 /// movable / floatable as Lock Toolbars says
@@ -595,7 +641,7 @@ Window* Window::openNew(const QString& path)
     QSettings s;
     FolderTreeWindow::restoreAtStart(l);   // open at the last exit: back, before the state places it
     if (s.contains("window/geometry")) l->restoreGeometry(s.value("window/geometry").toByteArray());
-    if (s.contains("window/state"))    l->restoreWindowState(s.value("window/state").toByteArray());
+    if (s.contains("window/state"))    l->restoreWindowState(s.value("window/state").toByteArray(), s.value("window/barPlacement").toString());
     if (FolderTreeWindow* t = FolderTreeWindow::instance(); t && t->parentWidget() == l) t->show();
     s_lockToolbars = dc.lockToolbars;
     l->applyToolbarLock();
@@ -988,7 +1034,7 @@ void Window::adoptTab(FolderTab* t, int index, int side)
         const int i = a->indexOf(t);
         a->setTabText(i, t->title());
         a->setTabIcon(i, t->isLocked() ? Icons::get("builtin:lock") : t->icon());
-        QString tip = FilePane::displayPath(t->source()->path());
+        QString tip = Vfs::shownPath(t->source()->path());
         if (t->isLocked()) tip += QStringLiteral("\n") + tr("Locked: going elsewhere opens a new tab");
         a->setTabToolTip(i, tip);
     };
@@ -1008,6 +1054,9 @@ void Window::adoptTab(FolderTab* t, int index, int side)
     });
     connect(t, &FolderTab::currentItemChanged, this, [this, t] {
         if (t == currentTab()) updatePreview();
+    });
+    connect(t, &FolderTab::readAgain, this, [this, t] {
+        if (t == currentTab()) updatePreview(true);   // the file shown may have changed
     });
     connect(t, &FolderTab::jobsEnqueued, this, &Window::showJobs);
     connect(t, &FolderTab::commandRequested, this, &Window::runCommand);
@@ -1059,7 +1108,7 @@ Window* Window::detachTab(FolderTab* t, const QPoint& globalPos)
     ToolbarBuilder::build(l);
     l->syncCheckedActions();
     QSettings s;
-    if (s.contains("window/state")) l->restoreWindowState(s.value("window/state").toByteArray());
+    if (s.contains("window/state")) l->restoreWindowState(s.value("window/state").toByteArray(), s.value("window/barPlacement").toString());
     l->applyToolbarLock();
     ToolbarBuilder::applyVisibility(l);
     l->resize(size());
@@ -1212,10 +1261,12 @@ void Window::claimShortcut(QAction* a, const QString& sequence)
     a->setShortcutContext(Qt::WindowShortcut);
 }
 
-/// Builds this window's toolbars again from the configuration, keeping their positions.
+/// Builds this window's toolbars again from the configuration, keeping their positions (unless the configuration
+/// places them otherwise now: restoreWindowState).
 void Window::reloadToolbars()
 {
     const QByteArray state = saveState();
+    const QString placedBy = m_barPlacement;   // a new area or break in the configuration wins over this state
     for (auto& tb : m_configBars) {
         if (!tb) continue;
         removeToolBar(tb);
@@ -1228,7 +1279,7 @@ void Window::reloadToolbars()
     m_usedShortcuts.clear();
 
     ToolbarBuilder::build(this);
-    restoreWindowState(state);
+    restoreWindowState(state, placedBy);
     applyToolbarLock();
     ToolbarBuilder::applyVisibility(this);
     syncCheckedActions();
@@ -1287,13 +1338,14 @@ void Window::setPreviewVisible(bool on)
 }
 
 /// The preview pane shows the source pane's focused item (its folder when nothing is focused); hidden: nothing.
-void Window::updatePreview()
+/// again: it is read again even when it is the item shown already (its folder was read again).
+void Window::updatePreview(bool again)
 {
     if (!m_previewDock || m_previewDock->isHidden()) return;
     const FilePane* p = source();
     if (!p) { m_preview->showPath(QString()); return; }
     const QString item = p->currentItemPath();
-    m_preview->showPath(item.isEmpty() ? p->path() : item);
+    m_preview->showPath(item.isEmpty() ? p->path() : item, again);
 }
 
 /// Fills side's status bar; its free space is looked up again when the folder changed or after 10 seconds.
@@ -1326,7 +1378,9 @@ void Window::updateStatus()
 }
 
 /// Closing the window: unsaved preview text is asked about first, closing the last window while jobs run
-/// asks too; the window size, bar positions and the session are saved (not right after Reset Configuration).
+/// asks too; the window size and bar positions are saved, and the session when it is the last window open
+/// (closing one of several windows leaves it out of the session; Quit saves all of them first, see
+/// Layouts::closeAllWindows). Nothing is saved right after Reset Configuration.
 void Window::closeEvent(QCloseEvent* e)
 {
     // a text being edited in the preview: Save / Discard / Keep Editing (= the window stays)
@@ -1350,8 +1404,12 @@ void Window::closeEvent(QCloseEvent* e)
         QSettings s;
         s.setValue("window/geometry", saveGeometry());
         s.setValue("window/state", saveState());
+        s.setValue("window/barPlacement", m_barPlacement);
         if (FilePane* p = source(); p && !p->isRemote()) s.setValue("window/lastFolder", p->path());   // the tray opens it again
-        if (!qApp->property("maestroSessionSaved").toBool()) Layouts::saveSession(this);   // both sides' folders, dual pane, view: back at the next start
+        // the last window: its folders, panes and view are back at the next start (while the system ends the
+        // user's session, main has saved all windows already)
+        const bool last = std::none_of(s_all.cbegin(), s_all.cend(), [this](Window* w) { return w != this && w->isVisible(); });
+        if (last && !qApp->property("maestroSessionSaved").toBool() && !qApp->isSavingSession()) Layouts::saveSession();
         FolderTreeWindow::rememberOpen();
     }
     QMainWindow::closeEvent(e);

@@ -17,6 +17,7 @@
 #include "TabArea.h"
 #include "ToolbarBuilder.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCursor>
@@ -197,6 +198,7 @@ QJsonObject capture(Window* l, bool withTabs)
     o["maximized"] = max;
     o["geometry"] = QString::fromLatin1(l->saveGeometry().toBase64());
     o["state"] = QString::fromLatin1(l->saveState().toBase64());   // where the toolbars sit
+    o["barPlacement"] = l->barPlacement();                           // ... under which configured places
     // the folder tree, when it is open in this window (where: in "state", with the other docks)
     const FolderTreeWindow* tree = FolderTreeWindow::instance();
     o["folderTree"] = tree && tree->parentWidget() == l && !tree->isHidden();
@@ -230,6 +232,7 @@ QJsonObject capture(Window* l, bool withTabs)
                     tab["top"] = top;
                     if (offset > 0) tab["topOffset"] = offset;
                 }
+                if (t->pane()->filterPinned()) tab["filter"] = t->pane()->filterText();   // a kept filter
                 tabs << tab;
             }
             o[side == 0 ? "tabs" : "rightTabs"] = tabs;
@@ -342,7 +345,8 @@ void apply(Window* l, const QJsonObject& o)
     const bool tree = o.value("folderTree").toBool();
     if (tree) FolderTreeWindow::attachTo(l);
     // toolbars
-    if (o.contains("state")) l->restoreWindowState(QByteArray::fromBase64(o.value("state").toString().toLatin1()));
+    if (o.contains("state"))
+        l->restoreWindowState(QByteArray::fromBase64(o.value("state").toString().toLatin1()), o.value("barPlacement").toString());
     if (tree) FolderTreeWindow::instance()->show();
     else if (o.contains("folderTree") && FolderTreeWindow::instance() && FolderTreeWindow::instance()->parentWidget() == l)
         FolderTreeWindow::instance()->close();   // older layouts (no entry): as it is
@@ -365,6 +369,11 @@ void apply(Window* l, const QJsonObject& o)
         applyView(p, o.value("view"));   // the window's, for layouts without folders and older ones
         const QJsonObject entry = tabEntries.value(t);
         applyView(p, entry.value("view"));   // the tab's own wins
+        if (entry.contains("filter")) {   // a kept filter: open, pinned, without taking the focus; first, the rows saved are
+                                          // those it shows
+            p->openFilterBar(entry.value("filter").toString(), false);
+            p->setFilterPinned(true);
+        }
         if (entry.contains("current") || entry.contains("top"))
             p->selectRow(entry.value("current").toInt(-1), entry.value("top").toInt(-1), entry.value("topOffset").toInt());
     }
@@ -394,27 +403,77 @@ bool load(Window* l, const QString& name, bool newWindow)
 
 QString sessionFile() { return ToolbarBuilder::configDir() + QStringLiteral("/session.json"); }
 
-void saveSession(Window* l)
+/// Saves the session: every open window (capture with its tabs) into sessionFile(), as
+/// `{"windows": [...], "filterHistory": [...]}`, the window activated longest ago first and the SOURCE window
+/// last, so that restoreSession, which activates them in this order, gives the same SOURCE and DEST windows
+/// again; "filterHistory" holds the recent filters of the filter bar (FilePane::filterHistory).
+/// Used by closeAllWindows (Quit), by Window::closeEvent when the last window closes, and when the
+/// system ends the user's session (main).
+void saveSession()
 {
-    UtilsJson::write(sessionFile(), capture(l, true));
+    QJsonArray windows;
+    const QList<Window*> recent = Window::recentFirst();
+    for (auto it = recent.crbegin(); it != recent.crend(); ++it)
+        if ((*it)->isVisible()) windows << capture(*it, true);
+    if (!windows.isEmpty())
+        UtilsJson::write(sessionFile(), QJsonObject{{"windows", windows},
+                                                    {"filterHistory", QJsonArray::fromStringList(FilePane::filterHistory())}});
 }
 
-bool restoreSession(Window* l)
+/// Brings back the windows saveSession saved: the first one into `first`, each further one into a new
+/// window; the last one opened is the SOURCE window; the recent filters come back too. A session of earlier
+/// versions (one window: the window's entries themselves) still loads. Returns how many windows were brought
+/// back, 0 if there is no session (`first` stays as it is).
+int restoreSession(Window* first)
 {
     const QJsonObject o = UtilsJson::read(sessionFile());
-    if (o.value("tabs").toArray().isEmpty()) return false;
-    apply(l, o);
-    return true;
+    if (o.contains("filterHistory")) {
+        QStringList texts;
+        for (const QJsonValue& v : o.value("filterHistory").toArray()) texts << v.toString();
+        FilePane::setFilterHistory(texts);
+    }
+    QJsonArray windows = o.value("windows").toArray();
+    if (windows.isEmpty() && o.contains("tabs")) windows << o;
+    int n = 0;
+    for (const QJsonValue& v : std::as_const(windows)) {
+        const QJsonObject w = v.toObject();
+        if (w.value("tabs").toArray().isEmpty()) continue;
+        Window* l = n == 0 ? first : Window::openNew(QDir::homePath());
+        apply(l, w);
+        l->markActive();   // the order of activation: the last one is the SOURCE window
+        ++n;
+    }
+    if (n > 0) {
+        Window* src = Window::sourceWindow();
+        src->raise();
+        src->activateWindow();
+    }
+    return n;
 }
 
-/// Opens the first window of a start without a folder: the home folder, then what the last session showed
-/// (restoreSession). Used by main and, after a start in the notification area only, by the tray icon
-/// (Tray::openSessionOnFirstWindow).
+/// Opens the windows of a start without a folder: one in the home folder, then what the last session
+/// showed (restoreSession). Returns the SOURCE window. Used by main and, after a start in the notification
+/// area only, by the tray icon (Tray::openSessionOnFirstWindow).
 Window* openLastSession()
 {
     Window* l = Window::openNew(QDir::homePath());
     restoreSession(l);
-    return l;
+    return Window::sourceWindow() ? Window::sourceWindow() : l;
+}
+
+/// Ends with every window open: saves the session (all windows, not right after Reset Configuration), then
+/// closes them one by one, each asking what it asks on closing (running jobs, unsaved text), without saving the
+/// session again. Returns true when all of them closed. Used by Quit (Tray::quit) and the restart after a
+/// language change.
+bool closeAllWindows()
+{
+    if (!qApp->property("maestroNoStateSave").toBool()) saveSession();
+    qApp->setProperty("maestroSessionSaved", true);
+    QApplication::closeAllWindows();
+    qApp->setProperty("maestroSessionSaved", false);   // a window stayed open: closing it later saves again
+    for (Window* l : Window::all())
+        if (l->isVisible()) return false;
+    return true;
 }
 
 } // namespace Layouts

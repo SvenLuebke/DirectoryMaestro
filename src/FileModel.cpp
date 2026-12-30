@@ -6,6 +6,7 @@
 #include "Platform.h"
 #include "RemoteModel.h"
 #include "FolderSize.h"
+#include "FolderCompare.h"
 #include "SvnStatus.h"
 #include "ShellProps.h"
 #include "Archive.h"
@@ -274,6 +275,7 @@ QVariant FileModel::data(const QModelIndex& idx, int role) const
         const int dot = name.lastIndexOf(QLatin1Char('.'));
         if (dot > 0 && m_iconSuffixes.contains(name.mid(dot + 1).toLower()) && !isDir(idx)) return asyncIcon(idx);
     }
+    if (col == C::Compare || col == C::CompareAction) return FolderCompare::cellData(filePath(idx), col, role);
     if (col >= C::Attr) {   // our own columns; QFileSystemModel knows nothing about them
         if (role == Qt::TextAlignmentRole)
             return int((C::rightAligned(col) ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignVCenter);
@@ -402,6 +404,8 @@ bool FileSortProxy::remoteLessThan(const QModelIndex& l, const QModelIndex& r) c
     case C::Perms:      c = cmp(a.perms, b.perms); break;
     case C::SvnStatus: case C::SvnRevision: case C::SvnLastRev: case C::SvnAuthor: case C::SvnDate:   // find results
                         c = svnCompare(m_remote->pathAt(l.row()), m_remote->pathAt(r.row()), l.column()); break;
+    case C::Compare: case C::CompareAction:
+                        c = cmp(FolderCompare::rankOf(m_remote->pathAt(l.row())), FolderCompare::rankOf(m_remote->pathAt(r.row()))); break;
     default:
         if (l.column() >= C::ColumnCount && !a.path.isEmpty())   // find results: Windows properties
             c = propCompare(a.path, a.modified, b.path, b.modified, l.column());
@@ -442,6 +446,8 @@ bool FileSortProxy::lessThan(const QModelIndex& l, const QModelIndex& r) const
     case C::Perms:      c = cmp(int(a.permissions()), int(b.permissions())); break;
     case C::SvnStatus: case C::SvnRevision: case C::SvnLastRev: case C::SvnAuthor: case C::SvnDate:
                         c = svnCompare(a.absoluteFilePath(), b.absoluteFilePath(), l.column()); break;
+    case C::Compare: case C::CompareAction:
+                        c = cmp(FolderCompare::rankOf(a.absoluteFilePath()), FolderCompare::rankOf(b.absoluteFilePath())); break;
     default:
         if (l.column() >= C::ColumnCount)
             c = propCompare(a.absoluteFilePath(), a.lastModified(), b.absoluteFilePath(), b.lastModified(), l.column());
@@ -490,6 +496,10 @@ bool FileSortProxy::matches(const QString& name) const
 
 bool FileSortProxy::filterAcceptsRow(int row, const QModelIndex& parent) const
 {
+    // Compare Folders: only the kinds of items its panel shows
+    if (FolderCompare::active()
+        && !FolderCompare::passes(remoteActive() ? m_remote->pathAt(row) : m_fs->filePath(m_fs->index(row, 0, parent))))
+        return false;
     if (m_filter.isEmpty()) return true;
     if (remoteActive()) {   // a flat list: only the names count
         const Remote::Entry& e = m_remote->entry(row);

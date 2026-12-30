@@ -59,6 +59,14 @@ bool isElevated()
 #endif
 }
 
+/// Lets another process (the running Directory Maestro) put its window in front of this start's (Windows only).
+void allowForegroundFromOthers()
+{
+#ifdef Q_OS_WIN
+    AllowSetForegroundWindow(ASFW_ANY);
+#endif
+}
+
 QString elevationBlockedTarget(int x, int y)
 {
 #ifdef Q_OS_WIN
@@ -366,6 +374,16 @@ bool setAutostart(bool on, const QStringList& args, QString* error)
     return true;
 }
 #else
+/// Writes `text` to `file` (its folder is made); false and *error when that fails.
+static bool writeText(const QString& file, const QString& text, QString* error)
+{
+    QDir().mkpath(QFileInfo(file).path());
+    QSaveFile f(file);
+    if (f.open(QIODevice::WriteOnly) && f.write(text.toUtf8()) >= 0 && f.commit()) return true;
+    if (error) *error = QCoreApplication::translate("Platform", "%1 could not be written: %2").arg(file, f.errorString());
+    return false;
+}
+
 /// The entry's file: macOS ~/Library/LaunchAgents/directorymaestro.login.plist, else
 /// <XDG config>/autostart/directorymaestro.desktop; in test mode both in the test folders.
 static QString entryFile()
@@ -380,8 +398,29 @@ static QString entryFile()
 #  endif
 }
 
+#  ifdef Q_OS_MACOS
 /// Text in an XML file (the LaunchAgent).
 static QString xmlEscaped(const QString& s) { return s.toHtmlEscaped(); }
+#  endif
+
+#  ifndef Q_OS_MACOS
+/// A .desktop file's text that starts program with args, plus the lines `extra` (each ending in "\n"). Used for
+/// the login entry and for opening folders.
+static QString desktopEntry(const QString& program, const QStringList& args, const QString& extra)
+{
+    QString exec = QLatin1Char('"') + program + QLatin1Char('"');   // read back with QProcess::splitCommand
+    for (const QString& a : args) exec += QLatin1Char(' ') + a;
+    return QStringLiteral("[Desktop Entry]\nType=Application\nName=Directory Maestro\nExec=%1\n"
+                          "Icon=directorymaestro\n").arg(exec) + extra;
+}
+
+/// The value of `key` in a .desktop file's text ("" when it has none).
+static QString desktopValue(const QString& text, const QString& key)
+{
+    return QRegularExpression(QStringLiteral("^%1=(.*)$").arg(QRegularExpression::escape(key)),
+                              QRegularExpression::MultilineOption).match(text).captured(1).trimmed();
+}
+#  endif
 
 /// The entry file's text for program with args.
 static QString entryText(const QString& program, const QStringList& args)
@@ -397,10 +436,7 @@ static QString entryText(const QString& program, const QStringList& args)
                           "  <key>RunAtLoad</key><true/>\n"
                           "</dict>\n</plist>\n").arg(list);
 #  else
-    QString exec = QLatin1Char('"') + program + QLatin1Char('"');   // read back with QProcess::splitCommand
-    for (const QString& a : args) exec += QLatin1Char(' ') + a;
-    return QStringLiteral("[Desktop Entry]\nType=Application\nName=Directory Maestro\nExec=%1\n"
-                          "Icon=directorymaestro\nX-GNOME-Autostart-enabled=true\n").arg(exec);
+    return desktopEntry(program, args, QStringLiteral("X-GNOME-Autostart-enabled=true\n"));
 #  endif
 }
 
@@ -422,8 +458,7 @@ Autostart autostart()
     }
     return fromCommand(parts);
 #  else
-    const QString exec = QRegularExpression(QStringLiteral("^Exec=(.*)$"), QRegularExpression::MultilineOption).match(text).captured(1);
-    return fromCommand(QProcess::splitCommand(exec));
+    return fromCommand(QProcess::splitCommand(desktopValue(text, QStringLiteral("Exec"))));
 #  endif
 }
 
@@ -437,13 +472,215 @@ bool setAutostart(bool on, const QStringList& args, QString* error)
         if (error) *error = QCoreApplication::translate("Platform", "%1 could not be removed").arg(file);
         return false;
     }
-    QDir().mkpath(QFileInfo(file).path());
-    QSaveFile f(file);
-    if (!f.open(QIODevice::WriteOnly) || f.write(entryText(autostartProgram(), args).toUtf8()) < 0 || !f.commit()) {
-        if (error) *error = QCoreApplication::translate("Platform", "%1 could not be written: %2").arg(file, f.errorString());
+    return writeText(file, entryText(autostartProgram(), args), error);
+}
+#endif
+
+// ---------------------------------------------------------------- opening folders
+
+#if defined(Q_OS_WIN)
+/// The verb Directory Maestro adds to folders and drives, under `HKCU\Software\Classes\<Directory|Drive>\shell`.
+static const QString kFolderVerb = QStringLiteral("DirectoryMaestro");
+/// Win+E: "This PC"'s command for a new window (an own one under HKCU overrides Explorer's).
+static const QString kWinEKey = QStringLiteral("CLSID/{52205fd8-5dfb-447d-801a-d0b52f2e83e1}");
+static const QString kWinECommand = kWinEKey + QStringLiteral("/shell/opennewwindow/command");
+
+/// `HKCU\Software\Classes`, or in test mode an INI file in the test folders that stands in for it.
+static std::unique_ptr<QSettings> classesKey()
+{
+    if (QStandardPaths::isTestModeEnabled())
+        return std::make_unique<QSettings>(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+                                               + QStringLiteral("/folder-handler.ini"), QSettings::IniFormat);
+    return std::make_unique<QSettings>(QStringLiteral("HKEY_CURRENT_USER\\Software\\Classes"), QSettings::NativeFormat);
+}
+
+/// Removes `group` of `key` when it has neither values nor subkeys left (an empty key under HKCU would hide
+/// the values of the system's one).
+static void removeIfEmpty(QSettings& key, const QString& group)
+{
+    key.beginGroup(group);
+    const bool empty = key.childKeys().isEmpty() && key.childGroups().isEmpty();
+    key.endGroup();
+    if (empty) key.remove(group);
+}
+
+/// Opening folders: available on Windows.
+bool folderHandlerSupported() { return true; }
+
+/// Whether folders open with Directory Maestro, and with which program file (Windows).
+FolderHandler folderHandler()
+{
+    auto key = classesKey();
+    FolderHandler h;
+    h.on = key->value(QStringLiteral("Directory/shell/Default")).toString() == kFolderVerb;
+    const QStringList cmd = QProcess::splitCommand(key->value(QStringLiteral("Directory/shell/%1/command/Default").arg(kFolderVerb)).toString());
+    if (h.on && !cmd.isEmpty()) h.program = QDir::toNativeSeparators(cmd.first());
+    return h;
+}
+
+/// Whether the entries for opening folders are there (Windows: the same as folderHandler().on).
+bool folderHandlerInstalled() { return folderHandler().on; }
+
+/// Makes folders, drives and Win+E open in this program (on), or gives them back to what opened them before
+/// (off; the earlier default verbs are kept beside Directory Maestro's own). Explorer learns of it at once.
+/// False and *error when the key cannot be written.
+bool setFolderHandler(bool on, QString* error)
+{
+    auto key = classesKey();
+    const QString program = QLatin1Char('"') + autostartProgram() + QLatin1Char('"');
+    const QString previous = QStringLiteral("Directory/shell/%1/PreviousWinE").arg(kFolderVerb);
+    if (on) {
+        if (key->value(kWinECommand + QStringLiteral("/Default")).toString() != program && key->contains(kWinECommand + QStringLiteral("/Default")))
+            key->setValue(previous, key->value(kWinECommand + QStringLiteral("/Default")));
+        for (const QString cls : {QStringLiteral("Directory"), QStringLiteral("Drive")}) {
+            const QString shell = cls + QStringLiteral("/shell/");
+            if (key->value(shell + QStringLiteral("Default")).toString() != kFolderVerb && key->contains(shell + QStringLiteral("Default")))
+                key->setValue(shell + kFolderVerb + QStringLiteral("/PreviousDefault"), key->value(shell + QStringLiteral("Default")));
+            key->setValue(shell + kFolderVerb + QStringLiteral("/Default"), QCoreApplication::translate("Platform", "Open in Directory Maestro"));
+            key->setValue(shell + kFolderVerb + QStringLiteral("/command/Default"), program + QStringLiteral(" \"%1\""));
+            key->setValue(shell + QStringLiteral("Default"), kFolderVerb);
+        }
+        key->setValue(kWinECommand + QStringLiteral("/Default"), program);
+        key->setValue(kWinECommand + QStringLiteral("/DelegateExecute"), QString(""));
+    } else {
+        const QString winE = key->value(previous).toString();
+        for (const QString cls : {QStringLiteral("Directory"), QStringLiteral("Drive")}) {
+            const QString shell = cls + QStringLiteral("/shell/");
+            const QString before = shell + kFolderVerb + QStringLiteral("/PreviousDefault");
+            if (key->contains(before)) key->setValue(shell + QStringLiteral("Default"), key->value(before));
+            else if (key->value(shell + QStringLiteral("Default")).toString() == kFolderVerb) key->remove(shell + QStringLiteral("Default"));
+            key->remove(shell + kFolderVerb);
+            removeIfEmpty(*key, cls + QStringLiteral("/shell"));
+            removeIfEmpty(*key, cls);
+        }
+        if (QProcess::splitCommand(key->value(kWinECommand + QStringLiteral("/Default")).toString()).value(0).compare(
+                autostartProgram(), Qt::CaseInsensitive) == 0
+            || key->value(kWinECommand + QStringLiteral("/Default")).toString() == program) {
+            if (!winE.isEmpty()) {
+                key->setValue(kWinECommand + QStringLiteral("/Default"), winE);
+            } else {
+                key->remove(kWinEKey + QStringLiteral("/shell/opennewwindow"));
+                removeIfEmpty(*key, kWinEKey + QStringLiteral("/shell"));
+                removeIfEmpty(*key, kWinEKey);
+            }
+        }
+    }
+    key->sync();
+    if (key->status() != QSettings::NoError) {
+        if (error) *error = QCoreApplication::translate("Platform", "The entries for opening folders could not be written");
         return false;
     }
+    if (!QStandardPaths::isTestModeEnabled()) SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
     return true;
+}
+#elif defined(Q_OS_MACOS)
+/// Opening folders: not on macOS (Finder cannot be replaced this way).
+bool folderHandlerSupported() { return false; }
+/// Never on macOS.
+FolderHandler folderHandler() { return {}; }
+/// Never on macOS.
+bool folderHandlerInstalled() { return false; }
+/// Not possible on macOS: false and *error, except for turning it off.
+bool setFolderHandler(bool on, QString* error)
+{
+    if (on && error) *error = QCoreApplication::translate("Platform", "Not possible on macOS");
+    return !on;
+}
+#else
+/// The name of Directory Maestro's own .desktop file for opening folders.
+static const QString kFolderDesktop = QStringLiteral("directorymaestro-folders.desktop");
+
+/// <XDG data>/applications/directorymaestro-folders.desktop (in test mode in the test folders).
+static QString folderDesktopFile()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/applications/") + kFolderDesktop;
+}
+
+/// <XDG data>/dbus-1/services/org.freedesktop.FileManager1.service: D-Bus starts Directory Maestro for "Show in
+/// folder" when it does not run (one of the user's own goes before the system's).
+static QString fileManagerServiceFile()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+           + QStringLiteral("/dbus-1/services/org.freedesktop.FileManager1.service");
+}
+
+/// The file in the test folders that stands in for the desktop's default for folders (test mode).
+static QString testMimeFile()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/folder-handler-mime.txt");
+}
+
+/// The .desktop file that opens folders now ("xdg-mime query default inode/directory").
+static QString folderDefault()
+{
+    if (QStandardPaths::isTestModeEnabled()) {
+        QFile f(testMimeFile());
+        return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()).trimmed() : QString();
+    }
+    QProcess p;
+    p.start(QStringLiteral("xdg-mime"), {QStringLiteral("query"), QStringLiteral("default"), QStringLiteral("inode/directory")});
+    if (!p.waitForFinished(5000)) return {};
+    return QString::fromUtf8(p.readAllStandardOutput()).trimmed();
+}
+
+/// Makes `desktop` the default for folders ("xdg-mime default <desktop> inode/directory").
+static bool setFolderDefault(const QString& desktop, QString* error)
+{
+    if (QStandardPaths::isTestModeEnabled()) return writeText(testMimeFile(), desktop, error);
+    QProcess p;
+    p.start(QStringLiteral("xdg-mime"), {QStringLiteral("default"), desktop, QStringLiteral("inode/directory")});
+    if (p.waitForFinished(10000) && p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0) return true;
+    if (error) *error = QCoreApplication::translate("Platform", "xdg-mime (from xdg-utils) could not set the program for folders");
+    return false;
+}
+
+/// Opening folders: on Linux and the other systems with XDG desktops.
+bool folderHandlerSupported() { return true; }
+
+/// Whether folders open with Directory Maestro (its .desktop file is the default), and with which program file.
+FolderHandler folderHandler()
+{
+    QFile f(folderDesktopFile());
+    if (!f.open(QIODevice::ReadOnly) || folderDefault() != kFolderDesktop) return {};
+    FolderHandler h;
+    const QStringList cmd = QProcess::splitCommand(desktopValue(QString::fromUtf8(f.readAll()), QStringLiteral("Exec")));
+    h.on = !cmd.isEmpty();
+    if (h.on) h.program = QDir::toNativeSeparators(cmd.first());
+    return h;
+}
+
+/// Whether Directory Maestro's files for opening folders are there (no xdg-mime call: for the start).
+bool folderHandlerInstalled() { return QFileInfo::exists(fileManagerServiceFile()); }
+
+/// Makes folders open in this program (on): its own .desktop file (not in the menus), made the default for
+/// inode/directory, and the D-Bus activation file for "Show in folder". Off: the default before (kept in the
+/// .desktop file) comes back and both files go. False and *error when something cannot be written.
+bool setFolderHandler(bool on, QString* error)
+{
+    const QString desktop = folderDesktopFile(), service = fileManagerServiceFile();
+    QString previous;
+    {
+        QFile f(desktop);
+        if (f.open(QIODevice::ReadOnly)) previous = desktopValue(QString::fromUtf8(f.readAll()), QStringLiteral("X-DirectoryMaestro-Previous"));
+    }
+    if (on) {
+        const QString now = folderDefault();
+        if (!now.isEmpty() && now != kFolderDesktop) previous = now;
+        const QString extra = QStringLiteral("NoDisplay=true\nMimeType=inode/directory;\n")
+                              + (previous.isEmpty() ? QString() : QStringLiteral("X-DirectoryMaestro-Previous=%1\n").arg(previous));
+        const QString program = autostartProgram();
+        return writeText(desktop, desktopEntry(program, {QStringLiteral("%f")}, extra), error)
+               && writeText(service, QStringLiteral("[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=\"%1\" --file-manager-service\n").arg(program), error)
+               && setFolderDefault(kFolderDesktop, error);
+    }
+    bool ok = true;
+    if (folderDefault() == kFolderDesktop && !previous.isEmpty()) ok = setFolderDefault(previous, error);
+    for (const QString& f : {desktop, service})
+        if (QFile::exists(f) && !QFile::remove(f)) {
+            if (error) *error = QCoreApplication::translate("Platform", "%1 could not be removed").arg(f);
+            ok = false;
+        }
+    return ok;
 }
 #endif
 

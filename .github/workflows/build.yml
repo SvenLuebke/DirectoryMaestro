@@ -154,6 +154,11 @@ jobs:
         with:
           fetch-depth: 0   # with the tags: the version is the newest tag (cmake/version_from_git.cmake)
 
+      # in the container the checkout belongs to another user: git refuses it ("dubious ownership") after the
+      # checkout step, and the version from the tag (and so the .deb's name) would be 0.0.0
+      - name: Git may read the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       - name: Build
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDIRMAESTRO_DIST_DIR=

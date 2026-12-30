@@ -83,5 +83,6 @@ bool isVirtual(const QString& path);
 QString parentOf(const QString& path);
 QString fileName(const QString& path);
 QString join(const QString& dir, const QString& name);
+QString shownPath(const QString& path);
 void setResultsHooks(QString (*name)(const QString&), QString (*root)(const QString&));
 }

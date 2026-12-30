@@ -23,6 +23,9 @@ bool isInside(const QString& child, const QString& parent);   // child is below 
 // Running as administrator (Windows, elevated token). Windows then blocks drag and drop between
 // Directory Maestro and programs that are not elevated, such as Explorer. Always false elsewhere.
 bool isElevated();
+// A start that hands over to the running Directory Maestro (Instance::handOver) lets it bring its new window to
+// the front (Windows: AllowSetForegroundWindow; nothing elsewhere).
+void allowForegroundFromOthers();
 // The program whose window is at a screen position, when Windows blocks drag and drop between it and
 // Directory Maestro because one of them runs as administrator and the other does not. Its file name, or "" when
 // nothing blocks (or it is Directory Maestro itself). Always "" elsewhere.
@@ -59,5 +62,20 @@ struct Autostart {
 Autostart autostart();
 QString autostartProgram();   // what setAutostart writes: this program (on Linux the AppImage, when run from one)
 bool setAutostart(bool on, const QStringList& args = {}, QString* error = nullptr);
+
+// Opening folders with Directory Maestro instead of Explorer or the desktop's file manager (Preferences >
+// General > Start and Tray Icon > Folders). Like Autostart, kept only in the system's own entries. Windows: the
+// default verb of folders and drives and Win+E, under HKCU\Software\Classes; Linux: an own .desktop file made the
+// default for inode/directory (xdg-mime) and a D-Bus activation file for org.freedesktop.FileManager1 ("Show in
+// folder"); what was the default before comes back when it is turned off. Not on macOS. In Qt's test mode files in
+// the test folders stand in for all of it.
+struct FolderHandler {
+    bool on = false;
+    QString program;    // the program file the entries start (native separators)
+};
+bool folderHandlerSupported();
+FolderHandler folderHandler();
+bool folderHandlerInstalled();   // cheap: whether the entries were written (for the start of the D-Bus service)
+bool setFolderHandler(bool on, QString* error = nullptr);
 
 }

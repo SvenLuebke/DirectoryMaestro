@@ -101,7 +101,7 @@ CMD(SettingsCustomizeToolbars, "settings.customizeToolbars", QT_TRANSLATE_NOOP("
 CMD(ViewRecursive, "view.recursive", QT_TRANSLATE_NOOP("Commands", "Recursive View"), "builtin:recursive", Checkable,
     NOARGS)
 CMD(ViewFilter, "view.filter", QT_TRANSLATE_NOOP("Commands", "Filter..."), "builtin:filter", Plain,
-    ARGS("text", "", "", "", "*.txt"))
+    ARGS("text", "", "pin", "", "*.txt PIN"))
 CMD(ViewFoldersFirst, "view.foldersFirst", QT_TRANSLATE_NOOP("Commands", "Folders First"), "folder", Checkable,
     NOARGS)
 CMD(ViewMode, "view.mode", QT_TRANSLATE_NOOP("Commands", "View Mode..."), "view-list-icons", Plain,
@@ -150,6 +150,8 @@ CMD(FileRename, "file.rename", QT_TRANSLATE_NOOP("Commands", "Rename..."), "edit
 // ---- handlers in InternalCommands.cpp
 CMD(BeyondCompare, "$BC", QT_TRANSLATE_NOOP("Commands", "Compare with Beyond Compare"), "document-compare", Plain,
     NOARGS)
+CMD(FileCompareFolders, "file.compareFolders", QT_TRANSLATE_NOOP("Commands", "Compare Folders..."), "document-compare", Plain,
+    ARGS("", "", "", "left right", "LEFT=D:\\Photos RIGHT=E:\\Backup\\Photos"))
 CMD(CLI, "CLI", QT_TRANSLATE_NOOP("Commands", "Command Line..."), "utilities-terminal", Plain,
     NOARGS)
 CMD(Clipboard, "Clipboard", QT_TRANSLATE_NOOP("Commands", "Clipboard"), "edit-paste", Plain,
@@ -215,7 +217,9 @@ CMD(HelpAbout, "help.about", QT_TRANSLATE_NOOP("Commands", "About Directory Maes
 CMD(SettingsSets, "settings.sets", QT_TRANSLATE_NOOP("Commands", "Settings Sets..."), "document-swap", Plain,
     NOARGS)
 CMD(SettingsResetAll, "settings.resetAll", QT_TRANSLATE_NOOP("Commands", "Reset Configuration..."), "edit-clear", Plain,
-    NOARGS)
+    ARGS("", "", "", "parts", "PARTS=layout"))
+CMD(SettingsRestoreBackup, "settings.restoreBackup", QT_TRANSLATE_NOOP("Commands", "Restore Configuration..."), "document-open", Plain,
+    ARGS("file", "", "", "", "C:\\Users\\me\\Documents\\DirectoryMaestro-settings-2026-12-29.zip"))
 CMD(EditUndo, "edit.undo", QT_TRANSLATE_NOOP("Commands", "Undo File Action"), "edit-undo", Plain,
     NOARGS)
 CMD(EditUndoHistory, "edit.undoHistory", QT_TRANSLATE_NOOP("Commands", "Undo History..."), "view-history", Plain,

@@ -1,5 +1,5 @@
 {
-  "configVersion": 49,
+  "configVersion": 51,
   "toolbars": [
     {
       "file": "toolbar_menus.json",
@@ -28,15 +28,14 @@
       "visible": true
     },
     {
-      "file": "toolbar_path.json",
-      "area": "path",
+      "file": "toolbar_navigation.json",
+      "area": "left",
       "visible": true
     },
     {
-      "file": "toolbar_navigation.json",
-      "area": "top",
-      "visible": true,
-      "break": true
+      "file": "toolbar_path.json",
+      "area": "path",
+      "visible": true
     }
   ],
   "display": {
@@ -146,6 +145,7 @@
     },
     "language": "",
     "lockToolbars": true,
+    "driveLabelChars": 16,
     "mouse": {
       "empty": {
         "back": {
@@ -235,6 +235,7 @@
     },
     "resultsColumns": [],
     "selectBy": "name",
+    "selectFolderLeft": true,
     "showHidden": false,
     "sizeFormat": "auto",
     "sort": {
@@ -250,15 +251,26 @@
       "{df} {bg}"
     ],
     "preview": {
+      "endPatterns": [
+        "*.log"
+      ],
       "lineNumbers": false,
       "serverMB": 10,
       "tabWidth": 4,
+      "textKB": 512,
       "wrap": false
+    },
+    "servers": {
+      "refreshSeconds": 0
     },
     "tabs": {
       "closeButtons": true,
       "hideSingle": false,
-      "icons": "custom"
+      "icons": "custom",
+      "rows": true
+    },
+    "start": {
+      "singleInstance": true
     },
     "tray": {
       "icon": true,

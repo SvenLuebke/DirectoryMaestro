@@ -61,6 +61,7 @@
 | 📦 **Archives as folders** | zip, 7z, rar, tar.gz, iso, … open like read-only folders (7-Zip / UnRAR, loaded at run time) |
 | 🌐 **Remote folders** | SFTP over SSH, with bookmarks and passwords kept in the system credential store |
 | 🔍 **Find files** | Name and content search with wildcards or regular expressions; the results open in a tab |
+| 🔀 **Compare folders** | What differs between two folders, and copying new and newer files across in either direction |
 | 👁️ **Preview pane** | Pictures, text with syntax highlighting, hex dump, and in-place text editing |
 | 📜 **Scripting** | JavaScript commands (QJSEngine) with a `window` API and console output ([overview](docs/Scripting.md)) |
 | ↩️ **Undo** | Rename, new folder, copy, move and delete to trash can be undone |

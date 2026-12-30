@@ -47,7 +47,7 @@ QMimeData* makeMime(const QStringList& paths, bool cut)
     for (const QString& p : paths) {
         const QUrl u = urlOf(p);
         urls << u;
-        shown << (Remote::isRemote(p) ? p : QDir::toNativeSeparators(p));
+        shown << Vfs::shownPath(p);
         gnome += '\n' + u.toEncoded();
     }
     m->setUrls(urls);

@@ -8,6 +8,7 @@
 #include "DisplayConfig.h"
 #include "FileModel.h"
 #include "FolderSize.h"
+#include "FolderCompare.h"
 #include "SvnStatus.h"
 #include "ShellProps.h"
 #include "FindResults.h"
@@ -174,13 +175,59 @@ void RemoteModel::setShowHidden(bool on)
     applyRows();
 }
 
+/// Two entries that show the same (every field compared).
+static bool sameEntry(const Remote::Entry& a, const Remote::Entry& b)
+{
+    return a.name == b.name && a.path == b.path && a.note == b.note && a.attr == b.attr && a.created == b.created
+        && a.isDir == b.isDir && a.isLink == b.isLink && a.size == b.size && a.modified == b.modified
+        && a.accessed == b.accessed && a.perms == b.perms && a.owner == b.owner && a.group == b.group;
+}
+
+/// Shows m_all (without hidden files unless they are wanted) by changing the rows shown in place: the ones that
+/// are gone are removed, changed ones updated, new ones added at the end (the view sorts). So a folder read
+/// again keeps the selection, the focused item and the scroll position. changed() tells whether anything changed.
 void RemoteModel::applyRows()
 {
-    beginResetModel();
-    m_rows.clear();
+    QList<Remote::Entry> next;
+    QHash<QString, int> nextAt;   // key -> index in next
     for (const Remote::Entry& e : std::as_const(m_all))
-        if (m_showHidden || isResults() || !e.name.startsWith('.')) m_rows << e;
-    endResetModel();
+        if (m_showHidden || isResults() || !e.name.startsWith('.')) {
+            nextAt.insert(keyOf(e), int(next.size()));
+            next << e;
+        }
+    m_changed = false;
+    // gone: removed, runs of neighbouring rows at once, from the end
+    for (int row = int(m_rows.size()) - 1; row >= 0; --row) {
+        if (nextAt.contains(keyOf(m_rows.at(row)))) continue;
+        int first = row;
+        while (first > 0 && !nextAt.contains(keyOf(m_rows.at(first - 1)))) --first;
+        beginRemoveRows({}, first, row);
+        m_rows.remove(first, row - first + 1);
+        endRemoveRows();
+        m_changed = true;
+        row = first;
+    }
+    // still there: updated where they changed
+    QSet<QString> shown;
+    for (int row = 0; row < m_rows.size(); ++row) {
+        const QString key = keyOf(m_rows.at(row));
+        shown.insert(key);
+        const Remote::Entry& now = next.at(nextAt.value(key));
+        if (sameEntry(m_rows.at(row), now)) continue;
+        m_rows[row] = now;
+        emit dataChanged(index(row, 0), index(row, columnCount() - 1));
+        m_changed = true;
+    }
+    // new: added at the end
+    QList<Remote::Entry> added;
+    for (const Remote::Entry& e : std::as_const(next))
+        if (!shown.contains(keyOf(e))) added << e;
+    if (!added.isEmpty()) {
+        beginInsertRows({}, int(m_rows.size()), int(m_rows.size() + added.size()) - 1);
+        m_rows += added;
+        endInsertRows();
+        m_changed = true;
+    }
 }
 
 int RemoteModel::rowCount(const QModelIndex& parent) const { return parent.isValid() ? 0 : int(m_rows.size()); }
@@ -222,6 +269,7 @@ QVariant RemoteModel::data(const QModelIndex& idx, int role) const
     if (!idx.isValid() || idx.row() >= m_rows.size()) return {};
     const Remote::Entry& e = m_rows.at(idx.row());
     const int col = idx.column();
+    if (col == C::Compare || col == C::CompareAction) return FolderCompare::cellData(pathAt(idx.row()), col, role);
     if (!e.path.isEmpty()) {   // find results: local files from many folders
         if (role == Qt::DecorationRole && col == C::Name) return localIcon(e);
         if (role == Qt::ToolTipRole && col == C::Name)

@@ -68,7 +68,7 @@ QString Job::itemsText() const
 /// The target folder as shown: native separators for a local one, a remote path as it is.
 QString Job::destText() const
 {
-    return Remote::isRemote(m_dest) ? m_dest : QDir::toNativeSeparators(m_dest);
+    return Vfs::shownPath(m_dest);
 }
 
 /// A Delete job that moves to the trash (remote items cannot go there: they are deleted).
@@ -344,10 +344,28 @@ Job::Act Job::resolveConflict(const QString& src, QString& dst)
     case OverwriteNewer: {
         const QDateTime s = modifiedOf(src), d = modifiedOf(dst);
         // newer by more than 2 s (FAT and some servers keep times in 2 s steps)
-        return s.isValid() && d.isValid() && d.msecsTo(s) > 2000 ? Act::Proceed : Act::Skip;
+        return isNewer(s, d) ? Act::Proceed : Act::Skip;
     }
     default:           m_cancel = true; return Act::Abort;
     }
+}
+
+/// True when the time `a` is later than `b` by more than 2 s: FAT drives and some servers keep times in 2 s
+/// steps, so closer times count as the same. Invalid times are never newer. Used by "Overwrite if newer" and
+/// FolderCompare, so both call the same files newer.
+bool Job::isNewer(const QDateTime& a, const QDateTime& b)
+{
+    return a.isValid() && b.isValid() && b.msecsTo(a) > 2000;
+}
+
+/// The folders this job changes or takes from: the destination, the folders of the sources and (setTargets)
+/// the folders of the targets. A file display showing one of them reads it again when the job ends (FilePane).
+QSet<QString> Job::touchedFolders() const
+{
+    QSet<QString> dirs{m_dest};
+    for (const QString& s : m_sources) dirs.insert(Vfs::parentOf(s));
+    for (const QString& t : m_targets) dirs.insert(Vfs::parentOf(t));
+    return dirs;
 }
 
 QDateTime Job::modifiedOf(const QString& path)
@@ -697,7 +715,8 @@ void Job::run(const Resolver& resolver)
         setState(Running);
         const QString action = m_type == Copy ? QStringLiteral("copy") : m_type == Move ? QStringLiteral("move")
                              : (m_toTrash ? QStringLiteral("trash") : QStringLiteral("delete"));
-        for (const QString& s : std::as_const(m_sources)) {
+        for (qsizetype n = 0; n < m_sources.size(); ++n) {
+            const QString& s = m_sources.at(n);
             if (m_cancel) break;
             const int errorsBefore = int(errors().size());
             QString arc, inner;
@@ -705,6 +724,7 @@ void Job::run(const Resolver& resolver)
             const bool remote = !fromArchive && (Remote::isRemote(s) || Remote::isRemote(m_dest));
             const QString name = fromArchive ? Vfs::fileName(s) : Remote::isRemote(s) ? Remote::fileName(s) : QFileInfo(s).fileName();
             const QString dst = m_type == Delete ? QString()
+                              : n < m_targets.size() ? m_targets.at(n)
                               : Remote::isRemote(m_dest) ? Remote::join(m_dest, name) : m_dest + '/' + name;
             Res r = Res::Ok;
             if (destInArchive || (fromArchive && m_type == Delete)) {

@@ -19,6 +19,7 @@
         <file alias="pane-to-other.svg">icons/pane-to-other.svg</file>
         <file alias="pane-swap.svg">icons/pane-swap.svg</file>
         <file alias="pane-sync.svg">icons/pane-sync.svg</file>
+        <file alias="pin.svg">icons/pin.svg</file>
     </qresource>
     <qresource prefix="/themes">
         <file alias="Maestro/application-exit.svg">themes/Maestro/application-exit.svg</file>
@@ -80,6 +81,7 @@
         <file alias="Maestro/tab-new.svg">themes/Maestro/tab-new.svg</file>
         <file alias="Maestro/utilities-terminal.svg">themes/Maestro/utilities-terminal.svg</file>
         <file alias="Maestro/text-x-generic.svg">themes/Maestro/text-x-generic.svg</file>
+        <file alias="Maestro/go-bottom.svg">themes/Maestro/go-bottom.svg</file>
         <file alias="Maestro/view-history.svg">themes/Maestro/view-history.svg</file>
         <file alias="Maestro/view-list-details.svg">themes/Maestro/view-list-details.svg</file>
         <file alias="Maestro/view-list-icons.svg">themes/Maestro/view-list-icons.svg</file>
@@ -95,6 +97,7 @@
         <file alias="Maestro/builtin-pane-to-other.svg">icons/pane-to-other.svg</file>
         <file alias="Maestro/builtin-pane-swap.svg">icons/pane-swap.svg</file>
         <file alias="Maestro/builtin-pane-sync.svg">icons/pane-sync.svg</file>
+        <file alias="Maestro/builtin-pin.svg">icons/pin.svg</file>
         <file alias="Maestro/view-split-left-right.svg">icons/dual-pane-window-toggle.svg</file>
         <file alias="Maestro/view-preview.svg">icons/preview-pane.svg</file>
         <file alias="Maestro/object-locked.svg">themes/Maestro/builtin-lock.svg</file>

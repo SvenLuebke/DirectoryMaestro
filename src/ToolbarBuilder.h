@@ -57,10 +57,14 @@ void setCommandShortcut(QJsonObject& config, const QString& cmd, const QString& 
 
 // ---- building the bars of a window
 void build(Window* window);
+QString barPlacement(const QJsonObject& config);
+void placeBars(Window* window, const QJsonObject& config);
 QToolBar* pathBar(const QJsonObject& bar, Window* window, QWidget* parent);
 void applyVisibility(Window* window);
 void setToolbarVisible(const QString& id, bool visible);
 void fillDrives(QToolBar* tb, Window* window);
+void setDriveLabelChars(int chars);
+QString driveLabel(const QString& label, int chars);
 
 // ---- properties of an item (toolbar button, menu entry, key, context-menu entry)
 bool platformMatches(const QJsonObject& o);

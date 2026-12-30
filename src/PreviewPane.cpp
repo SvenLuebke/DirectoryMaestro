@@ -438,6 +438,13 @@ PreviewPane::PreviewPane(QWidget* parent) : QWidget(parent)
     m_modeImage = modeButton(tr("Image"), "previewModeImage", tr("Show the file as a picture"), QStringLiteral("image"));
     m_modeText = modeButton(tr("Text"), "previewModeText", tr("Show the file as text"), QStringLiteral("text"));
     m_modeHex = modeButton(tr("Hex"), "previewModeHex", tr("Show the start of the file as a hex dump"), QStringLiteral("hex"));
+    m_endButton = button(tr("End"));
+    m_endButton->setObjectName("previewFromEnd");
+    m_endButton->setToolTip(tr("Show the end of this long text instead of its start: the newest lines of a log (End)"));
+    m_endButton->setIconSize(QSize(16, 16));
+    m_endButton->setCheckable(true);
+    connect(m_endButton, &QToolButton::clicked, this, [this] { setShowEnd(!m_end); });
+    bar->addWidget(m_endButton);
     updateModeIcons();
     m_zoom = button(QString());
     m_zoom->setObjectName("previewZoom");
@@ -483,6 +490,11 @@ PreviewPane::PreviewPane(QWidget* parent) : QWidget(parent)
     m_text->setReadOnly(true);
     m_text->setLineWrapMode(QPlainTextEdit::NoWrap);
     FadingScrollBar::install(m_text, new MarkScrollBar(Qt::Vertical, m_text));   // find matches marked on the vertical one
+    // a text shown from its end stays at its last line while it is laid out (the range grows later, on some
+    // systems after the text is on screen), until the person scrolls away
+    QScrollBar* vbar = m_text->verticalScrollBar();
+    connect(vbar, &QScrollBar::rangeChanged, this, [this, vbar](int, int max) { if (m_stickToEnd) vbar->setValue(max); });
+    connect(vbar, &QScrollBar::valueChanged, this, [this, vbar](int v) { if (v < vbar->maximum()) m_stickToEnd = false; });
     m_text->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     m_highlighter = new SyntaxHighlighter(m_text->document());
     connect(m_text->document(), &QTextDocument::modificationChanged, this, &PreviewPane::updateEditUi);
@@ -560,9 +572,12 @@ PreviewPane::PreviewPane(QWidget* parent) : QWidget(parent)
     present(QString(), nothingSelected());
 }
 
-void PreviewPane::showPath(const QString& path)
+/// Shows path (after a short delay, so that moving through a list doesn't read every file). The item shown
+/// already is not read again, unless again (its folder was read again: the file may have changed on disk or
+/// on the server); text being edited stays (showNow).
+void PreviewPane::showPath(const QString& path, bool again)
 {
-    if (path == m_path && !m_delay.isActive()) return;
+    if (path == m_path && !m_delay.isActive() && !again) return;
     m_pending = path;
     m_delay.start();
 }
@@ -575,13 +590,17 @@ void PreviewPane::showNow(const QString& path)
         if (m_pinned) { m_followLater = path; return; }
         if (!maybeSave()) { m_pinned = true; m_followLater = path; return; }
     }
-    if (path != m_path) m_mode.clear();   // another item: as its content says
+    if (path != m_path) {   // another item: as its content says, from the start unless its name says the end
+        m_mode.clear();
+        m_end = DisplayConfig::matchesPatterns(m_endPatterns, Vfs::fileName(path));
+    }
     m_path = path;
     m_loading = true;   // no Edit for the text still on screen: it belongs to the previous item
     updateEditUi();
     const int gen = ++m_gen;
     if (path.isEmpty()) { present(path, nothingSelected()); return; }
-    Async::run(this, [path, mode = m_mode] { return load(path, 512 * 1024, mode); }, [this, gen, path](Content c) {
+    Async::run(this, [path, mode = m_mode, max = m_textBytes, end = m_end] { return load(path, max, mode, end); },
+               [this, gen, path](Content c) {
         if (gen == m_gen && !m_editing) present(path, c);   // never over text being edited
     });
 }
@@ -617,7 +636,7 @@ static constexpr qint64 kMaxArchivePreview = 100 * 1024 * 1024;
 /// load for an item inside an archive (Archive::isInside): a folder shows its counts from the archive's listing,
 /// a file is unpacked into a temp folder (Archive::unpack), loaded from there like any file and the copy removed
 /// again (text and pictures are held in memory). Files over kMaxArchivePreview are not unpacked. Runs on a worker.
-static PreviewPane::Content loadFromArchive(const QString& path, int maxTextBytes, const QString& mode)
+static PreviewPane::Content loadFromArchive(const QString& path, int maxTextBytes, const QString& mode, bool fromEnd)
 {
     PreviewPane::Content c;
     QString archive, inner, err;
@@ -651,7 +670,7 @@ static PreviewPane::Content loadFromArchive(const QString& path, int maxTextByte
         c.kind = "error";
         c.text = errors.join(QStringLiteral("\n"));
     } else {
-        c = PreviewPane::load(local, maxTextBytes, mode);
+        c = PreviewPane::load(local, maxTextBytes, mode, fromEnd);
     }
     QDir(folder).removeRecursively();
     return c;
@@ -676,7 +695,7 @@ static std::atomic<int>& serverLimitMB()
 /// (a picture whole; anything else only as much as the text view shows; never more than serverLimitMB, a
 /// larger picture not at all), loaded from there like any file, and the copy removed again. Uses the connection the file display has open and never
 /// connects itself (that may ask for a password). Runs on a worker.
-static PreviewPane::Content loadFromServer(const QString& path, int maxTextBytes, const QString& mode)
+static PreviewPane::Content loadFromServer(const QString& path, int maxTextBytes, const QString& mode, bool fromEnd)
 {
     PreviewPane::Content c;
     const Remote::Location loc = Remote::Location::parse(path);
@@ -714,28 +733,34 @@ static PreviewPane::Content loadFromServer(const QString& path, int maxTextBytes
     }
     QTemporaryDir dir;
     const QString local = dir.path() + u'/' + Remote::fileName(path);
-    if (!dir.isValid() || !conn->download(loc.path, local, picture ? -1 : qMin(limit, qint64(maxTextBytes) + 8192), &err)) {
+    // of a text only as much as is shown (a bit more, for the cut line): its start, or its end
+    const bool end = fromEnd && !picture && mode != QLatin1String("hex");
+    if (!dir.isValid() || !conn->download(loc.path, local, picture ? -1 : qMin(limit, qint64(maxTextBytes) + 8192), &err, end)) {
         c.kind = "error";
         c.text = err.isEmpty() ? dir.errorString() : err;
         return c;
     }
     const QFileInfo copy(local);
     const qint64 fetched = copy.size();
-    c = PreviewPane::load(local, maxTextBytes, mode);
+    c = PreviewPane::load(local, maxTextBytes, mode, end);
     c.info.replace(sizeAndTime(fetched, copy.lastModified()), sizeAndTime(e->size, e->modified));   // the server's file
-    if (e->size > fetched) c.truncated = true;
+    if (e->size > fetched) {
+        c.truncated = true;
+        c.fromEnd = end && c.kind == QLatin1String("text");
+    }
     return c;
 }
 
 /// What the preview shows for path (a file, folder, item inside an archive or on an SFTP server), read on a worker thread.
-/// maxTextBytes limits the text read; mode is "" (as its content says), "image", "text" or "hex".
-/// Example: load("C:/a/b.txt").kind == "text"
-PreviewPane::Content PreviewPane::load(const QString& path, int maxTextBytes, const QString& mode)
+/// maxTextBytes limits the text read: of a longer text its start, or with fromEnd its end (from the first whole
+/// line); mode is "" (as its content says), "image", "text" or "hex".
+/// Example: load("C:/a/b.txt").kind == "text"; load("C:/logs/app.log", 64 * 1024, {}, true).fromEnd
+PreviewPane::Content PreviewPane::load(const QString& path, int maxTextBytes, const QString& mode, bool fromEnd)
 {
     Content c;
     if (Vfs::isVirtual(path) && !QFileInfo::exists(path)) {
-        if (Archive::isInside(path)) return loadFromArchive(path, maxTextBytes, mode);
-        if (Remote::isRemote(path)) return loadFromServer(path, maxTextBytes, mode);
+        if (Archive::isInside(path)) return loadFromArchive(path, maxTextBytes, mode, fromEnd);
+        if (Remote::isRemote(path)) return loadFromServer(path, maxTextBytes, mode, fromEnd);
         c.kind = "none";
         c.text = QCoreApplication::translate("PreviewPane", "No preview for this item");
         return c;
@@ -807,14 +832,21 @@ PreviewPane::Content PreviewPane::load(const QString& path, int maxTextBytes, co
         c.truncated = fi.size() > data.size();
         return c;
     }
-    QByteArray data = f.read(maxTextBytes);
-    c.truncated = !f.atEnd();
+    // fromEnd: the last maxTextBytes, without the line cut at their start
+    qint64 start = fromEnd && fi.size() > maxTextBytes ? fi.size() - maxTextBytes : 0;
+    if (utf16) start &= ~qint64(1);   // whole characters
+    if (start > 0) f.seek(start);
+    QByteArray data = f.read(start > 0 ? fi.size() - start : maxTextBytes);   // from the end: to the end
+    c.truncated = start > 0 || !f.atEnd();
+    c.fromEnd = start > 0;
+    if (start > 0 && !utf16) data.remove(0, data.indexOf('\n') + 1);   // UTF-8 and 8-bit: '\n' is never inside a character
     c.modified = fi.lastModified();
     QString enc;
     if (utf16) {
         const bool le = head.startsWith("\xFF\xFE");
         auto dec = QStringDecoder(le ? QStringConverter::Utf16LE : QStringConverter::Utf16BE);
-        c.text = dec.decode(data.mid(2));
+        c.text = dec.decode(start > 0 ? data : data.mid(2));
+        if (start > 0) c.text.remove(0, c.text.indexOf('\n') + 1);
         enc = QStringLiteral("UTF-16");
         c.encoding = le ? QStringLiteral("UTF-16LE") : QStringLiteral("UTF-16BE");
     } else {
@@ -824,7 +856,7 @@ PreviewPane::Content PreviewPane::load(const QString& path, int maxTextBytes, co
         enc = QStringLiteral("UTF-8");
         c.encoding = bom ? QStringLiteral("UTF-8 BOM") : QStringLiteral("UTF-8");
         // not UTF-8 (a cut at the end of a long file is fine): the local 8-bit encoding
-        if (utf8.hasError() && !(c.truncated && data.size() - data.lastIndexOf('\n') < 8)) {
+        if (utf8.hasError() && !(c.truncated && !c.fromEnd && data.size() - data.lastIndexOf('\n') < 8)) {
             c.text = QString::fromLocal8Bit(data);
             enc = QStringLiteral("8-bit");
             c.encoding = enc;
@@ -848,6 +880,7 @@ PreviewPane::Content PreviewPane::load(const QString& path, int maxTextBytes, co
 void PreviewPane::present(const QString& path, const Content& c)
 {
     m_kind = c.kind;
+    const bool wasEnd = m_shown.fromEnd;
     m_shown = c;
     m_editing = false;
     m_loading = false;
@@ -855,7 +888,7 @@ void PreviewPane::present(const QString& path, const Content& c)
     m_text->setReadOnly(true);
     setTitle(path.isEmpty() ? QString() : Vfs::fileName(path));
     QString info = c.info;
-    if (c.truncated) info += QStringLiteral(" · ") + tr("only the start is shown");
+    if (c.truncated) info += QStringLiteral(" · ") + (c.fromEnd ? tr("only the end is shown") : tr("only the start is shown"));
     m_info->setText(info);
     m_info->setVisible(!info.isEmpty());
     if (c.kind == "image") {
@@ -867,8 +900,9 @@ void PreviewPane::present(const QString& path, const Content& c)
         m_text->setLineWrapMode(m_wrap && c.kind == "text" ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap);
         static_cast<NumberedText*>(m_text)->setNumbers(m_lineNumbers && c.kind == "text");
         // the same file again (after Save or Cancel, or changed on disk): stay where it was, cursor included
-        const bool same = !path.isEmpty() && path == m_shownPath && m_stack->currentWidget() == m_text;
+        const bool same = !path.isEmpty() && path == m_shownPath && m_stack->currentWidget() == m_text && c.fromEnd == wasEnd;
         const int v = m_text->verticalScrollBar()->value(), h = m_text->horizontalScrollBar()->value();
+        const bool atBottom = v >= m_text->verticalScrollBar()->maximum();
         const int anchor = m_text->textCursor().anchor(), pos = m_text->textCursor().position();
         m_text->setPlainText(c.text);
         if (same) {
@@ -879,6 +913,13 @@ void PreviewPane::present(const QString& path, const Content& c)
             m_text->setTextCursor(cur);
             m_text->verticalScrollBar()->setValue(v);
             m_text->horizontalScrollBar()->setValue(h);
+        }
+        // from the end: at the last line, and there again when read again while it was there (like tail -f)
+        m_stickToEnd = false;
+        if (c.fromEnd && (!same || atBottom)) {
+            m_text->moveCursor(QTextCursor::End);
+            m_text->verticalScrollBar()->setValue(m_text->verticalScrollBar()->maximum());
+            m_stickToEnd = true;
         }
         m_stack->setCurrentWidget(m_text);
     } else {
@@ -1129,6 +1170,14 @@ void PreviewPane::setMode(const QString& mode)
     showNow(m_path);
 }
 
+/// Shows a long text from its end (on) or its start: the "End" button. Kept while this file is shown.
+void PreviewPane::setShowEnd(bool on)
+{
+    if (m_editing || m_path.isEmpty() || on == m_end) { updateEditUi(); return; }
+    m_end = on;
+    showNow(m_path);
+}
+
 /// A picture's scale on screen in its own pixels (1 = 100 %); 0 when no picture is shown.
 double PreviewPane::imageScale() const { return m_kind == QLatin1String("image") ? m_image->scale() : 0.0; }
 
@@ -1153,7 +1202,11 @@ void PreviewPane::updateEditUi()
         b->setEnabled(!m_editing);
     }
     m_zoom->setVisible(now == QLatin1String("image"));
-    m_editBar->setVisible(can || m_editing || modal || now == QLatin1String("image"));
+    // End: for a text that is not shown whole
+    const bool part = m_kind == QLatin1String("text") && (m_shown.truncated || m_shown.fromEnd);
+    m_endButton->setVisible(part && !m_editing);
+    m_endButton->setChecked(m_shown.fromEnd);
+    m_editBar->setVisible(can || m_editing || modal || part || now == QLatin1String("image"));
     m_edit->setVisible(can && !m_editing);
     m_save->setVisible(m_editing);
     m_cancel->setVisible(m_editing);
@@ -1294,13 +1347,14 @@ void PreviewPane::setLineNumbers(bool on)
     static_cast<NumberedText*>(m_text)->setNumbers(on && m_kind == "text");
 }
 
-/// The mode buttons' pictures from the icon theme in use ("image-x-generic", "text-x-generic",
-/// "application-octet-stream"), 16 x 16; a button whose picture the theme lacks shows its word.
+/// The pictures of the mode buttons and of End from the icon theme in use ("image-x-generic", "text-x-generic",
+/// "application-octet-stream", "go-bottom"), 16 x 16; a button whose picture the theme lacks shows its word.
 /// Called at the start and by applyDisplay (after a change of the icon theme).
 void PreviewPane::updateModeIcons()
 {
     const QList<QPair<QToolButton*, const char*>> buttons{
-        {m_modeImage, "image-x-generic"}, {m_modeText, "text-x-generic"}, {m_modeHex, "application-octet-stream"}};
+        {m_modeImage, "image-x-generic"}, {m_modeText, "text-x-generic"}, {m_modeHex, "application-octet-stream"},
+        {m_endButton, "go-bottom"}};
     for (const auto& [b, name] : buttons) {
         const QIcon icon = Icons::get(QLatin1String(name));
         b->setIcon(icon);
@@ -1308,8 +1362,8 @@ void PreviewPane::updateModeIcons()
     }
 }
 
-/// Takes the preview settings: wrapping, line numbers, the width of a tab and how much of a file on a server
-/// is downloaded. At the window's start and when
+/// Takes the preview settings: wrapping, line numbers, the width of a tab, how much of a text is read, which
+/// files start at their end and how much of a file on a server is downloaded. At the window's start and when
 /// Preferences are applied (Window::applyDisplayToAll).
 void PreviewPane::applyDisplay(const DisplayConfig& cfg)
 {
@@ -1318,6 +1372,8 @@ void PreviewPane::applyDisplay(const DisplayConfig& cfg)
     setLineNumbers(cfg.previewLineNumbers);
     static_cast<NumberedText*>(m_text)->setTabChars(cfg.previewTabWidth);
     serverLimitMB() = cfg.previewServerMB;
+    m_textBytes = cfg.previewTextKB * 1024;
+    m_endPatterns = cfg.previewEndPatterns;
 }
 
 /// The preview's own menu switched wrapping (wrap) or the line numbers (else) to on: saved as the setting

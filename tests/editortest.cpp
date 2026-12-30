@@ -27,6 +27,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QJsonArray>
+#include "../src/UtilsJson.h"
 #include <QJsonDocument>
 #include <QKeySequenceEdit>
 #include <QLineEdit>
@@ -53,6 +54,7 @@ static void settle() { for (int i = 0; i < 5; ++i) QApplication::processEvents()
 
 int main(int argc, char** argv)
 {
+    hideOffscreenNotes();   // the offscreen platform's notes (TestResult.h)
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
     QApplication::setOrganizationName("dirmaestro-test");
@@ -1064,8 +1066,9 @@ int main(int argc, char** argv)
                 for (int i = 0; i < 100 && !(banner->isVisible() && banner->text().contains("can't be shown")); ++i) settle();
                 CHECK(banner->isVisible() && banner->text().contains("can't be shown"));
                 CHECK(p->path() == before && edit->text() == wsl);
-                auto* action = banner->findChild<QToolButton*>("bannerAction");   // not clicked: it would map a drive here
-                CHECK(action && action->isVisibleTo(banner) && action->text() == "Open as Drive");
+                auto* action = p->findChild<QToolButton*>("bannerAction");   // not clicked: it would map a drive here
+                CHECK(action && action->isVisible() && action->text() == "Open as Drive");
+                CHECK(action && banner->geometry().right() < action->geometry().left());   // beside the text, not on it
                 edit->setText(QDir::toNativeSeparators(before));
                 emit edit->returnPressed();
                 settle();
@@ -1078,30 +1081,67 @@ int main(int argc, char** argv)
         // the message above the list ("... cannot be reached") can be closed
         {
             auto* banner = window->source()->findChild<QLabel*>("remoteBanner");
-            auto* close = banner ? banner->findChild<QToolButton*>("bannerClose") : nullptr;
+            auto* close = window->source()->findChild<QToolButton*>("bannerClose");
             CHECK(banner && close);
             if (banner && close) {
-                banner->show();
+                QWidget* box = close->parentWidget();   // the bar: the text, then its buttons
+                box->show();
+                close->show();
+                settle();
+                CHECK(banner->isVisible() && banner->geometry().right() < close->geometry().left());   // beside the text
                 close->click();
-                CHECK(banner->isHidden());
+                CHECK(!banner->isVisible() && box->isHidden());
             }
         }
 
-        // the session: both sides' folders and dual pane, saved on close, back in a new window
+        // the session: every open window with both sides' folders and dual pane, back in new windows, the
+        // SOURCE window again the SOURCE window
         {
             window->setDual(true);
             window->newTab(work.path(), 1);
+            Window* other = Window::openNew(QDir::tempPath());   // activated last: the SOURCE window
             settle();
-            Layouts::saveSession(window);
-            CHECK(QFile::exists(Layouts::sessionFile()));
+            QList<Window*> open;
+            for (Window* w : Window::all()) if (w->isVisible()) open << w;
+            CHECK(Window::sourceWindow() == other);
+            other->source()->openFilterBar("*.tmp");   // a pinned filter and the recent filters come back too
+            other->source()->setFilterPinned(true);
+            FilePane::setFilterHistory({"*.tmp", "old"});
+            Layouts::saveSession();
+            FilePane::setFilterHistory({});
+            const QJsonArray saved = UtilsJson::read(Layouts::sessionFile()).value("windows").toArray();
+            CHECK(saved.size() == open.size());
+            CHECK(!saved.isEmpty() && QDir(saved.last().toObject().value("tabs")[0]["path"].toString()) == QDir(QDir::tempPath()));
+            const QList<Window*> before = Window::all();
             Window* w2 = Window::openNew(QDir::homePath());
-            CHECK(Layouts::restoreSession(w2));
+            CHECK(Layouts::restoreSession(w2) == open.size());
             settle();
-            CHECK(w2->isDual() && w2->tabs(1)->count() == window->tabs(1)->count()
-                  && w2->tabs(0)->count() == window->tabs(0)->count());
-            CHECK(w2->currentTab(1) && QDir(w2->currentTab(1)->pane()->path()) == QDir(work.path()));
-            w2->close();
+            QList<Window*> made;
+            for (Window* w : Window::all()) if (!before.contains(w)) made << w;
+            CHECK(made.size() == open.size());
+            Window* src = Window::sourceWindow();
+            CHECK(made.contains(src) && src->source() && QDir(src->source()->path()) == QDir(QDir::tempPath()));
+            CHECK(src->source()->filterPinned() && src->source()->filterText() == "*.tmp");
+            CHECK(FilePane::filterHistory() == (QStringList{"*.tmp", "old"}));
+            Window* copy = nullptr;   // the copy of window: dual, the work folder on the right
+            for (Window* w : made)
+                if (w->isDual() && w->currentTab(1) && QDir(w->currentTab(1)->pane()->path()) == QDir(work.path())) copy = w;
+            CHECK(copy && copy->tabs(1)->count() == window->tabs(1)->count() && copy->tabs(0)->count() == window->tabs(0)->count());
+            // a session of earlier versions: one window, its entries at the top
+            UtilsJson::write(Layouts::sessionFile(), Layouts::capture(window, true));
+            Window* w3 = Window::openNew(QDir::homePath());
+            CHECK(Layouts::restoreSession(w3) == 1 && w3->isDual());
+            for (Window* w : made) w->close();
+            w3->close();
+            other->close();
             settle();
+            // closing one of several windows leaves the session alone (the last one open saves it)
+            UtilsJson::write(Layouts::sessionFile(), QJsonObject{{"windows", QJsonArray()}});
+            Window* extra = Window::openNew(QDir::tempPath());
+            settle();
+            extra->close();
+            settle();
+            CHECK(UtilsJson::read(Layouts::sessionFile()).value("windows").toArray().isEmpty());
             window->setDual(false);
         }
 
@@ -1117,6 +1157,85 @@ int main(int argc, char** argv)
         const QJsonObject j = dc.toJson();
         CHECK(j.value("fileTypes").toArray().at(0).toObject().value("disabled").toBool());
         CHECK(DisplayConfig::fromJson(j).fileTypes == dc.fileTypes);
+    }
+
+    // Actions to another toolbar: dropped onto it in the toolbar list (ContainerList), with Ctrl as copies;
+    // commands from the command list too. The same list and tree for the context menus.
+    {
+        ToolbarEditor ed(window);
+        ed.show();
+        QApplication::processEvents();
+        auto* bars = ed.findChild<ContainerList*>("barList");
+        auto* tree = ed.findChild<QTreeWidget*>("itemTree");
+        CHECK(bars && tree && bars->count() >= 3);
+        auto items = [&](int row) { return ed.currentConfig().value("toolbars").toArray().at(row).toObject().value("items").toArray(); };
+        auto ids = [&](int row) {
+            QStringList out;
+            for (const QJsonValue& v : items(row)) out << v.toObject().value("command").toString();
+            return out;
+        };
+        bars->setCurrentRow(1);
+        QTreeWidgetItem* pick = nullptr;
+        for (int i = 0; i < tree->topLevelItemCount() && !pick; ++i) {
+            QTreeWidgetItem* it = tree->topLevelItem(i);
+            if (ItemTree::mayRemove(it) && !QJsonObject::fromVariantMap(it->data(0, Qt::UserRole).toMap()).value("command").toString().isEmpty()) pick = it;
+        }
+        CHECK(pick);
+        const QString cmd = QJsonObject::fromVariantMap(pick->data(0, Qt::UserRole).toMap()).value("command").toString();
+        const QStringList before1 = ids(1), before2 = ids(2);
+        tree->setCurrentItem(pick);
+        CHECK(bars->moveTo(1, false) == 0);                  // the toolbar it is on already
+        CHECK(bars->moveTo(2, false) == 1);
+        CHECK(bars->currentRow() == 2 && ids(2) == before2 + QStringList{cmd} && ids(1).size() == before1.size() - 1);
+        CHECK(tree->currentItem() == tree->topLevelItem(tree->topLevelItemCount() - 1) && tree->currentItem()->isSelected());
+        CHECK(bars->moveTo(1, true) == 1);                    // Ctrl: a copy, without keys
+        CHECK(bars->currentRow() == 1 && ids(1).last() == cmd && ids(2).last() == cmd);
+        CHECK(!items(1).last().toObject().contains("shortcut"));
+        // a command dropped onto a toolbar in the list: at its end; the toolbar is marked while dragged over
+        QMimeData md;
+        md.setData(CommandList::mimeFormat(), "nav.home");
+        const QPoint at = bars->visualItemRect(bars->item(2)).center();
+        QDragEnterEvent enter(at, Qt::CopyAction | Qt::MoveAction, &md, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(bars->viewport(), &enter);   // Qt sends the rest only to the widget that took this
+        CHECK(enter.isAccepted());
+        QDragMoveEvent move(at, Qt::CopyAction | Qt::MoveAction, &md, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(bars->viewport(), &move);
+        CHECK(move.isAccepted() && bars->dropRow() == 2);
+        QDropEvent drop(QPointF(at), Qt::CopyAction | Qt::MoveAction, &md, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(bars->viewport(), &drop);
+        CHECK(bars->dropRow() == -1 && bars->currentRow() == 2 && ids(2).last() == "nav.home");
+        QMimeData other;
+        other.setText("x");
+        QDragEnterEvent strange(at, Qt::CopyAction, &other, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(bars->viewport(), &strange);
+        CHECK(!strange.isAccepted() && bars->dropRow() == -1);   // neither buttons nor a command
+
+        // the Context Menus tab: the same list and tree
+        ContextMenuPage* page = ed.contextMenuPage();
+        auto* menus = page->findChild<ContainerList*>("contextMenuList");
+        auto* ctree = page->findChild<ItemTree*>("contextItemTree");
+        CHECK(menus && ctree && menus->count() >= 2);
+        auto entries = [&](int row) {
+            const QString id = ContextMenu::menuIds().value(row);
+            QStringList out;
+            for (const QJsonValue& v : page->menus().value(id).toObject().value("items").toArray())
+                out << v.toObject().value("command").toString();
+            return out;
+        };
+        menus->setCurrentRow(0);
+        QTreeWidgetItem* entry = nullptr;
+        for (int i = 0; i < ctree->topLevelItemCount() && !entry; ++i)
+            if (ItemTree::mayRemove(ctree->topLevelItem(i)) && !ItemTree::entryOf(ctree->topLevelItem(i)).value("command").toString().isEmpty())
+                entry = ctree->topLevelItem(i);
+        CHECK(entry);
+        const QString entryCmd = ItemTree::entryOf(entry).value("command").toString();
+        const QStringList m0 = entries(0), m1 = entries(1);
+        ctree->setCurrentItem(entry);
+        CHECK(menus->moveTo(1, false) == 1);
+        CHECK(menus->currentRow() == 1 && entries(1) == m1 + QStringList{entryCmd} && entries(0).size() == m0.size() - 1);
+        CHECK(ItemTree::entryOf(ctree->currentItem()).value("command").toString() == entryCmd);
+        menus->addTo(0, "nav.home");
+        CHECK(menus->currentRow() == 0 && entries(0).last() == "nav.home");
     }
 
     return testResult(failures, "all editor tests passed");

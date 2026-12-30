@@ -110,6 +110,7 @@ static void runJob(Job* job)
 
 int main(int argc, char** argv)
 {
+    hideOffscreenNotes();   // the offscreen platform's notes (TestResult.h)
     QApplication app(argc, argv);
     QApplication::setApplicationName("dirmaestro-archivetest");
     QStandardPaths::setTestModeEnabled(true);
@@ -407,6 +408,19 @@ int main(int argc, char** argv)
         // stats
         const FilePane::Stats st = pane.stats();
         CHECK(st.totDirs == 2 && st.totFiles == 3);
+        {   // read again (F5): the focused item stays; nothing changed, so no readAgain
+            QSignalSpy again(&pane, &FilePane::readAgain);
+            pane.selectPath(zip + "/top.txt");
+            CHECK(pane.currentItemPath() == zip + "/top.txt");
+            pane.refresh();
+            CHECK(loaded.wait(10000) && again.isEmpty());
+            CHECK(pane.currentItemPath() == zip + "/top.txt" && pane.selectedPaths() == QStringList{zip + "/top.txt"});
+            // up and into the folder again: read anew (the preview reads its file again)
+            pane.goTo(zip + "/docs");
+            CHECK(loaded.wait(10000) && again.size() == 1);
+            pane.goUp();
+            CHECK(loaded.wait(10000) && again.size() == 2 && pane.path() == zip);
+        }
         // into a folder of the archive, and back up
         int docsRow = -1;
         for (int r = 0; r < proxy->rowCount(rootIdx); ++r)
@@ -426,12 +440,16 @@ int main(int argc, char** argv)
         CHECK(pane.path() == zip + "/docs/deep");
         CHECK(loaded.wait(10000));
         CHECK(pane.view()->model()->rowCount(pane.view()->rootIndex()) == 1);
+        // up inside the archive (read like a server folder): the folder left is the selected item
         pane.goUp();
         CHECK(pane.path() == zip + "/docs");
         CHECK(loaded.wait(10000));
+        CHECK(waitFor([&] { return pane.currentItemPath() == zip + "/docs/deep"; }));
+        CHECK(pane.view()->selectionModel()->selectedRows().size() == 1);
         pane.goUp();
         CHECK(pane.path() == zip);
         CHECK(loaded.wait(10000));
+        CHECK(waitFor([&] { return pane.currentItemPath() == zip + "/docs"; }));
         // out of the archive: the local folder, with the archive as current item
         pane.goUp();
         CHECK(!pane.isRemote() && pane.path() == root);

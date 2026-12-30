@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- The end of a text: a page whose last line is blue, an arrow pointing down to it -->
+  <path d="M3.5 1.5 H16.5 L20.5 5.5 V22.5 H3.5Z" fill="#FFFFFF" stroke="#24456B" stroke-linejoin="round"/>
+  <path d="M16.5 1.5 V5.5 H20.5" fill="#AAB8C9" stroke="#24456B" stroke-linejoin="round"/>
+  <rect x="6" y="7" width="5" height="1.4" fill="#AAB8C9"/>
+  <rect x="6" y="10" width="5" height="1.4" fill="#AAB8C9"/>
+  <path d="M15 7 V13.5 M12.5 11 L15 13.5 L17.5 11" fill="none" stroke="#1683ED" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="6" y="17.5" width="12" height="2" fill="#1683ED"/>
+</svg>

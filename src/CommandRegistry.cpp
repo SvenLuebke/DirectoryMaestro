@@ -659,8 +659,6 @@ static QStringList pathsFor(const QRegularExpressionMatch& m, const CommandRegis
     return {of.contains(p.focused) ? p.focused : of.first()};
 }
 
-/// A path as written into a command line: local paths with the system's separators, sftp:// URLs as they are.
-static QString shownPath(const QString& path) { return Remote::isRemote(path) ? path : QDir::toNativeSeparators(path); }
 /// s in quotes when it holds a blank or tab, else as it is. Example: quotedIfBlank("My Files") == "\"My Files\""
 static QString quotedIfBlank(const QString& s) { return s.contains(u' ') || s.contains(u'\t') ? u'"' + s + u'"' : s; }
 
@@ -697,7 +695,7 @@ bool CommandRegistry::expandSelectionCodes(QString* text, const Picked& p, bool 
             return false;
         }
         QStringList words;
-        for (const QString& s : paths) words << (quote || paths.size() > 1 ? quotedIfBlank(shownPath(s)) : shownPath(s));
+        for (const QString& s : paths) words << (quote || paths.size() > 1 ? quotedIfBlank(Vfs::shownPath(s)) : Vfs::shownPath(s));
         out += words.join(u' ');
     }
     out += QStringView(*text).mid(last);
@@ -717,7 +715,7 @@ bool CommandRegistry::expandSelectionCodes(QVariantMap* args, const Picked& p, Q
                 if (error) *error = missingText(m);
                 return false;
             }
-            for (const QString& s : paths) *into << shownPath(s);
+            for (const QString& s : paths) *into << Vfs::shownPath(s);
             return true;
         }
         QString t = v;
@@ -1274,10 +1272,14 @@ void CmdRun::ViewRecursive(Window* l, Args a)
     if (auto* p = l->source()) p->setRecursive(a.value("checked").toBool());
 }
 
-/// Opens the filter bar of the SOURCE pane; args: {"text": "*.txt"} to start with a filter.
+/// Opens the filter bar of the SOURCE pane; args: {"text": "*.txt"} to start with a filter, {"pin": true} to
+/// keep it when a folder or file is opened ("view.filter *.txt PIN").
 void CmdRun::ViewFilter(Window* l, Args a)
 {
-    if (auto* p = l->source()) p->openFilterBar(a.contains("text") ? a.value("text").toString() : QString());
+    auto* p = l->source();
+    if (!p) return;
+    p->openFilterBar(a.contains("text") ? a.value("text").toString() : QString());
+    if (a.value("pin").toBool()) p->setFilterPinned(true);
 }
 
 /// view.foldersFirst: folders sorted before files ({"checked": true}) or mixed with them.

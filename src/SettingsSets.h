@@ -35,10 +35,30 @@ bool isValidName(const QString& name);
 // the keys of setup.json's "display" that a group owns (empty for the file groups)
 QStringList displayKeysOf(const QString& group);
 
-// Reset Configuration (Settings menu, --reset-config): everything Directory Maestro keeps
-QStringList resetSummary();                         // what would be removed, for the confirmation
+// Reset Configuration (Settings menu, --reset-config): the parts that can be reset, each on its own
+enum ResetPart {
+    ResetLayout = 0x1,          // the layout in use: its settings, toolbars, menus, keys and window arrangement
+    ResetOtherLayouts = 0x2,    // every other saved layout
+    ResetSets = 0x4,            // the saved settings sets (not those of SFTP bookmarks and scripts)
+    ResetSession = 0x8,         // the windows, tabs, find fields and kept find results of the last session
+    ResetState = 0x10,          // window positions, recent folders, undo steps and other remembered state
+    ResetFileLog = 0x20,        // the file action log
+    ResetIcons = 0x40,          // own icon themes (<config>/icons)
+    ResetScripts = 0x80,        // the scripts folder and its sets
+    ResetSftpBookmarks = 0x100, // SFTP bookmarks and their sets
+    ResetSftpPasswords = 0x200  // saved SFTP passwords and key passphrases
+};
+constexpr int kResetConfiguration = ResetLayout | ResetOtherLayouts | ResetSets | ResetSession | ResetState | ResetFileLog;
+constexpr int kResetEverything = 0x3ff;   // like a fresh install
+// every part kept in the configuration folder: with all of them, the whole folder goes
+constexpr int kResetConfigFolder = kResetEverything & ~(ResetState | ResetFileLog | ResetSftpPasswords);
+struct ResetItem { int part; QString title, text; };
+QList<ResetItem> resetItems();                      // every part with its title and explanation, for the dialog
+int resetPartsOf(const QString& words);             // "layout", "configuration", "everything" or part names
 bool backupAll(const QString& zipFile, QString* error = nullptr);
-bool resetAll(QString* error = nullptr);            // files, window state, saved SFTP passwords
+bool reset(int parts, QString* error = nullptr);
+bool resetAll(QString* error = nullptr);            // reset(kResetEverything)
+bool restoreBackup(const QString& zipFile, QString* error = nullptr);   // what backupAll wrote
 QString defaultBackupPath();
 
 // Applies the (now changed) settings to the running program

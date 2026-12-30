@@ -307,8 +307,8 @@ QStringList usedNames()
     QStringList out;
     for (const Command* c : CommandRegistry::instance().all())
         if (!c->iconName.isEmpty() && !isFile(c->iconName) && !out.contains(c->iconName)) out << c->iconName;
-    for (const char* b : {"builtin:filter", "builtin:toolbar-grip", "drive-harddisk", "drive-removable-media", "network-server",
-                          "image-x-generic", "text-x-generic", "application-octet-stream"})   // the preview's mode buttons
+    for (const char* b : {"builtin:filter", "builtin:pin", "builtin:toolbar-grip", "drive-harddisk", "drive-removable-media", "network-server",
+                          "image-x-generic", "text-x-generic", "application-octet-stream", "go-bottom"})   // the preview's buttons
         if (!out.contains(QLatin1String(b))) out << QLatin1String(b);
     out.sort();
     return out;

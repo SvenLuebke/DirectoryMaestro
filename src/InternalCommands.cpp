@@ -8,6 +8,7 @@
 #include "SingleWindow.h"
 #include "FindPanel.h"
 #include "SettingsSets.h"
+#include "Layouts.h"
 #include "Archive.h"
 #include "Async.h"
 #include "CommandRegistry.h"
@@ -22,6 +23,8 @@
 #include "JobQueue.h"
 #include "Window.h"
 #include "ToolDialogs.h"
+#include "ComparePanel.h"
+#include "FindResults.h"
 #include "PathEdit.h"
 #include "Sftp.h"
 #include "ToolbarBuilder.h"
@@ -32,7 +35,9 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
+#include <functional>
 #include <QImageReader>
 #include <QImageWriter>
 #include <QInputDialog>
@@ -345,7 +350,7 @@ void CmdRun::Clipboard(Window* l, Args a)
         static const QStringList bare{"nopaths", "nopath", "name", "names"};
         const bool names = bare.contains(str(a, "copynames"), Qt::CaseInsensitive);
         QStringList out;
-        for (const QString& s : selection(l)) out << (names ? Vfs::fileName(s) : FilePane::displayPath(s));
+        for (const QString& s : selection(l)) out << (names ? Vfs::fileName(s) : Vfs::shownPath(s));
         QApplication::clipboard()->setText(out.join('\n'));
         l->showMessage(QObject::tr("%n name(s) copied", nullptr, int(out.size())));
         return;
@@ -422,7 +427,7 @@ void CmdRun::Favorites(Window* l, Args a)
     QPointer<Window> lp(l);
     for (const PathAliases::Alias& al : PathAliases::all()) {
         const QString target = PathAliases::expandTarget(al.path);
-        QAction* act = m->addAction(Icons::get("folder"), QStringLiteral("%1\t%2").arg(al.name, FilePane::displayPath(target)));
+        QAction* act = m->addAction(Icons::get("folder"), QStringLiteral("%1\t%2").arg(al.name, Vfs::shownPath(target)));
         QObject::connect(act, &QAction::triggered, l, [lp, target] { if (lp && lp->source()) lp->source()->goTo(target); });
     }
     m->addSeparator();
@@ -571,7 +576,7 @@ void CmdRun::Play(Window* l, Args a)
     if (files.isEmpty()) return;
     if (a.contains("with")) {
         QStringList native;
-        for (const QString& f : files) native << FilePane::displayPath(f);
+        for (const QString& f : files) native << Vfs::shownPath(f);
         if (!QProcess::startDetached(str(a, "with"), native)) l->showMessage(QObject::tr("Could not start %1").arg(str(a, "with")));
         return;
     }
@@ -632,7 +637,7 @@ void CmdRun::Recent(Window* l, Args a)
     const QStringList all = RecentFolders::all();
     if (all.isEmpty()) m->addAction(QObject::tr("(no folders yet)"))->setEnabled(false);
     for (const QString& f : all) {
-        QObject::connect(m->addAction(Icons::get(Remote::isRemote(f) ? "folder-remote" : "folder"), FilePane::displayPath(f)),
+        QObject::connect(m->addAction(Icons::get(Remote::isRemote(f) ? "folder-remote" : "folder"), Vfs::shownPath(f)),
                          &QAction::triggered, l, [lp, f] { if (lp && lp->source()) lp->source()->goTo(f); });
     }
     m->addSeparator();
@@ -864,16 +869,49 @@ void CmdRun::SettingsSets(Window* l, Args)
     l->openPreferences("sets");
 }
 
+/// Reset and Restore Configuration: `change` replaces the configuration files and state, then every window closes
+/// without saving its state (that would bring the old one back) and Directory Maestro restarts or quits. A
+/// failure is shown (titled `title`) before that; with `stopOnFailure` nothing else happens then (restore: the
+/// configuration is unchanged). `stay` (tests) leaves the windows open.
+static void replaceConfiguration(Window* l, const QString& title, const std::function<bool(QString*)>& change,
+                                 bool restart, bool stay, bool stopOnFailure = false)
+{
+    qApp->setProperty("maestroNoStateSave", true);
+    QString err;
+    if (!change(&err)) {
+        if (!stay) QMessageBox::warning(l, title, err);   // seen before the restart
+        if (stopOnFailure) {
+            qApp->setProperty("maestroNoStateSave", QVariant());
+            return;
+        }
+    }
+    if (stay) return;
+    const QStringList args{QDir::homePath()};
+    QTimer::singleShot(0, qApp, [restart, args] {
+        qApp->closeAllWindows();
+        if (restart) QProcess::startDetached(QCoreApplication::applicationFilePath(), args);
+        qApp->quit();
+    });
+}
+
+/// Settings > Reset Configuration...: the dialog (ResetConfigDialog) chooses what is reset, a backup is saved
+/// first if wanted, then Directory Maestro restarts or quits. {"parts": "layout"} (words of
+/// SettingsSets::resetPartsOf; default "configuration") preselects; with {"confirm": false} there is no
+/// dialog. When the last session stays, it is saved first, so the windows come back after the restart.
 void CmdRun::SettingsResetAll(Window* l, Args a)
 {
     bool restart = !a.value("quit").toBool();
     QString backup = a.value("backup").toString();
+    int parts = a.contains("parts") ? SettingsSets::resetPartsOf(a.value("parts").toString()) : SettingsSets::kResetConfiguration;
     if (a.value("confirm", true).toBool()) {   // the dialog, unless {"confirm": false}
         ResetConfigDialog dlg(l);
+        if (a.contains("parts")) dlg.setParts(parts);
         if (dlg.exec() != QDialog::Accepted) return;
         restart = dlg.restart();
         backup = dlg.backup() ? dlg.backupPath() : QString();
+        parts = dlg.parts();
     }
+    if (parts == 0) return;
     if (!backup.isEmpty()) {
         QString err;
         if (!SettingsSets::backupAll(backup, &err)) {
@@ -882,17 +920,33 @@ void CmdRun::SettingsResetAll(Window* l, Args a)
             return;
         }
     }
-    // the windows must not save their window state on the way out: that would bring it back
-    qApp->setProperty("maestroNoStateSave", true);
-    QString err;
-    SettingsSets::resetAll(&err);
-    if (a.value("stay").toBool()) return;   // tests
-    const QStringList args{QDir::homePath()};
-    QTimer::singleShot(0, qApp, [restart, args] {
-        qApp->closeAllWindows();
-        if (restart) QProcess::startDetached(QCoreApplication::applicationFilePath(), args);
-        qApp->quit();
-    });
+    if (!(parts & SettingsSets::ResetSession)) Layouts::saveSession();   // the windows come back after the restart
+    replaceConfiguration(l, QObject::tr("Reset Configuration"), [parts](QString* err) { return SettingsSets::reset(parts, err); },
+                         restart, a.value("stay").toBool());
+}
+
+/// Settings > Restore Configuration...: a backup of Reset Configuration (or of --reset-config) chosen in a file
+/// dialog (or {"file": ...}) replaces the configuration after a question ({"confirm": false}: none), and
+/// Directory Maestro restarts ({"quit": true}: quits). Saved SFTP passwords stay. A file that is no such backup
+/// changes nothing.
+void CmdRun::SettingsRestoreBackup(Window* l, Args a)
+{
+    QString file = resolvePath(str(a, "file"));
+    if (file.isEmpty()) {
+        file = QFileDialog::getOpenFileName(l, QObject::tr("Restore Configuration"),
+                                            QFileInfo(SettingsSets::defaultBackupPath()).path(), QObject::tr("Zip files (*.zip)"));
+        if (file.isEmpty()) return;
+    }
+    if (a.value("confirm", true).toBool()
+        && QMessageBox::question(l, QObject::tr("Restore Configuration"),
+                                 QObject::tr("Replace the whole configuration with the backup %1?\n\nSettings, layouts, toolbars, "
+                                             "the last session, scripts and SFTP bookmarks come from the backup; saved "
+                                             "passwords stay. Directory Maestro restarts afterwards.")
+                                     .arg(QDir::toNativeSeparators(file))) != QMessageBox::Yes)
+        return;
+    replaceConfiguration(l, QObject::tr("Restore Configuration"),
+                         [file](QString* err) { return SettingsSets::restoreBackup(file, err); },
+                         !a.value("quit").toBool(), a.value("stay").toBool(), true);
 }
 
 // Edit > Undo (Ctrl+Z) and Edit > Undo History...
@@ -906,3 +960,24 @@ void CmdRun::EditUndoHistory(Window* l, Args)
     showSingle<UndoHistoryDialog>([l] { return new UndoHistoryDialog(l, l); });   // not modal, once
 }
 
+/// Tools > Compare Folders: what differs between the two folders shown (the left and the right pane in dual
+/// layout, else this window's folder and the DEST window's), in the Compare Folders panel (Window::showCompare,
+/// beside Find) that can copy the differences across; the file lists show the result in their Compare column. {"left": ..., "right": ...} compare those folders instead (aliases and environment
+/// variables allowed).
+void CmdRun::FileCompareFolders(Window* l, Args a)
+{
+    QString left = resolvePath(str(a, "left")), right = resolvePath(str(a, "right"));
+    if (left.isEmpty() || right.isEmpty()) {
+        FilePane* first = l->source();
+        FilePane* second = l->dest();
+        if (l->isDual() && l->activeSide() == 1) std::swap(first, second);   // the left pane on the left
+        if (left.isEmpty() && first) left = first->path();
+        if (right.isEmpty() && second) right = second->path();
+    }
+    if (left.isEmpty() || right.isEmpty()) {
+        l->showMessage(QObject::tr("Compare Folders needs a second folder: the other pane, or another window"));
+        return;
+    }
+    if (FindResults::isResults(left) || FindResults::isResults(right)) { l->showMessage(FindResults::notAFolderMessage()); return; }
+    l->showCompare(left, right);
+}

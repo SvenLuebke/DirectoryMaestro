@@ -257,7 +257,7 @@ QString ensureUserConfig()
     return settingsDir();
 }
 
-static constexpr int kConfigVersion = 49;      // raised for each change that saved configurations need too
+static constexpr int kConfigVersion = 51;      // raised for each change that saved configurations need too
 static constexpr int kMinConfigVersion = 35;   // older ones get the default toolbars (no step-by-step upgrade)
 
 /// Whether items, or a menu inside them, has an entry running cmd. Used by the migration steps.
@@ -673,6 +673,19 @@ static void syncButton(QJsonObject& cfg)
              QJsonObject{{"command", QLatin1String(Cmd::LayoutSyncNavigation)}, {"showLabel", false}});
 }
 
+/// Puts `bar` where the shipped setup.json has the bar with its id: its "area" and "break" (one place for where
+/// a bar goes, also for the migration steps that add a bar). A bar setup.json does not list goes to the top.
+static void placeAsShipped(QJsonObject& bar)
+{
+    bar["area"] = QStringLiteral("top");
+    bar.remove("break");
+    for (const QJsonValue& v : defaultConfig().value("toolbars").toArray())
+        if (v.toObject().value("id") == bar.value("id")) {
+            bar["area"] = v.toObject().value("area").toString(QStringLiteral("top"));
+            if (v.toObject().value("break").toBool()) bar["break"] = true;
+        }
+}
+
 /// Version 46: the bar beside the path fields ("area": "path"), as shipped (toolbar_path.json), unless the
 /// configuration has a path bar already.
 static void pathToolbar(QJsonObject& cfg)
@@ -683,14 +696,14 @@ static void pathToolbar(QJsonObject& cfg)
             return;
     QJsonObject bar = UtilsJson::read(QStringLiteral(":/defaults/toolbar_path.json"));
     if (bar.isEmpty()) return;
-    bar["area"] = QStringLiteral("path");
+    placeAsShipped(bar);
     bar["visible"] = true;
     bars << bar;
     cfg["toolbars"] = bars;
 }
 
 /// Version 47: Home, Back, Forward, Up and Refresh move from the button bar to a bar of their own, "Navigation"
-/// (toolbar_navigation.json: a new top row, above the drive bar). Only when the button bar still starts with them
+/// (toolbar_navigation.json, where the shipped setup.json has it: on the left, below the drive bars). Only when the button bar still starts with them
 /// as shipped (back, forward, up, home, refresh, separator) and no other bar has Back: a bar the user arranged
 /// stays as it is. The buttons keep their keys and settings; the new bar is shown when the button bar is.
 static void navigationBar(QJsonObject& cfg)
@@ -724,8 +737,7 @@ static void navigationBar(QJsonObject& cfg)
     QJsonArray navItems;   // the shipped order, each button as the user had it
     for (const QJsonValue& it : bar.value("items").toArray()) navItems << moved.value(it.toObject().value("command").toString(), it.toObject());
     bar["items"] = navItems;
-    bar["area"] = QStringLiteral("top");
-    bar["break"] = true;
+    placeAsShipped(bar);
     bar["visible"] = buttons.value("visible").toBool(true);
     bars << bar;
     cfg["toolbars"] = bars;
@@ -789,6 +801,10 @@ bool migrateConfig(QJsonObject& cfg)
     if (version < 48) addToMenu(cfg, QStringLiteral("Settings"), QLatin1String(Cmd::SettingsReloadScripts),
                                 QLatin1String(Cmd::ScriptStop), QLatin1String(Cmd::SettingsReloadScripts));   // Settings > Stop Scripts
     if (version < 49) disconnectEntry(cfg);  // Disconnect in the right-click menus of SFTP folders and tabs
+    if (version < 50) addToMenu(cfg, QStringLiteral("Tools"), QLatin1String(Cmd::FileFind),
+                                QLatin1String(Cmd::FileCompareFolders), QLatin1String(Cmd::FileFind));   // Tools > Compare Folders
+    if (version < 51) addToMenu(cfg, QStringLiteral("Settings"), QLatin1String(Cmd::SettingsResetAll),
+                                QLatin1String(Cmd::SettingsRestoreBackup), QLatin1String(Cmd::SettingsResetAll));   // Settings > Restore Configuration
     cfg["configVersion"] = kConfigVersion;
     return true;
 }
@@ -1283,6 +1299,56 @@ QToolBar* pathBar(const QJsonObject& o, Window* l, QWidget* parent)
     return tb;
 }
 
+/// The toolbar area a bar's "area" names ("top" when it names none or another).
+static Qt::ToolBarArea areaOf(const QJsonObject& bar)
+{
+    const QString area = bar.value("area").toString(QStringLiteral("top"));
+    return area == QLatin1String("left") ? Qt::LeftToolBarArea
+         : area == QLatin1String("right") ? Qt::RightToolBarArea
+         : area == QLatin1String("bottom") ? Qt::BottomToolBarArea
+         : Qt::TopToolBarArea;
+}
+
+/// Where config places the window's toolbars, as one text: id, area and break of each, in order (the bars
+/// beside the path fields left out). Saved with a window state, so a changed placement is noticed
+/// (Window::restoreWindowState). Example: "menus:top,buttons:top:break,drives:left"
+QString barPlacement(const QJsonObject& config)
+{
+    QStringList parts;
+    for (const QJsonValue& v : config.value("toolbars").toArray()) {
+        const QJsonObject o = v.toObject();
+        if (!platformMatches(o) || o.value("area").toString() == QLatin1String("path")) continue;
+        parts << o.value("id").toString() + u':' + o.value("area").toString(QStringLiteral("top"))
+                     + (o.value("break").toBool() ? QStringLiteral(":break") : QString());
+    }
+    return parts.join(u',');
+}
+
+/// Puts the window's toolbars where config says: each in its area, in the order of the list, a new row (or
+/// column) where it has "break". Shown and hidden bars stay so. The one place bars are placed: build, and
+/// Window::restoreWindowState when the configured places changed since a window state was saved.
+void placeBars(Window* l, const QJsonObject& config)
+{
+    QHash<QString, QToolBar*> byId;
+    QHash<QToolBar*, bool> hidden;
+    for (QToolBar* tb : l->configBars()) {
+        byId.insert(tb->objectName(), tb);
+        hidden.insert(tb, tb->isHidden());
+        l->removeToolBar(tb);   // also its row: the rows are made again
+    }
+    for (const QJsonValue& v : config.value("toolbars").toArray()) {
+        const QJsonObject o = v.toObject();
+        if (!platformMatches(o) || o.value("area").toString() == QLatin1String("path")) continue;
+        QToolBar* tb = byId.take(o.value("id").toString());
+        if (!tb) continue;
+        const Qt::ToolBarArea a = areaOf(o);
+        if (o.value("break").toBool()) l->addToolBarBreak(a);
+        l->addToolBar(a, tb);
+        tb->setHidden(hidden.value(tb));
+    }
+    l->setBarPlacement(barPlacement(config));
+}
+
 /// Creates the window's toolbars from loadConfig(): buttons, menus, drive buttons; keys are claimed in order.
 /// Bars with "area": "path" are not the window's: it gets their configuration and puts one beside every path
 /// field (Window::setPathBars).
@@ -1296,16 +1362,7 @@ void build(Window* l)
         if (!platformMatches(o)) continue;
         if (o.value("area").toString() == QLatin1String("path")) { pathBars << o; continue; }
         const QString id = o.value("id").toString();
-        QToolBar* tb = makeBar(o, l, !locked);
-
-        const QString area = o.value("area").toString("top");
-        const Qt::ToolBarArea a = area == "left" ? Qt::LeftToolBarArea
-                                : area == "right" ? Qt::RightToolBarArea
-                                : area == "bottom" ? Qt::BottomToolBarArea
-                                : Qt::TopToolBarArea;
-        if (o.value("break").toBool()) l->addToolBarBreak(a);
-        l->addToolBar(a, tb);
-
+        QToolBar* tb = makeBar(o, l, !locked);   // placeBars puts it in its area, below
         fillToolbar(tb, o.value("items").toArray(), l, id);
         // a bar of nothing but automatic drive buttons hides while it has none (no network drives)
         bool onlyDrives = !o.value("items").toArray().isEmpty();
@@ -1323,6 +1380,7 @@ void build(Window* l)
             setToolbarVisible(id, on);
         });
     }
+    placeBars(l, cfg);
     l->setPathBars(pathBars);
     // keys without a button (Customize Toolbars > Shortcuts): actions of the window's own; when a button
     // has the same key, the button wins (it was claimed first)
@@ -1354,12 +1412,33 @@ static QIcon driveIcon(const VolumeInfo& v)
     }
 }
 
-/// (Re)fills a drive bar with one button per drive from MountWatcher; does nothing when the drives are unchanged.
+/// The longest label of a drive button (Preferences > Toolbars, DisplayConfig::driveLabelChars; 0: no limit).
+static int s_driveLabelChars = 16;
+
+/// Sets the longest label of a drive button; the drive bars of every window follow. Used by
+/// DisplayConfig::applyGlobal.
+void setDriveLabelChars(int chars)
+{
+    if (chars == s_driveLabelChars) return;
+    s_driveLabelChars = chars;
+    for (Window* w : Window::all()) w->refillDrives();
+}
+
+/// `label` cut to `chars` characters, the last one an ellipsis, when it is longer (chars 0: never cut).
+/// Example: driveLabel("linux-headers-6.18", 8) == "linux-h…"
+QString driveLabel(const QString& label, int chars)
+{
+    if (chars <= 0 || label.size() <= chars) return label;
+    return label.left(chars - 1) + QChar(0x2026);
+}
+
+/// (Re)fills a drive bar with one button per drive from MountWatcher; does nothing when the drives and the
+/// longest label are unchanged. A cut label is whole in the tool tip.
 void fillDrives(QToolBar* tb, Window* l)
 {
     // The list comes from MountWatcher (scanned off the GUI thread); this only builds actions.
     const QList<VolumeInfo> vols = MountWatcher::instance().volumes();
-    QStringList sig;
+    QStringList sig{QString::number(s_driveLabelChars)};
     for (const VolumeInfo& v : vols) sig << v.rootPath + '|' + v.label + '|' + QString::number(v.kind) + '|' + v.source;
 
     if (tb->property("driveSig").isValid() && tb->property("driveSig").toStringList() == sig)
@@ -1381,10 +1460,12 @@ void fillDrives(QToolBar* tb, Window* l)
             if ((v.kind == VolumeInfo::Network) != network) continue;
             if (v.kind == VolumeInfo::Removable && !removable) continue;
             const QString root = v.rootPath;
-            auto* act = new QAction(driveIcon(v), v.label, tb);
+            const QString shown = driveLabel(v.label, s_driveLabelChars);
+            auto* act = new QAction(driveIcon(v), shown, tb);
             const QString where = QDir::toNativeSeparators(root);
-            act->setToolTip(v.source.isEmpty() ? where
-                            : QCoreApplication::translate("ToolbarBuilder", "%1  (network drive: %2)").arg(where, v.source));
+            const QString tip = v.source.isEmpty() ? where
+                              : QCoreApplication::translate("ToolbarBuilder", "%1  (network drive: %2)").arg(where, v.source);
+            act->setToolTip(shown == v.label ? tip : v.label + QLatin1Char('\n') + tip);
             act->setProperty("isDrive", true);
             act->setProperty("driveRoot", root);
             act->setProperty("driveKind", int(v.kind));

@@ -101,6 +101,7 @@ static void runJob(Job* job, Job::Conflict answer = Job::Skip)
 
 int main(int argc, char** argv)
 {
+    hideOffscreenNotes();   // the offscreen platform's notes (TestResult.h)
     qputenv("QT_QPA_PLATFORM", "offscreen");
     qunsetenv("SSH_AUTH_SOCK");   // only the test keys count
     QApplication app(argc, argv);

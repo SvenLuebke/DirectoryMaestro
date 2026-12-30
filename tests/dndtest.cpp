@@ -128,6 +128,7 @@ static double cpuSeconds()
 
 int main(int argc, char** argv)
 {
+    hideOffscreenNotes();   // the offscreen platform's notes (TestResult.h)
     std::setvbuf(stdout, nullptr, _IONBF, 0);   // failure lines survive a crash or a hang
     QTemporaryDir tmp;
     qputenv("QT_QPA_PLATFORM", "offscreen");

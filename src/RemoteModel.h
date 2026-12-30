@@ -23,6 +23,7 @@ public:
     void reload() { if (!m_url.isEmpty()) load(m_url); }
     QString url() const { return m_url; }   // with the resolved folder once loaded
     bool isLoading() const { return m_loading; }
+    bool changed() const { return m_changed; }   // the last load or setShowHidden changed rows
     QString error() const { return m_error; }
     void setShowHidden(bool on);
 
@@ -51,12 +52,14 @@ signals:
 
 private:
     void applyRows();
+    static QString keyOf(const Remote::Entry& e) { return e.path.isEmpty() ? e.name : e.path; }
 
     QString m_url;
     QList<Remote::Entry> m_all;     // as listed
     QList<Remote::Entry> m_rows;    // shown (hidden files filtered)
     bool m_showHidden = false;
     bool m_loading = false;
+    bool m_changed = false;
     QString m_error;
     int m_generation = 0;
     QIcon m_dirIcon, m_fileIcon, m_linkDirIcon;

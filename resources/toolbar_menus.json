@@ -104,6 +104,9 @@
           "shortcut": "Ctrl+F"
         },
         {
+          "command": "file.compareFolders"
+        },
+        {
           "type": "separator"
         },
         {
@@ -182,6 +185,9 @@
         },
         {
           "command": "settings.resetAll"
+        },
+        {
+          "command": "settings.restoreBackup"
         }
       ]
     },

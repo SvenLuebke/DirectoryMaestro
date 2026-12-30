@@ -95,6 +95,7 @@ public:
     virtual ~File() = default;
     virtual qint64 read(char* buf, qint64 max) = 0;          ///< 0 = end, -1 = error
     virtual qint64 write(const char* buf, qint64 n) = 0;
+    virtual bool seek(qint64 pos) = 0;                       ///< the next read or write starts at pos
     virtual bool close() = 0;
 };
 
@@ -129,7 +130,8 @@ public:
     bool symlink(const QString& target, const QString& linkPath, QString* err = nullptr);
     std::unique_ptr<File> openFile(const QString& path, bool write, QString* err = nullptr, uint mode = 0644);
     bool freeSpace(const QString& path, qint64* freeBytes, qint64* totalBytes);
-    bool download(const QString& path, const QString& localFile, qint64 maxBytes = -1, QString* err = nullptr);
+    bool download(const QString& path, const QString& localFile, qint64 maxBytes = -1, QString* err = nullptr,
+                  bool fromEnd = false);
     bool isAlive();
     QString lastError() const;
 

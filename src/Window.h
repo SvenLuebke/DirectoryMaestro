@@ -18,6 +18,7 @@ class StatusBarWidget;
 class QAction;
 class QDockWidget;
 class FindPanel;
+class ComparePanel;
 class QLabel;
 class QMenu;
 class QMimeData;
@@ -78,7 +79,7 @@ public:
     PreviewPane* preview() const { return m_preview; }
     QDockWidget* previewDock() const { return m_previewDock; }
     void setPreviewVisible(bool on);
-    void updatePreview();
+    void updatePreview(bool again = false);
     void reloadToolbars();
     Q_INVOKABLE void showMessage(const QString& text, int ms = 4000);
     void showJobs();
@@ -86,6 +87,9 @@ public:
     FindPanel* findPanel() const { return m_find; }
     QDockWidget* findDock() const { return m_findDock; }
     FindPanel* showFind();
+    QDockWidget* compareDock() const { return m_compareDock; }
+    ComparePanel* comparePanel() const { return m_compare; }
+    ComparePanel* showCompare(const QString& left, const QString& right);
     void syncFindFolder(bool force = false);
     FilePane* showResults(const QString& url);
     void openToolbarEditor();
@@ -97,6 +101,7 @@ public:
     static void applyDisplayToAll(const DisplayConfig& cfg);
     static QList<Window*> all() { return s_all; }
     static Window* sourceWindow() { return s_mru.value(0, nullptr); }   // the SOURCE window (activated last)
+    static QList<Window*> recentFirst() { return s_mru; }   // all windows, the one activated last first
     QString expandTitle(const QString& pattern) const;
     static QString titleTemplate();
     static QString statusTemplate();
@@ -113,11 +118,16 @@ public:
     void registerAction(QAction* a);
     void claimShortcut(QAction* a, const QString& sequence);
     void registerConfigToolbar(QToolBar* tb) { m_configBars << tb; }
+    QList<QToolBar*> configBars() const;
+    // the configured places (ToolbarBuilder::barPlacement) the bars were put in last: saved with the window state
+    QString barPlacement() const { return m_barPlacement; }
+    void setBarPlacement(const QString& key) { m_barPlacement = key; }
     void applyToolbarLock();
-    bool restoreWindowState(const QByteArray& state);
+    bool restoreWindowState(const QByteArray& state, const QString& placedBy);
     void updateWindowTitle();
     void updateAdminNote();
     void registerDriveBar(QToolBar* tb) { m_driveBars << tb; }
+    void refillDrives();
 
 protected:
     bool event(QEvent* e) override;
@@ -162,6 +172,8 @@ private:
     QDockWidget* m_jobsDock;
     QDockWidget* m_findDock;
     FindPanel* m_find;
+    ComparePanel* m_compare;
+    QDockWidget* m_compareDock;
     QString m_findSynced;   ///< the SOURCE folder last put into the find panel
     QDockWidget* m_previewDock;
     PreviewPane* m_preview;
@@ -182,6 +194,7 @@ private:
     Side m_side[2];
 
     QList<QPointer<QToolBar>> m_configBars;
+    QString m_barPlacement;
     QList<QPointer<QToolBar>> m_driveBars;
     class QLabel* m_adminLabel = nullptr;
     class QToolButton* m_adminEnd = nullptr;

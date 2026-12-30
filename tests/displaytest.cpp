@@ -15,6 +15,11 @@
 #include "../src/SingleWindow.h"
 #include "../src/FindPanel.h"
 #include "../src/FindResults.h"
+#include "../src/Instance.h"
+#include "../src/Archive.h"
+#include "../src/ComparePanel.h"
+#include "../src/FolderCompare.h"
+#include "../src/FolderWalk.h"
 #include "../src/ButtonStyle.h"
 #include "../src/CommandRegistry.h"
 #include "../src/ContextMenu.h"
@@ -31,6 +36,8 @@
 #include "../src/SftpUi.h"
 #include "../src/InternalCommands.h"
 #include "../src/ToolDialogs.h"
+#include <QRandomGenerator>
+#include "../src/ZipReader.h"
 #include <QImage>
 #include <QTableWidget>
 #include "../src/Job.h"
@@ -91,6 +98,7 @@
 #include <QListWidget>
 #include <QSettings>
 #include <QSpinBox>
+#include <QFrame>
 #include <QPainter>
 #include <QtMath>
 #include <QStandardPaths>
@@ -103,6 +111,7 @@
 #include <QToolBar>
 #include <QTemporaryDir>
 #include <QSignalSpy>
+#include <thread>
 #include <QTest>
 #include <QDialog>
 #include <QTimer>
@@ -246,6 +255,7 @@ static QStringList visibleColumns(QTreeView* v)
 
 int main(int argc, char** argv)
 {
+    hideOffscreenNotes();   // the offscreen platform's notes (TestResult.h)
     std::setvbuf(stdout, nullptr, _IONBF, 0);   // FAIL lines must not be lost if a test crashes
     QTemporaryDir tmp;
     qputenv("QT_QPA_PLATFORM", "offscreen");
@@ -545,10 +555,10 @@ int main(int argc, char** argv)
         ancient["configVersion"] = 17;
         CHECK(ToolbarBuilder::saveConfigTo(dir, ancient));
         const QJsonObject reset = ToolbarBuilder::loadConfig();
-        CHECK(reset["configVersion"].toInt() == 49 && reset["toolbars"] == ToolbarBuilder::defaultConfig()["toolbars"]);
+        CHECK(reset["configVersion"].toInt() == 51 && reset["toolbars"] == ToolbarBuilder::defaultConfig()["toolbars"]);
         CHECK(QFile::exists(dir + "/setup.json.v17.bak") && QFile::exists(dir + "/toolbar_buttons.json.v17.bak"));
         CHECK(readObj(dir + "/toolbar_buttons.json.v17.bak")["title"] == "My Buttons");
-        CHECK(readObj(dir + "/setup.json")["configVersion"].toInt() == 49);   // saved: only once
+        CHECK(readObj(dir + "/setup.json")["configVersion"].toInt() == 51);   // saved: only once
         CHECK(ToolbarBuilder::saveConfigTo(dir, m));
         CHECK(ToolbarBuilder::loadConfig()["toolbars"] == m["toolbars"]);
         CHECK(readObj(dir + "/toolbar_buttons.json")["title"] == "My Buttons");
@@ -1100,6 +1110,40 @@ int main(int argc, char** argv)
             CHECK(!DisplayConfig::fromJson(c.toJson()).filterCloseOnAction && DisplayConfig::defaults().filterCloseOnAction);
             c.filterCloseOnAction = true;
             pane.applyDisplay(c);
+
+            // pinned, the filter stays when a folder is opened; closing the bar takes the pin away
+            pane.openFilterBar("doc");
+            pane.setFilterPinned(true);
+            CHECK(pane.filterPinned());
+            QTest::keyClick(QApplication::focusWidget(), Qt::Key_Return);
+            v->setCurrentIndex(rowByName(v, v->rootIndex(), "docs"));
+            QTest::keyClick(v, Qt::Key_Return);
+            CHECK(waitFor([&] { return pane.path() == QDir::cleanPath(home + "/docs"); }));
+            CHECK(pane.filterBarVisible() && pane.filterText() == "doc" && pane.filterPinned());
+            QTest::keyClick(v, Qt::Key_Escape);
+            CHECK(!pane.filterBarVisible() && !pane.filterPinned());
+            pane.openFilterBar();
+            CHECK(!pane.filterPinned());
+            QTest::keyClick(QApplication::focusWidget(), Qt::Key_Escape);
+            pane.goTo(home);
+            CHECK(waitFor([&] { return pane.path() == home && v->model()->rowCount(v->rootIndex()) == 5; }));
+        }
+
+        // the drop-down shows the filters remembered while the bar is open (it fills itself when it opens)
+        {
+            pane.openFilterBar("cover");
+            CHECK(combo->findText("cover") < 0);
+            QTest::keyClick(QApplication::focusWidget(), Qt::Key_Return);   // remembered
+            combo->showPopup();
+            CHECK(combo->count() >= 1 && combo->itemText(0) == "cover" && pane.filterText() == "cover");
+            combo->hidePopup();
+            QTest::keyClick(v, Qt::Key_Escape);
+            // the history: newest first, no doubles or empty texts, at most 20
+            QStringList many{"a", " ", "b", "a"};
+            for (int i = 0; i < 30; ++i) many << QString("x%1").arg(i);
+            FilePane::setFilterHistory(many);
+            const QStringList h = FilePane::filterHistory();
+            CHECK(h.size() == 20 && h.at(0) == "a" && h.at(1) == "b" && h.count("a") == 1 && !h.contains(" "));
         }
 
         // configurable key ("" = off)
@@ -1111,6 +1155,51 @@ int main(int argc, char** argv)
         QTest::keyClicks(v, "#");
         CHECK(pane.filterBarVisible());
         CHECK(DisplayConfig::fromJson(c.toJson()).filterKey == "#");
+    }
+
+    // back in a folder above (Up, Back, the path bar): the subfolder left is selected; switched off, it is not
+    {
+        FilePane pane(R + "/f");
+        pane.resize(700, 400);
+        pane.show();
+        FileView* v = pane.view();
+        auto selectedName = [&] {
+            const QModelIndexList rows = v->selectionModel()->selectedRows();
+            return rows.size() == 1 && v->currentIndex().row() == rows.first().row() ? rows.first().data().toString() : QString();
+        };
+        const QString f = QDir::cleanPath(R + "/f");
+        CHECK(waitFor([&] { return v->model()->rowCount(v->rootIndex()) == 5; }));
+        pane.goTo(f + "/docs");
+        CHECK(waitFor([&] { return pane.path() == f + "/docs"; }));
+        pane.goUp();
+        CHECK(waitFor([&] { return pane.path() == f && selectedName() == "docs"; }));
+        pane.goTo(f + "/build");
+        pane.goBack();
+        CHECK(waitFor([&] { return pane.path() == f && selectedName() == "build"; }));
+        // opened with Enter, back with Backspace
+        v->setFocus();
+        v->setCurrentIndex(rowByName(v, v->rootIndex(), "docs"));
+        QTest::keyClick(v, Qt::Key_Return);
+        CHECK(waitFor([&] { return pane.path() == f + "/docs" && v->model()->rowCount(v->rootIndex()) == 2; }));
+        v->setCurrentIndex(rowByName(v, v->rootIndex(), "manual.txt"));
+        QTest::keyClick(v, Qt::Key_Backspace);
+        CHECK(waitFor([&] { return pane.path() == f && selectedName() == "docs"; }));
+        settle();
+        CHECK(selectedName() == "docs");
+        pane.goTo(f + "/docs");
+        pane.goTo(QDir::cleanPath(R));   // two levels up by the path bar: the folder on the way
+        CHECK(waitFor([&] { return pane.path() == QDir::cleanPath(R) && selectedName() == "f"; }));
+        DisplayConfig c = DisplayConfig::defaults();
+        CHECK(c.selectFolderLeft && !DisplayConfig::fromJson(QJsonObject{{"selectFolderLeft", false}}).selectFolderLeft);
+        c.selectFolderLeft = false;
+        pane.applyDisplay(c);
+        CHECK(!pane.display().selectFolderLeft);
+        pane.goTo(f + "/docs");
+        CHECK(waitFor([&] { return pane.path() == f + "/docs"; }));
+        pane.goUp();
+        CHECK(waitFor([&] { return pane.path() == f && v->model()->rowCount(v->rootIndex()) == 5; }));
+        settle();
+        CHECK(selectedName() != "docs");
     }
 
     // ------------------------------------------------------------ 4b4. right-click context menu (our own; Windows uses Explorer's)
@@ -1839,7 +1928,7 @@ int main(int argc, char** argv)
     {
         QFile::remove(ToolbarBuilder::userConfigPath());
         Window* l = Window::openNew(R + "/sbar");
-        l->resize(900, 600);
+        l->resize(900, 1400);   // the navigation bar sits below the drive bars: room for all its buttons, also with many mounts
         settle(200);
         // the menu is deleted after it was "shown": keep what the checks need
         QPointer<QMenu> last;
@@ -1869,7 +1958,7 @@ int main(int argc, char** argv)
         const QString refreshPath = refresh ? refresh->property("cfgPath").toString() : QString();
         CHECK(BarMenu::itemType("navigation", refreshPath) == "");
         QWidget* refreshBtn = buttons->widgetForAction(refresh);
-        CHECK(refreshBtn);
+        CHECK(waitFor([&] { return refreshBtn && refreshBtn->isVisible(); }));   // not in the bar's overflow menu
 
         // plain right-click on a button, the tab row and the file list's free space: no menu
         rightClick(refreshBtn, QPoint(5, 5), false);
@@ -1915,7 +2004,12 @@ int main(int argc, char** argv)
 
         // add a separator after it, then delete it again through the menu
         const int before = buttons->actions().size();
-        const QJsonArray itemsBefore = ToolbarBuilder::loadConfig()["toolbars"].toArray().at(6).toObject()["items"].toArray();
+        const auto navItems = [] {   // the navigation bar's items as saved (found by its id, not its place in the list)
+            for (const QJsonValue& b : ToolbarBuilder::loadConfig()["toolbars"].toArray())
+                if (b.toObject().value("id") == "navigation") return b.toObject()["items"].toArray();
+            return QJsonArray();
+        };
+        const QJsonArray itemsBefore = navItems();
         last->findChild<QAction*>("barAddSeparator")->trigger();
         settle(100);
         buttons = l->findChild<QToolBar*>("navigation");   // rebuilt
@@ -1926,7 +2020,7 @@ int main(int argc, char** argv)
         del->findChild<QAction*>("barDelete")->trigger();
         delete del;
         settle(100);
-        CHECK(ToolbarBuilder::loadConfig()["toolbars"].toArray().at(6).toObject()["items"].toArray() == itemsBefore);
+        CHECK(navItems() == itemsBefore);
         CHECK(BarMenu::itemType("navigation", "999").isNull() && !BarMenu::removeItem("navigation", "999"));
         // Add > Spacer after the button; Add at the end of the bar (free space)
         {
@@ -1941,7 +2035,7 @@ int main(int argc, char** argv)
             CHECK(BarMenu::removeItem("navigation", at));
             CHECK(BarMenu::appendItem("no such bar", QJsonObject{{"type", "separator"}}).isEmpty());
             settle(100);
-            CHECK(ToolbarBuilder::loadConfig()["toolbars"].toArray().at(6).toObject()["items"].toArray() == itemsBefore);
+            CHECK(navItems() == itemsBefore);
             // inside a drop-down menu there is no spacer
             QMenu* inMenu = BarMenu::editMenu(l, "menus", "0/0", l);
             CHECK(inMenu->findChild<QAction*>("barAddSeparator") && !inMenu->findChild<QAction*>("barAddSpacer")
@@ -1962,12 +2056,12 @@ int main(int argc, char** argv)
             CHECK(d && d->isVisible() && d->path() == sepPath && BarMenu::itemType("navigation", sepPath) == "");
             if (d) d->reject();
             settle(100);
-            CHECK(ToolbarBuilder::loadConfig()["toolbars"].toArray().at(6).toObject()["items"].toArray() == itemsBefore);
+            CHECK(navItems() == itemsBefore);
             d = addAndEdit("barAddMenu");
             CHECK(d && d->isVisible() && d->path() == sepPath + "/0" && BarMenu::itemType("navigation", sepPath) == "menu");
             if (d) d->reject();
             settle(100);
-            CHECK(ToolbarBuilder::loadConfig()["toolbars"].toArray().at(6).toObject()["items"].toArray() == itemsBefore);
+            CHECK(navItems() == itemsBefore);
         }
         {
             ButtonEditDialog* d = addAndEdit("barAddClickButton");
@@ -2000,7 +2094,48 @@ int main(int argc, char** argv)
             CHECK(BarMenu::itemType("navigation", afterBox) == "separator" && BarMenu::itemType("navigation", sepPath + "/1").isNull());
             CHECK(BarMenu::removeItem("navigation", afterBox) && BarMenu::removeItem("navigation", sepPath));
             settle(100);
-            CHECK(ToolbarBuilder::loadConfig()["toolbars"].toArray().at(6).toObject()["items"].toArray() == itemsBefore);
+            CHECK(navItems() == itemsBefore);
+        }
+
+        // "area" and "break" changed in the configuration win over the window's saved state (it held the old rows)
+        {
+            const QJsonObject saved = ToolbarBuilder::loadConfig();
+            const auto setPlace = [](const QString& id, const QString& area, bool brk) {
+                QJsonObject cfg = ToolbarBuilder::loadConfig();
+                QJsonArray bars = cfg["toolbars"].toArray();
+                for (int i = 0; i < bars.size(); ++i) {
+                    QJsonObject b = bars[i].toObject();
+                    if (b.value("id") != id) continue;
+                    b["area"] = area;
+                    if (brk) b["break"] = true; else b.remove("break");
+                    bars[i] = b;
+                }
+                cfg["toolbars"] = bars;
+                CHECK(ToolbarBuilder::saveUserConfig(cfg));
+            };
+            setPlace("fileops", "top", true);   // shipped in the row of the button bar
+            l->reloadToolbars();
+            settle(100);
+            QToolBar* ops = l->findChild<QToolBar*>("fileops");
+            QToolBar* btns = l->findChild<QToolBar*>("buttons");
+            CHECK(ops && btns && l->toolBarBreak(ops) && ops->y() > btns->y());   // a row of its own
+            setPlace("fileops", "bottom", false);
+            l->reloadToolbars();
+            settle(100);
+            ops = l->findChild<QToolBar*>("fileops");
+            CHECK(ops && l->toolBarArea(ops) == Qt::BottomToolBarArea);
+            const QByteArray state = l->saveState();   // a state saved under this placement keeps a dragged bar
+            l->addToolBar(Qt::RightToolBarArea, ops);
+            CHECK(l->restoreWindowState(state, l->barPlacement()) && l->toolBarArea(ops) == Qt::BottomToolBarArea);
+            l->addToolBar(Qt::RightToolBarArea, ops);
+            CHECK(l->restoreWindowState(l->saveState(), l->barPlacement()) && l->toolBarArea(ops) == Qt::RightToolBarArea);
+            CHECK(l->restoreWindowState(l->saveState(), "fileops:top") && l->toolBarArea(ops) == Qt::BottomToolBarArea);
+            CHECK(l->restoreWindowState(state, QString()) && l->toolBarArea(ops) == Qt::BottomToolBarArea);   // older state: as saved
+            CHECK(ToolbarBuilder::saveUserConfig(saved));
+            l->reloadToolbars();
+            settle(100);
+            ops = l->findChild<QToolBar*>("fileops");
+            CHECK(ops && l->toolBarArea(ops) == Qt::TopToolBarArea && !l->toolBarBreak(ops));
         }
 
         // entries of a drop-down menu: Alt+right-click closes the menu and shows the edit menu
@@ -4193,7 +4328,7 @@ int main(int argc, char** argv)
         QStringList entries;
         InternalCommands::setMenuHook([&](QMenu* m) { entries.clear(); for (QAction* a : m->actions()) if (!a->isSeparator()) entries << a->text(); });
         l->runCommand("Recent", {});
-        CHECK(entries.contains(FilePane::displayPath(O + "/sub")));
+        CHECK(entries.contains(Vfs::shownPath(O + "/sub")));
         PathAliases::set({{"work", O}});
         l->runCommand("Favorites", {});
         CHECK(entries.size() == 3 && entries.first().startsWith("work"));
@@ -4321,7 +4456,7 @@ int main(int argc, char** argv)
             {   // a window state saved with Qt's corners (before they were set) holds them: they are set again
                 l->setCorner(Qt::BottomLeftCorner, Qt::BottomDockWidgetArea);
                 l->setCorner(Qt::BottomRightCorner, Qt::BottomDockWidgetArea);
-                CHECK(l->restoreWindowState(l->saveState()));
+                CHECK(l->restoreWindowState(l->saveState(), l->barPlacement()));
                 CHECK(l->corner(Qt::BottomLeftCorner) == Qt::LeftDockWidgetArea && l->corner(Qt::BottomRightCorner) == Qt::RightDockWidgetArea);
             }
             // Ctrl+F again takes the window's folder each time, unless Keep is on
@@ -4644,6 +4779,71 @@ int main(int argc, char** argv)
         FindResults::setKept(keptBefore);
     }
 
+    // A list of server, archive or find-result rows read again is changed in place (RemoteModel::applyRows): the
+    // selection, the focused item and the scroll position stay; readAgain only when something changed. The
+    // same path the timer of Preferences > File Displays > Servers takes (no server here: find results).
+    {
+        const QString F = R + "/again";
+        QDir().mkpath(F);
+        touch(F + "/a.txt", 1);
+        touch(F + "/b.txt", 2);
+        touch(F + "/c.txt", 3);
+        const QString u = FindResults::create("again", F);
+        FindResults::append(u, {FindResults::entryFor(F + "/a.txt"), FindResults::entryFor(F + "/b.txt"),
+                                FindResults::entryFor(F + "/c.txt")});
+        FindResults::setFinished(u, true);
+        FilePane pane(F);
+        pane.resize(600, 300);
+        pane.show();
+        QSignalSpy loaded(&pane, &FilePane::remoteLoaded);
+        QSignalSpy again(&pane, &FilePane::readAgain);
+        pane.goTo(u);
+        CHECK(loaded.wait(10000) && again.size() == 1);   // a folder opened: always news
+        const QAbstractItemModel* m = pane.view()->model();
+        auto rowOf = [&](const QString& name) {
+            for (int r = 0; r < m->rowCount(pane.view()->rootIndex()); ++r)
+                if (m->index(r, 0, pane.view()->rootIndex()).data().toString() == name) return m->index(r, 0, pane.view()->rootIndex());
+            return QModelIndex();
+        };
+        CHECK(rowOf("a.txt").isValid() && rowOf("b.txt").isValid() && rowOf("c.txt").isValid());
+        pane.selectPath(F + "/a.txt");
+        pane.view()->selectionModel()->setCurrentIndex(rowOf("c.txt"), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        CHECK(pane.selectedPaths().size() == 2 && pane.currentItemPath() == F + "/c.txt");
+        pane.refresh();                                    // nothing changed
+        CHECK(loaded.wait(10000) && again.size() == 1);
+        CHECK(pane.selectedPaths().size() == 2 && pane.currentItemPath() == F + "/c.txt");
+        touch(F + "/a.txt", 100);                          // changed
+        QFile::remove(F + "/b.txt");                       // gone
+        touch(F + "/d.txt", 4);                            // new (a search still adding)
+        FindResults::append(u, {FindResults::entryFor(F + "/d.txt")});
+        pane.refresh();
+        CHECK(loaded.wait(10000) && again.size() == 2);
+        CHECK(!rowOf("b.txt").isValid() && rowOf("d.txt").isValid());
+        CHECK(waitFor([&] { return pane.stats().totBytes == 100 + 3 + 4; }));   // a.txt's new size
+        QStringList sel = pane.selectedPaths();
+        sel.sort();
+        CHECK(sel == QStringList({F + "/a.txt", F + "/c.txt"}) && pane.currentItemPath() == F + "/c.txt");
+        // the setting: read and written, and the panes take it
+        DisplayConfig dc = DisplayConfig::load();
+        CHECK(dc.serverRefreshSeconds == 0 && DisplayConfig::defaults().serverRefreshSeconds == 0);
+        {
+            PreferencesDialog dlg;
+            dlg.showPage("servers");
+            auto* every = dlg.findChild<QSpinBox*>("serverRefresh");
+            CHECK(every && every->value() == 0);
+            every->setValue(15);
+            dlg.apply();
+        }
+        dc = DisplayConfig::load();
+        CHECK(dc.serverRefreshSeconds == 15 && DisplayConfig::fromJson(dc.toJson()) == dc);
+        pane.applyDefaults(dc);
+        CHECK(pane.display().serverRefreshSeconds == 15);
+        dc.serverRefreshSeconds = 0;
+        CHECK(DisplayConfig::save(dc));
+        pane.applyDefaults(dc);
+        CHECK(pane.display().serverRefreshSeconds == 0);
+    }
+
     // ------------------------------------------------------------ path field: gray proposals, Tab, aliases
     {
         const QString P = R + "/pe";
@@ -4681,6 +4881,27 @@ int main(int argc, char** argv)
             CHECK(defs.contains(PathAliases::Alias{"startup", "shell:Startup"}));
 #endif
         }
+        // environment variables: typed into a path field, in alias targets and in commands (expandTarget)
+        qputenv("MAESTRO_TEST_DIR", QDir::toNativeSeparators(P).toLocal8Bit());
+#ifdef Q_OS_WIN
+        const QString var = "%MAESTRO_TEST_DIR%", unset = "%MAESTRO_NOT_SET%";
+        CHECK(PathAliases::expandVariables("\\\\server\\c$\\x") == "\\\\server\\c$\\x");   // $ is no variable here
+#else
+        const QString var = "$MAESTRO_TEST_DIR", unset = "$MAESTRO_NOT_SET";
+        CHECK(PathAliases::expandVariables("${MAESTRO_TEST_DIR}/a") == P + "/a");
+#endif
+        CHECK(PathAliases::expandVariables(var + "/Projects") == QDir::toNativeSeparators(P) + "/Projects");
+        CHECK(PathAliases::expandVariables(unset + "/x") == unset + "/x");   // not set: stays as written
+        CHECK(PathAliases::resolve(var + "\\Projects") == P + "/Projects" && PathAliases::resolve(" " + var + " ") == P);
+        CHECK(PathAliases::resolve(unset).isEmpty() && PathAliases::expandTarget(var + "/x") == QDir::toNativeSeparators(P) + "/x");
+        PathAliases::set({{"envwork", var + "/Projects"}});
+        CHECK(PathAliases::resolve("envwork/maestro") == P + "/Projects/maestro");
+        {
+            FilePane pane(R);
+            pane.goTo(var + "/Projects");
+            CHECK(pane.path() == P + "/Projects");
+        }
+        qunsetenv("MAESTRO_TEST_DIR");
         PathAliases::set({{"work", P + "/Projects"}, {"pe", P}, {"hm", "~"}, {"tmp", QDir::tempPath()}});
         CHECK(PathEdit::listFolder(P).size() == 5);
 
@@ -5159,6 +5380,110 @@ int main(int argc, char** argv)
             l->previewDock()->titleBarWidget()->layout()->activate();   // its own width again
             CHECK(waitFor([&] { return title->text() == "hello.cpp"; }));
             l->resize(was);
+        }
+        {   // the folder read again (F5): the file shown is read again too, it may have changed
+            const QString f = V + "/fresh.txt";
+            auto write = [&](const char* text) { QFile o(f); CHECK(o.open(QIODevice::WriteOnly)); o.write(text); };
+            write("first version");
+            p->refresh();
+            p->selectPath(f);
+            CHECK(waitFor([&] { return pv->path() == f && pv->shownText().contains("first version"); }));
+            write("second version");
+            settle();
+            CHECK(pv->shownText().contains("first version"));
+            p->refresh();
+            CHECK(waitFor([&] { return pv->shownText().contains("second version"); }));
+            CHECK(p->currentItemPath() == f);
+            QFile::remove(f);
+            p->selectPath(V + "/hello.cpp");
+            CHECK(waitFor([&] { return pv->path() == V + "/hello.cpp" && pv->shownText().contains("int main"); }));
+        }
+        {   // long texts: their start or their end (the End button; *.log at the end by itself); how much is read
+            CHECK(DisplayConfig::splitPatterns("*.log; *.out,a?.txt") == QStringList({"*.log", "*.out", "a?.txt"}));
+            CHECK(DisplayConfig::matchesPatterns({"*.LOG"}, "app.log") && !DisplayConfig::matchesPatterns({"*.log"}, "app.txt"));
+            CHECK(DisplayConfig::defaults().previewTextKB == 512 && DisplayConfig::defaults().previewEndPatterns == QStringList{"*.log"});
+            auto lines = [](int from, int to) {
+                QByteArray b;
+                for (int i = from; i <= to; ++i) b += "line " + QByteArray::number(i) + " of a long text\n";
+                return b;
+            };
+            const QString log = V + "/long.log", txt = V + "/long.txt";
+            for (const QString& f : {log, txt}) { QFile o(f); CHECK(o.open(QIODevice::WriteOnly)); o.write(lines(1, 2000)); }
+            // load: the last 16 KB from the first whole line, or the first 16 KB
+            PreviewPane::Content e = PreviewPane::load(txt, 16 * 1024, {}, true);
+            CHECK(e.kind == "text" && e.fromEnd && e.truncated && e.text.startsWith("line ") && e.text.endsWith("line 2000 of a long text\n"));
+            CHECK(e.text.size() <= 16 * 1024 && !e.text.contains("line 1 of"));
+            PreviewPane::Content s = PreviewPane::load(txt, 16 * 1024);
+            CHECK(!s.fromEnd && s.truncated && s.text.startsWith("line 1 of") && !s.text.contains("line 2000"));
+            CHECK(!PreviewPane::load(txt, 1024 * 1024, {}, true).fromEnd);   // short enough: whole, from the start
+            {   // UTF-16: whole characters, from the first whole line
+                const QString u = V + "/long16.txt";
+                QFile o(u);
+                CHECK(o.open(QIODevice::WriteOnly));
+                o.write("\xFF\xFE");
+                o.write(reinterpret_cast<const char*>(QString::fromLatin1(lines(1, 500)).utf16()), lines(1, 500).size() * 2);
+                o.close();
+                const PreviewPane::Content w = PreviewPane::load(u, 8 * 1024 + 1, {}, true);
+                CHECK(w.fromEnd && w.encoding == "UTF-16LE" && w.text.startsWith("line ") && w.text.endsWith("line 500 of a long text\n"));
+                QFile::remove(u);
+            }
+            // in the window, with 16 KB: a .log starts at its end, a .txt at its start; End switches
+            DisplayConfig small = DisplayConfig::load();
+            const DisplayConfig before = small;
+            small.previewTextKB = 16;
+            CHECK(DisplayConfig::fromJson(small.toJson()).previewTextKB == 16);
+            CHECK(DisplayConfig::save(small));
+            Window::applyDisplayToAll(small);
+            p->refresh();
+            auto* endButton = l->previewDock()->findChild<QToolButton*>("previewFromEnd");   // in the dock's title
+            CHECK(endButton);
+            p->selectPath(log);
+            CHECK(waitFor([&] { return pv->path() == log && pv->shownText().contains("line 2000 of"); }));
+            CHECK(pv->showsEnd() && endButton->isVisible() && endButton->isChecked());
+            auto* text = pv->findChild<QPlainTextEdit*>("previewText");
+            CHECK(text->verticalScrollBar()->value() == text->verticalScrollBar()->maximum());   // at the last line
+            {   // the log grows; read again: the new lines, still at the end
+                QFile o(log);
+                CHECK(o.open(QIODevice::Append));
+                o.write(lines(2001, 2010));
+            }
+            p->refresh();
+            CHECK(waitFor([&] { return pv->shownText().contains("line 2010 of"); }));
+            CHECK(text->verticalScrollBar()->value() == text->verticalScrollBar()->maximum());
+            endButton->click();                                   // its start
+            CHECK(waitFor([&] { return pv->shownText().startsWith("line 1 of"); }) && !pv->showsEnd() && !endButton->isChecked());
+            p->selectPath(txt);
+            CHECK(waitFor([&] { return pv->path() == txt && pv->shownText().startsWith("line 1 of"); }));
+            CHECK(!pv->showsEnd() && endButton->isVisible() && !endButton->isChecked());
+            endButton->click();                                   // a .txt at its end, asked for
+            CHECK(waitFor([&] { return pv->shownText().contains("line 2000 of"); }) && pv->showsEnd());
+            p->selectPath(log);                                   // another file: as its name says again
+            CHECK(waitFor([&] { return pv->path() == log && pv->shownText().contains("line 2010 of"); }) && pv->showsEnd());
+            p->selectPath(V + "/hello.cpp");                      // a short text: no End
+            CHECK(waitFor([&] { return pv->path() == V + "/hello.cpp" && pv->shownText().contains("int main"); }));
+            CHECK(!endButton->isVisible());
+            {
+                PreferencesDialog dlg;
+                dlg.showPage("preview");
+                auto* kb = dlg.findChild<QSpinBox*>("previewTextKB");
+                auto* end = dlg.findChild<QLineEdit*>("previewEndPatterns");
+                CHECK(kb && end && kb->value() == 16 && end->text() == "*.log");
+                kb->setValue(1024);
+                end->setText("*.log, *.out");
+                dlg.apply();
+            }
+            {   // shown comma separated
+                PreferencesDialog dlg;
+                CHECK(dlg.findChild<QLineEdit*>("previewEndPatterns")->text() == "*.log, *.out");
+            }
+            const DisplayConfig now = DisplayConfig::load();
+            CHECK(now.previewTextKB == 1024 && now.previewEndPatterns == QStringList({"*.log", "*.out"}));
+            CHECK(DisplayConfig::fromJson(now.toJson()) == now);
+            CHECK(DisplayConfig::save(before));
+            Window::applyDisplayToAll(before);
+            QFile::remove(log);
+            QFile::remove(txt);
+            p->refresh();
         }
 
         // wrapping and line numbers: off by default, from Preferences > Windows > Preview (DisplayConfig), also
@@ -5943,22 +6268,82 @@ int main(int argc, char** argv)
                     CHECK(!Platform::autostart().on);
                 }
             }
+            // open folders with Directory Maestro: the system's entries (in test mode files in the test folders); what
+            // opened them before comes back when it is turned off
+#ifndef Q_OS_MACOS
+            {
+                CHECK(Platform::folderHandlerSupported() && Platform::setFolderHandler(false) && !Platform::folderHandler().on);
+#  ifdef Q_OS_WIN
+                const QString ini = testConfig + "/folder-handler.ini";
+                const QString winE = "CLSID/{52205fd8-5dfb-447d-801a-d0b52f2e83e1}/shell/opennewwindow/command/";
+                QSettings(ini, QSettings::IniFormat).setValue("Directory/shell/Default", "other");   // an earlier default
+#  else
+                const QString data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+                const QString desktop = data + "/applications/directorymaestro-folders.desktop";
+                const QString service = data + "/dbus-1/services/org.freedesktop.FileManager1.service";
+                const QString mime = testConfig + "/folder-handler-mime.txt";
+                const auto readFile = [](const QString& f) {
+                    QFile in(f);
+                    return in.open(QIODevice::ReadOnly) ? QString::fromUtf8(in.readAll()) : QString();
+                };
+                {
+                    QFile out(mime);
+                    CHECK(out.open(QIODevice::WriteOnly) && out.write("other.desktop") > 0);
+                }
+#  endif
+                CHECK(Platform::setFolderHandler(true));
+                const Platform::FolderHandler h = Platform::folderHandler();
+                CHECK(h.on && Platform::pathsEqual(h.program, Platform::autostartProgram()) && Platform::folderHandlerInstalled());
+#  ifdef Q_OS_WIN
+                {
+                    QSettings k(ini, QSettings::IniFormat);
+                    CHECK(k.value("Directory/shell/Default") == "DirectoryMaestro" && k.value("Drive/shell/Default") == "DirectoryMaestro");
+                    CHECK(k.value("Directory/shell/DirectoryMaestro/command/Default").toString().endsWith("\" \"%1\""));
+                    CHECK(k.value("Directory/shell/DirectoryMaestro/PreviousDefault") == "other" && !k.contains("Drive/shell/DirectoryMaestro/PreviousDefault"));
+                    CHECK(k.contains(winE + "Default") && k.contains(winE + "DelegateExecute") && k.value(winE + "DelegateExecute").toString().isEmpty());
+                }
+#  else
+                CHECK(readFile(desktop).contains("MimeType=inode/directory;") && readFile(desktop).contains("NoDisplay=true")
+                      && readFile(desktop).contains("X-DirectoryMaestro-Previous=other.desktop"));
+                CHECK(readFile(service).contains("Name=org.freedesktop.FileManager1") && readFile(service).contains("--file-manager-service"));
+                CHECK(readFile(mime) == "directorymaestro-folders.desktop");
+#  endif
+                {
+                    PreferencesDialog dlg;
+                    dlg.showPage("tray");
+                    auto* box = dlg.findChild<QCheckBox*>("folderHandler");
+                    CHECK(box && box->isChecked());
+                    if (box) box->setChecked(false);
+                    dlg.apply();
+                }
+                CHECK(!Platform::folderHandler().on && !Platform::folderHandlerInstalled());
+#  ifdef Q_OS_WIN
+                {
+                    QSettings k(ini, QSettings::IniFormat);
+                    CHECK(k.value("Directory/shell/Default") == "other" && !k.contains("Drive/shell/Default"));
+                    CHECK(k.allKeys().filter("DirectoryMaestro").isEmpty() && k.allKeys().filter("CLSID").isEmpty());
+                }
+#  else
+                CHECK(readFile(mime) == "other.desktop" && !QFile::exists(desktop) && !QFile::exists(service));
+#  endif
+            }
+#endif
             DisplayConfig off = DisplayConfig::load();
             off.trayIcon = off.trayKeepRunning = false;
             CHECK(DisplayConfig::save(off));
             off.applyGlobal();
             // after a start in the notification area only, the first window opened from it brings back the session
-            Layouts::saveSession(l);
+            l->markActive();
+            Layouts::saveSession();
             const QString shown = l->source()->path();
             const QList<Window*> had = Window::all();
             Tray::openSessionOnFirstWindow();
             QMenu* tm = Tray::buildMenu(nullptr);
             for (QAction* act : tm->actions()) if (act->objectName() == "trayNewWindow") act->trigger();
             delete tm;
-            Window* opened = nullptr;
-            for (Window* w : Window::all()) if (!had.contains(w)) opened = w;
-            CHECK(opened && opened->source() && opened->source()->path() == shown);
-            if (opened) opened->close();
+            Window* opened = Window::sourceWindow();   // the session's SOURCE window: l's copy
+            CHECK(opened && !had.contains(opened) && opened->source() && opened->source()->path() == shown);
+            for (Window* w : Window::all()) if (!had.contains(w)) w->close();
             settle();
         }
         for (FolderTab* t : l->allTabs()) t->setLocked(false);
@@ -6492,6 +6877,361 @@ int main(int argc, char** argv)
         l->close();
     }
 
+    // ------------------------------------------------------------ one Directory Maestro: a later start hands over
+    // (Instance.cpp; the test's own configuration folder, so never the user's running one). The later start runs
+    // on a worker: it waits for the answer, which needs this thread's event loop.
+    {
+        CHECK(Instance::serverName().startsWith("DirectoryMaestro-"));
+        QStringList gotArgs;
+        QString gotCwd;
+        int calls = 0;
+        Instance::setReceiver([&](const QStringList& args, const QString& cwd) { gotArgs = args; gotCwd = cwd; ++calls; });
+        CHECK(!Instance::handOver({}, true) && Instance::listening());   // the first: takes later starts
+        auto later = [](const QStringList& args, bool forward) {
+            std::atomic<int> result{-1};
+            std::thread t([&] { result = Instance::handOver(args, forward) ? 1 : 0; });
+            waitFor([&] { return result >= 0; }, 15000);
+            t.join();
+            return result.load();
+        };
+        CHECK(later({"some folder", "--dual"}, true) == 1);              // handed over: that start ends
+        CHECK(calls == 1 && gotArgs == QStringList({"some folder", "--dual"}) && gotCwd == QDir::currentPath());
+        CHECK(later({"other"}, false) == 0 && calls == 1);               // a Directory Maestro of its own
+        CHECK(Instance::listening());
+        Instance::setReceiver(nullptr);
+        // the setting: on by default, on the Start and Tray Icon page
+        CHECK(DisplayConfig::defaults().singleInstance && DisplayConfig::load().singleInstance);
+        {
+            PreferencesDialog dlg;
+            dlg.showPage("tray");
+            auto* box = dlg.findChild<QCheckBox*>("singleInstance");
+            CHECK(box && box->isChecked());
+            box->setChecked(false);
+            dlg.apply();
+        }
+        DisplayConfig dc = DisplayConfig::load();
+        CHECK(!dc.singleInstance && DisplayConfig::fromJson(dc.toJson()) == dc);
+        dc.singleInstance = true;
+        CHECK(DisplayConfig::save(dc));
+    }
+
+    // ------------------------------------------------------------ Compare Folders: FolderWalk, FolderCompare, the dialog and
+    // the copy jobs with their own targets (Job::setTargets)
+    {
+        const QString A = R + "/cmp/a", B = R + "/cmp/b";
+        const QDateTime old = QDateTime::currentDateTime().addDays(-2).addMSecs(-QDateTime::currentDateTime().time().msec()),
+                        later = old.addDays(1);
+        auto put = [](const QString& f, const QByteArray& data, const QDateTime& t) {
+            QDir().mkpath(QFileInfo(f).absolutePath());
+            QFile x(f);
+            CHECK(x.open(QIODevice::WriteOnly));
+            x.write(data);
+            x.close();
+            CHECK(x.open(QIODevice::Append) && x.setFileTime(t, QFileDevice::FileModificationTime));
+        };
+        auto read = [](const QString& f) { QFile x(f); return x.open(QIODevice::ReadOnly) ? x.readAll() : QByteArray("-"); };
+        put(A + "/same.txt", "abc", old);           put(B + "/same.txt", "abc", old);
+        put(A + "/leftnew.txt", "new left", later); put(B + "/leftnew.txt", "old", old);
+        put(A + "/rightnew.txt", "old", old);       put(B + "/rightnew.txt", "new right", later);
+        put(A + "/differ.txt", "abc", old);         put(B + "/differ.txt", "abcd", old);
+        put(A + "/onlyLeft.txt", "L", old);
+        put(A + "/onlyLeftDir/x/z.txt", "z", old);
+        put(B + "/onlyRightDir/y.txt", "y", old);
+        put(A + "/kind/k.txt", "k", old);           put(B + "/kind", "file", old);
+        put(A + "/sub/s.txt", "s", old);            put(B + "/sub/s.txt", "s", old);
+        put(A + "/sub/deep/inner.txt", "i", old);
+
+        // the walk: everything below, folders before their contents; not deep: only the first level
+        QStringList walked;
+        CHECK(FolderWalk::walk(A, [&](const FolderWalk::Item& i) { walked << i.rel; }).error.isEmpty());
+        CHECK(walked.contains("sub/deep/inner.txt") && walked.indexOf("sub") < walked.indexOf("sub/deep") && !walked.contains(""));
+        QStringList flat;
+        FolderWalk::walk(A, [&](const FolderWalk::Item& i) { flat << i.rel; }, {}, false);
+        CHECK(flat.size() == 8 && !flat.contains("sub/s.txt"));
+        CHECK(!FolderWalk::walk(A + "/nothing", [](const FolderWalk::Item&) {}).error.isEmpty());
+        CHECK(FolderSize::compute(A).files == 9 && FolderSize::compute(A).dirs == 5);
+
+        // the rows: one per difference, a folder on one side is one row, folders on both sides none
+        FolderCompare::Result res = FolderCompare::compare(A, B, true);
+        CHECK(res.error.isEmpty() && !res.cancelled);
+        QHash<QString, FolderCompare::State> st;
+        for (const FolderCompare::Row& r : std::as_const(res.rows)) st.insert(r.rel, r.state);
+        using S = FolderCompare::State;
+        CHECK(st.size() == 10 && st.value("same.txt") == S::Same && st.value("leftnew.txt") == S::LeftNewer);
+        CHECK(st.value("rightnew.txt") == S::RightNewer && st.value("differ.txt") == S::Differ);
+        CHECK(st.value("onlyLeft.txt") == S::LeftOnly && st.value("onlyLeftDir") == S::LeftOnly && st.value("onlyRightDir") == S::RightOnly);
+        CHECK(st.value("kind") == S::Kinds && st.value("sub/deep") == S::LeftOnly && st.value("sub/s.txt") == S::Same);
+        CHECK(!st.contains("sub") && !st.contains("onlyLeftDir/x/z.txt") && !st.contains("kind/k.txt"));
+        CHECK(FolderCompare::compare(A, B, false).rows.size() == 8);   // nothing inside sub is looked at
+        CHECK(!FolderCompare::compare(A, B + "/nothing", true).error.isEmpty());
+        CHECK(FolderCompare::compare(A, B, true, [] { return true; }).cancelled);
+        {   // names that differ only in case: the same on Windows, two items elsewhere
+            QList<FolderWalk::Item> l{{"Case.TXT", false, false, 1, old}}, r{{"case.txt", false, false, 1, old}};
+            CHECK(FolderCompare::match(l, r, true).size() == 1 && FolderCompare::match(l, r, true).first().state == S::Same);
+            CHECK(FolderCompare::match(l, r, false).size() == 2);
+        }
+        using A_ = FolderCompare::Action;
+        using D = FolderCompare::Direction;
+        CHECK(FolderCompare::defaultAction(S::LeftOnly, D::Both) == A_::ToRight && FolderCompare::defaultAction(S::RightNewer, D::Both) == A_::ToLeft);
+        CHECK(FolderCompare::defaultAction(S::RightNewer, D::ToRight) == A_::None && FolderCompare::defaultAction(S::Differ, D::Both) == A_::None);
+        FolderCompare::Row kindRow;
+        kindRow.state = S::Kinds;
+        kindRow.left.exists = kindRow.right.exists = true;
+        CHECK(!FolderCompare::allows(kindRow, A_::ToRight, true, true) && FolderCompare::allows(kindRow, A_::None, true, true));
+        touch(R + "/cmp/x.zip");
+        CHECK(FolderCompare::writable(A) && !FolderCompare::writable(R + "/cmp/x.zip") && !FolderCompare::writable(R + "/cmp/x.zip/inner"));
+        CHECK(QCoreApplication::translate("Commands", "Compare Folders...") != QString());
+
+        // the panel, from the command (in the dock with Find): both ways by default; the choice changes what is copied
+        Undo::setTrashOverwritten(false);   // nothing goes to the system's trash
+        Window* l = Window::openNew(A);
+        CHECK(waitFor([&] { return l->isVisible(); }));
+        const bool treeBefore = l->source()->isRecursive();
+        l->runCommand("file.compareFolders", {{"left", A}, {"right", B}});
+        auto* dlg = l->findChild<ComparePanel*>("comparePanel");
+        CHECK(dlg && l->compareDock()->isVisible() && dlg->left() == A && dlg->right() == B);
+        CHECK(waitFor([&] { return !dlg->isComparing(); }, 15000));
+        FilePane* p = l->source();
+        auto rowIn = [](FilePane* pane, const QString& name) {   // the item's row in a file list (none: not listed)
+            const QAbstractItemModel* model = pane->view()->model();
+            const QModelIndex root = pane->view()->rootIndex();
+            for (int r = 0; r < model->rowCount(root); ++r)
+                if (model->index(r, 0, root).data().toString() == name) return model->index(r, 0, root);
+            return QModelIndex();
+        };
+        auto rowOf = [&](const QString& name) { return rowIn(p, name); };
+        auto select = [&](const QStringList& names) {   // these items selected in the file list
+            p->view()->clearSelection();
+            for (const QString& n : names)
+                if (const QModelIndex i = rowOf(n); i.isValid())
+                    p->view()->selectionModel()->select(i, QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        };
+        using F = FolderCompare::Show;
+        CHECK(dlg->shown() == (F::ShowDifferent | F::ShowToRight | F::ShowToLeft));   // the same ones not listed
+        CHECK(waitFor([&] { return rowOf("onlyLeft.txt").isValid(); }) && !rowOf("same.txt").isValid());
+        dlg->setShown(F::ShowToRight);   // only what goes to the right (and folders with differences inside)
+        CHECK(rowOf("onlyLeft.txt").isValid() && rowOf("leftnew.txt").isValid() && !rowOf("rightnew.txt").isValid());
+        CHECK(!rowOf("differ.txt").isValid() && rowOf("sub").isValid());
+        dlg->setShown(F::ShowSame);
+        CHECK(rowOf("same.txt").isValid() && !rowOf("onlyLeft.txt").isValid() && !rowOf("sub").isValid());
+        dlg->setShown(F::ShowDifferent);   // the name on both sides and the files differ (copied or not)
+        CHECK(rowOf("leftnew.txt").isValid() && rowOf("differ.txt").isValid() && rowOf("kind").isValid());
+        CHECK(!rowOf("onlyLeft.txt").isValid() && !rowOf("same.txt").isValid());   // on one side and copied: not "Different"
+        dlg->setShown(F::ShowAll);
+        CHECK(rowOf("same.txt").isValid() && rowOf("differ.txt").isValid() && rowOf("kind").isValid());
+        {   // the file list shows it too: the Copy box first, the state after the name; a tree (subfolders compared);
+            // while the panel is open, never saved
+            QHeaderView* h = p->view()->header();
+            CHECK(waitFor([&] { return !h->isSectionHidden(DisplayConfig::Compare); }));
+            CHECK(p->compareColumnShown() && h->visualIndex(DisplayConfig::CompareAction) == 0
+                  && h->visualIndex(DisplayConfig::Compare) == h->visualIndex(DisplayConfig::Name) + 1);
+            bool saved = false;
+            for (const DisplayConfig::ColumnSpec& cs : p->display().columns) saved = saved || cs.id.startsWith("compare");
+            CHECK(!saved);
+            CHECK(p->isRecursive() && p->display().recursive == treeBefore);
+            CHECK(waitFor([&] { return p->view()->isExpanded(rowOf("sub")); }));
+            auto cell = [&](const QString& name, int role) {
+                const QModelIndex i = rowOf(name);
+                return i.isValid() ? i.siblingAtColumn(DisplayConfig::Compare).data(role) : QVariant();
+            };
+            CHECK(waitFor([&] { return rowOf("onlyLeft.txt").isValid(); }));
+            CHECK(cell("onlyLeft.txt", Qt::DisplayRole).toString() == "Only here");
+            CHECK(cell("leftnew.txt", Qt::DisplayRole).toString() == "Newer here" && cell("rightnew.txt", Qt::DisplayRole).toString() == "Older here");
+            CHECK(cell("same.txt", Qt::DisplayRole).toString() == "Same" && cell("differ.txt", Qt::DisplayRole).toString() == "Other size");
+            CHECK(cell("onlyLeft.txt", Qt::DecorationRole).isNull());   // words only, no symbol
+            CHECK(cell("rightnew.txt", Qt::ToolTipRole).toString().contains("Right:") && cell("rightnew.txt", Qt::DisplayRole).toString() == "Older here");
+            const QModelIndex box = rowOf("rightnew.txt").siblingAtColumn(DisplayConfig::CompareAction);   // the arrow apart
+            CHECK(box.data(Qt::DisplayRole).toString().isEmpty() && !box.data(Qt::DecorationRole).value<QIcon>().isNull());
+            CHECK(box.data(Qt::ToolTipRole).toString().contains("the other side's item here"));   // copied from the right: empty here
+            CHECK(FolderCompare::cellData(B + "/rightnew.txt", DisplayConfig::CompareAction, Qt::ToolTipRole).toString().contains("copies it to the left"));
+            CHECK(rowOf("sub").siblingAtColumn(DisplayConfig::CompareAction).data(Qt::DecorationRole).isNull());   // on both sides: no box
+            CHECK(cell("sub", Qt::DisplayRole).toString().startsWith("Differences inside: 1"));   // sub/deep is only on the left
+            CHECK(FolderCompare::cellData(A + "/onlyLeftDir/x/z.txt", DisplayConfig::Compare, Qt::DisplayRole).toString() == "Only here");   // in a folder only here
+            CHECK(FolderCompare::cellData(A + "/onlyLeftDir/x/z.txt", DisplayConfig::CompareAction, Qt::ToolTipRole).toString().contains("as a whole"));
+            CHECK(FolderCompare::cellData(B + "/rightnew.txt", DisplayConfig::Compare, Qt::DisplayRole).toString() == "Newer here");   // seen from the right
+            CHECK(FolderCompare::covers(A + "/sub") && !FolderCompare::covers(R));
+        }
+        auto actionOf = [&](const QString& rel) {
+            for (const FolderCompare::Row& r : dlg->rows()) if (r.rel == rel) return r.action;
+            return A_::None;
+        };
+        CHECK(actionOf("onlyLeft.txt") == A_::ToRight && actionOf("rightnew.txt") == A_::ToLeft && actionOf("onlyRightDir") == A_::ToLeft);
+        CHECK(actionOf("differ.txt") == A_::None && actionOf("kind") == A_::None && actionOf("same.txt") == A_::None);
+        auto count = [&](int type, int way) {   // the Summary: [files, folders][to the right, to the left]
+            const auto* x = dlg->findChild<QLabel*>(QString("compareCount%1%2").arg(type).arg(way));
+            return x ? x->text() : QString("-");
+        };
+        CHECK(count(0, 0) == "2" && count(1, 0) == "2" && count(0, 1) == "1" && count(1, 1) == "1");   // onlyLeftDir and sub/deep
+        CHECK(dlg->summary().isEmpty());   // nothing going on
+        dlg->setDirection(D::ToRight);
+        CHECK(actionOf("rightnew.txt") == A_::None && actionOf("onlyLeft.txt") == A_::ToRight);
+        CHECK(count(0, 1) == "0" && count(1, 1) == "0" && count(0, 0) == "2");
+        dlg->setDirection(D::Both);
+        // a click on an item's box: copy it from this side to the other one, or not; the same file on the other
+        // side is then not copied (one action per name); for the whole selection when the clicked item is selected
+        auto clickBox = [&](const QString& name) {
+            const QModelIndex i = rowOf(name).siblingAtColumn(DisplayConfig::CompareAction);
+            p->view()->scrollTo(i);
+            QTest::mouseClick(p->view()->viewport(), Qt::LeftButton, {}, p->view()->visualRect(i).center());
+        };
+        auto tipOf = [&](const QString& path) {
+            return FolderCompare::cellData(path, DisplayConfig::CompareAction, Qt::ToolTipRole).toString();
+        };
+        select({"differ.txt", "kind"});
+        clickBox("differ.txt");
+        CHECK(actionOf("differ.txt") == A_::ToRight && actionOf("kind") == A_::None);   // a file never replaces a folder
+        CHECK(p->selectedPaths().size() == 2);   // the selection stays
+        CHECK(tipOf(A + "/differ.txt").contains("copies it to the right") && tipOf(B + "/differ.txt").contains("the other side's item here"));
+        CHECK(rowOf("kind").siblingAtColumn(DisplayConfig::CompareAction).data(Qt::DecorationRole).isNull());   // no box
+        clickBox("differ.txt");
+        CHECK(actionOf("differ.txt") == A_::None && tipOf(B + "/differ.txt").contains("leaves it as it is"));
+        clickBox("onlyLeft.txt");   // not selected: just this one
+        CHECK(actionOf("onlyLeft.txt") == A_::None && actionOf("differ.txt") == A_::None);
+        clickBox("onlyLeft.txt");
+        CHECK(actionOf("onlyLeft.txt") == A_::ToRight);
+        clickBox("rightnew.txt");   // copied from the right so far: now from here, the right one's box is empty
+        CHECK(actionOf("rightnew.txt") == A_::ToRight && tipOf(B + "/rightnew.txt").contains("the other side's item here"));
+        p->goTo(B);   // the right folder in the same list: its boxes copy to the left
+        CHECK(waitFor([&] { return rowOf("onlyRightDir").isValid(); }));
+        clickBox("rightnew.txt");
+        CHECK(actionOf("rightnew.txt") == A_::ToLeft && tipOf(A + "/rightnew.txt").contains("the other side's item here"));
+        clickBox("differ.txt");
+        CHECK(actionOf("differ.txt") == A_::ToLeft);
+        clickBox("onlyRightDir");
+        CHECK(actionOf("onlyRightDir") == A_::None);
+        clickBox("onlyRightDir");
+        CHECK(actionOf("onlyRightDir") == A_::ToLeft);
+        p->goTo(A);
+        CHECK(waitFor([&] { return rowOf("differ.txt").isValid(); }));
+        bool again = false;
+        QObject::connect(dlg, &ComparePanel::compared, dlg, [&] { again = true; });
+        CHECK(dlg->synchronize(false) == 2);
+        CHECK(waitFor([&] { return again; }, 30000));
+        CHECK(QFileInfo::exists(B + "/onlyLeft.txt") && read(B + "/onlyLeftDir/x/z.txt") == "z" && read(A + "/onlyRightDir/y.txt") == "y");
+        CHECK(read(B + "/leftnew.txt") == "new left" && read(A + "/rightnew.txt") == "new right" && read(A + "/differ.txt") == "abcd");
+        CHECK(read(B + "/sub/deep/inner.txt") == "i" && QFileInfo(B + "/kind").isFile() && QFileInfo(A + "/kind").isDir());
+        int left = 0;
+        for (const FolderCompare::Row& r : dlg->rows()) if (r.state != S::Same) ++left;
+        CHECK(left == 1);   // only the file and the folder named "kind"
+        l->compareDock()->close();   // closed: the column goes, the panel is empty
+        CHECK(l->source()->view()->header()->isSectionHidden(DisplayConfig::Compare) && !l->source()->compareColumnShown());
+        CHECK(dlg->left().isEmpty() && dlg->rows().isEmpty() && !FolderCompare::covers(A));
+        CHECK(FolderCompare::cellData(A + "/differ.txt", DisplayConfig::Compare, Qt::DisplayRole).isNull());
+        CHECK(l->source()->isRecursive() == treeBefore);   // the tree view as before
+        l->close();
+
+        // Compare contents: files of the same size are read; then two file lists of a comparison scroll, and open
+        // and close folders, together
+        const QString C = R + "/cmp/c", E = R + "/cmp/e";
+        put(C + "/content.txt", "abc", old); put(E + "/content.txt", "abd", old);   // same size and time
+        put(C + "/bytes.txt", "xyz", old);   put(E + "/bytes.txt", "xyz", later);   // same bytes, other time
+        put(C + "/zdir/in.txt", "1", old);   put(E + "/zdir/in.txt", "22", old);
+        for (int i = 0; i < 80; ++i) {
+            const QString n = QString("/f%1.txt").arg(i, 2, 10, QChar('0'));
+            put(C + n, "same", old);
+            put(E + n, "same", old);
+        }
+        auto stateOf = [](const FolderCompare::Result& r, const QString& rel) {
+            for (const FolderCompare::Row& x : r.rows) if (x.rel == rel) return x.state;
+            return S::Kinds;   // no row
+        };
+        const FolderCompare::Result plain = FolderCompare::compare(C, E, true), bytes = FolderCompare::compare(C, E, true, {}, true);
+        CHECK(stateOf(plain, "content.txt") == S::Same && stateOf(plain, "bytes.txt") == S::RightNewer);
+        CHECK(stateOf(bytes, "content.txt") == S::Content && stateOf(bytes, "bytes.txt") == S::Same && stateOf(bytes, "zdir/in.txt") == S::Differ);
+        CHECK(FolderCompare::canCompareContents(C, E) && !FolderCompare::canCompareContents(C, R + "/cmp/x.zip"));
+        Window* l1 = Window::openNew(C);
+        Window* l2 = Window::openNew(E);
+        l1->resize(700, 420);
+        l2->resize(700, 420);
+        CHECK(waitFor([&] { return l1->isVisible() && l2->isVisible(); }));
+        l1->runCommand("file.compareFolders", {{"left", C}, {"right", E}});
+        auto* dlg2 = l1->findChild<ComparePanel*>("comparePanel");
+        CHECK(dlg2 && waitFor([&] { return !dlg2->isComparing(); }, 15000));
+        auto* contents = dlg2->findChild<QCheckBox*>("compareContents");
+        CHECK(contents && contents->isEnabled());
+        contents->setChecked(true);   // compares again, reading the files
+        CHECK(waitFor([&] { return !dlg2->isComparing(); }, 15000));
+        CHECK(FolderCompare::cellData(C + "/content.txt", DisplayConfig::Compare, Qt::DisplayRole).toString() == "Other content");
+        CHECK(FolderCompare::cellData(C + "/bytes.txt", DisplayConfig::Compare, Qt::DisplayRole).toString() == "Same");
+        dlg2->setShown(F::ShowAll);
+        FilePane* p1 = l1->source();
+        FilePane* p2 = l2->source();
+        auto topOf = [](FilePane* pane) {   // the name of the top row (the Copy column comes first)
+            return pane->view()->QTreeView::indexAt(QPoint(0, 0)).siblingAtColumn(DisplayConfig::Name).data().toString();
+        };
+        CHECK(waitFor([&] { return rowIn(p1, "f79.txt").isValid() && rowIn(p2, "f79.txt").isValid() && p2->compareColumnShown(); }));
+        CHECK(waitFor([&] { return p1->view()->isExpanded(rowIn(p1, "zdir")) && p2->view()->isExpanded(rowIn(p2, "zdir")); }));
+        QScrollBar* bar = p1->view()->verticalScrollBar();
+        CHECK(waitFor([&] { return bar->maximum() > 0 && p2->view()->verticalScrollBar()->maximum() > 0; }));   // laid out
+        p1->view()->scrollTo(rowIn(p1, "f10.txt"), QAbstractItemView::PositionAtTop);   // the other list follows
+        CHECK(topOf(p1) == "f10.txt" && topOf(p2) == "f10.txt");   // near the top: both lists can get there
+        p2->view()->verticalScrollBar()->setValue(0);   // and the other way round
+        CHECK(topOf(p1) == topOf(p2) && p1->view()->verticalScrollBar()->value() == 0);
+        p1->view()->collapse(rowIn(p1, "zdir"));   // a folder closed on one side is closed on the other
+        CHECK(!p2->view()->isExpanded(rowIn(p2, "zdir")));
+        p2->view()->expand(rowIn(p2, "zdir"));
+        CHECK(p1->view()->isExpanded(rowIn(p1, "zdir")));
+        l1->compareDock()->close();
+        bar->setValue(bar->maximum());   // no comparison: each list on its own
+        CHECK(p2->view()->verticalScrollBar()->value() == 0);
+        l1->close();
+        l2->close();
+    }
+
+    // ------------------------------------------------------------ tabs in several rows
+    {
+        Window* l = Window::openNew(R);
+        CHECK(waitFor([&] { return l->isVisible(); }));
+        l->resize(420, 500);
+        for (int i = 0; i < 11; ++i) l->runCommand("tab.new", {});
+        WindowTabBar* bar = l->tabs()->tabBar();
+        CHECK(DisplayConfig::load().tabsRows && bar->multiRow());
+        CHECK(waitFor([&] { return bar->rowCount() > 1; }));
+        CHECK(waitFor([&] { return bar->height() >= bar->rowCount() * bar->tabRect(0).height(); }));
+        const int plus = bar->plusIndex();
+        CHECK(plus == bar->count() - 1 && bar->tabRect(plus).y() > 0);   // "+" at the end of the last row
+        bool inside = true, apart = true, found = true;
+        for (int i = 0; i < bar->count(); ++i) {
+            inside = inside && bar->rect().contains(bar->tabRect(i));
+            found = found && bar->tabAt(bar->tabRect(i).center()) == i;
+            for (int j = i + 1; j < bar->count(); ++j) apart = apart && !bar->tabRect(i).intersects(bar->tabRect(j));
+        }
+        CHECK(inside && apart && found);
+        const int last = plus - 1;                                      // a tab in a lower row
+        CHECK(bar->tabRect(last).y() > 0);
+        QWidget* close = bar->tabButton(last, QTabBar::RightSide);
+        CHECK(close && bar->tabRect(last).contains(close->geometry()));   // its close button is on it
+        QTest::mouseClick(bar, Qt::LeftButton, {}, bar->tabRect(last).center());
+        CHECK(l->tabs()->currentIndex() == last);
+        // moving the first tab into the lower row with the mouse
+        QWidget* first = l->tabs()->widget(0);
+        QTest::mousePress(bar, Qt::LeftButton, {}, bar->tabRect(0).center());
+        QTest::mouseMove(bar, bar->tabRect(0).center() + QPoint(QApplication::startDragDistance() + 2, 0));
+        QTest::mouseMove(bar, bar->tabRect(last).center());
+        QTest::mouseRelease(bar, Qt::LeftButton, {}, bar->tabRect(last).center());
+        CHECK(l->tabs()->indexOf(first) == last && bar->plusIndex() == bar->count() - 1);
+        CHECK(l->tabs()->currentWidget() == first);
+        {
+            PreferencesDialog dlg;
+            dlg.showPage("tabs");
+            auto* rows = dlg.findChild<QCheckBox*>("tabsRows");
+            CHECK(rows && rows->isChecked());
+            rows->setChecked(false);
+            dlg.apply();
+        }
+        CHECK(!DisplayConfig::load().tabsRows && !bar->multiRow() && bar->rowCount() == 1);
+        CHECK(waitFor([&] { return bar->tabRect(bar->plusIndex()).y() == 0; }));
+        {
+            PreferencesDialog dlg;
+            dlg.findChild<QCheckBox*>("tabsRows")->setChecked(true);
+            dlg.apply();
+        }
+        CHECK(bar->multiRow() && waitFor([&] { return bar->rowCount() > 1; }));
+        close = bar->tabButton(last, QTabBar::RightSide);
+        CHECK(close && bar->tabRect(last).contains(close->geometry()));
+        l->close();
+    }
+
     // ------------------------------------------------------------ cut files: faded; paste in the recursive view
     {
         const QString C = R + "/cutpaste";
@@ -6849,7 +7589,7 @@ int main(int argc, char** argv)
         l->runCommand("settings.switchSet", {{"group", "toolbars"}, {"set", "Lean"}});
         CHECK(SettingsSets::active("toolbars") == "Lean");
 
-        // Reset Configuration: back up, then everything goes, saved passwords too
+        // Reset Configuration: what goes depends on the parts chosen
         writeJ(cfgDir + "/servers.json", QJsonObject{{"servers", QJsonArray{QJsonObject{{"name", "box"}, {"url", "sftp://a@b"}, {"id", "s1"}}}}});
         writeJ(SettingsSets::folderOf("sftp", "Other") + "/servers.json",
                QJsonObject{{"servers", QJsonArray{QJsonObject{{"name", "x"}, {"url", "sftp://c@d"}, {"id", "s2"}}}}});
@@ -6858,9 +7598,52 @@ int main(int argc, char** argv)
         secrets->items["unrelated"] = "keep";
         QSettings().setValue("window/geometry", QByteArray("xyz"));
         RecentFolders::add(R);
-        CHECK(!SettingsSets::resetSummary().isEmpty());
+
+        // what can be reset: each part with its text; the layout in use is named
+        using SS = SettingsSets::ResetPart;
+        CHECK(SettingsSets::resetItems().size() == 10 && SettingsSets::resetItems().first().title.contains(Layouts::current()));
+        CHECK(SettingsSets::resetPartsOf("layout, session") == (SS::ResetLayout | SS::ResetSession));
+        CHECK(SettingsSets::resetPartsOf("configuration") == SettingsSets::kResetConfiguration && SettingsSets::resetPartsOf("nonsense") == 0);
+        CHECK(!(SettingsSets::kResetConfiguration & (SS::ResetScripts | SS::ResetSftpBookmarks | SS::ResetSftpPasswords)));
+        {   // the dialog: a choice on the left checks its parts; other boxes make it an own choice
+            ResetConfigDialog dlg;
+            CHECK(dlg.choice() == 0 && dlg.parts() == SettingsSets::kResetConfiguration);
+            CHECK(dlg.findChild<QListWidget*>("resetChoices")->item(1)->text().contains(Layouts::current()));
+            dlg.choose(1);
+            CHECK(dlg.parts() == SS::ResetLayout && !dlg.findChild<QLabel*>("resetAbout")->text().isEmpty());
+            {   // the box under the mouse: its line below the boxes, no tooltip
+                auto* box = dlg.findChild<QCheckBox*>(QString("resetPart%1").arg(int(SS::ResetSession)));
+                QEvent enter(QEvent::Enter);
+                QCoreApplication::sendEvent(box, &enter);
+                CHECK(box->toolTip().isEmpty() && dlg.findChild<QLabel*>("resetHint")->text() == SettingsSets::resetItems().at(3).text);
+            }
+            dlg.findChild<QCheckBox*>(QString("resetPart%1").arg(int(SS::ResetScripts)))->setChecked(true);
+            CHECK(dlg.choice() == 3 && dlg.parts() == (SS::ResetLayout | SS::ResetScripts));
+            dlg.setParts(SettingsSets::kResetEverything);
+            CHECK(dlg.choice() == 2);
+            dlg.setParts(0);
+            CHECK(dlg.choice() == 3 && !dlg.findChild<QPushButton*>("resetRestart")->isEnabled());
+        }
+        // the normal reset (no parts given): the configuration goes; scripts, SFTP bookmarks and passwords stay
+        touch(cfgDir + "/scripts/keep.js");
+        l->runCommand("settings.resetAll", {{"confirm", false}, {"stay", true}});
+        CHECK(QFileInfo::exists(cfgDir + "/servers.json") && QFileInfo::exists(cfgDir + "/scripts/keep.js"));
+        CHECK(QFileInfo::exists(SettingsSets::folderOf("sftp", "Other")) && !QFileInfo::exists(SettingsSets::folderOf("toolbars", "Lean")));
+        CHECK(secrets->items.contains("sftp/s1/password") && secrets->items.contains("sftp/s2/passphrase"));
+        CHECK(!QSettings().contains("window/geometry") && RecentFolders::all().isEmpty() && !QFileInfo::exists(Layouts::sessionFile()));
+        CHECK(SettingsSets::active("toolbars") == "Default");
+        CHECK(ToolbarBuilder::loadConfig()["toolbars"].toArray() == ToolbarBuilder::defaultConfig()["toolbars"].toArray());
+        // only the layout in use: the other parts stay
+        QSettings().setValue("window/geometry", QByteArray("xyz"));
+        l->runCommand("settings.resetAll", {{"confirm", false}, {"stay", true}, {"parts", "layout"}});
+        CHECK(QSettings().contains("window/geometry") && QFileInfo::exists(Layouts::sessionFile()));   // saved, not reset
+        qApp->setProperty("maestroNoStateSave", QVariant());
+
+        // everything, as at a fresh install: back up, then everything goes, saved passwords too
+        l->runCommand("settings.switchSet", {{"group", "toolbars"}, {"set", "Lean"}});
+        RecentFolders::add(R);
         const QString backup = R + "/backup.zip";
-        l->runCommand("settings.resetAll", {{"confirm", false}, {"backup", backup}, {"stay", true}});
+        l->runCommand("settings.resetAll", {{"confirm", false}, {"backup", backup}, {"stay", true}, {"parts", "everything"}});
         CHECK(QFileInfo(backup).size() > 100);
         if (!QStandardPaths::findExecutable("unzip").isEmpty()) {
             QProcess p;
@@ -6880,6 +7663,54 @@ int main(int argc, char** argv)
         CHECK(SettingsSets::active("toolbars") == "Default");
         CHECK(ToolbarBuilder::loadConfig()["toolbars"].toArray() == ToolbarBuilder::defaultConfig()["toolbars"].toArray());
         qApp->setProperty("maestroNoStateSave", QVariant());
+
+        // the zip reader: what ZipWriter wrote comes back (stored and packed entries); damage is found
+        {
+            QByteArray noise(70000, Qt::Uninitialized);
+            QRandomGenerator gen(7);
+            for (char& ch : noise) ch = char(gen.bounded(256));
+            QByteArray text;
+            for (int i = 0; i < 5000; ++i) text += "line " + QByteArray::number(i % 97) + " of a settings file\n";
+            const QList<QPair<QString, QByteArray>> entries{
+                {"a/empty.txt", {}}, {"a/short.txt", "hello"}, {"a/fixed.txt", QByteArray(60, 'a')}, {"b/noise.bin", noise}, {"b/text.txt", text}, {"c/\u00e4.json", "{}"}};
+            {
+                ZipWriter w(R + "/rt.zip");
+                for (const auto& [n, d] : entries) CHECK(w.addFile(n, d));
+                CHECK(w.close());
+            }
+            ZipReader z(R + "/rt.zip");
+            CHECK(z.isOpen() && z.names().size() == entries.size());
+            for (const auto& [n, d] : entries) {
+                bool ok = false;
+                CHECK(z.read(n, &ok) == d && ok);
+            }
+            bool ok = true;
+            CHECK(z.read("missing", &ok).isEmpty() && !ok);
+            QFile f(R + "/rt.zip");
+            CHECK(f.open(QIODevice::ReadWrite));
+            QByteArray all = f.readAll();
+            const qsizetype at = all.indexOf("b/text.txt") + 10 + 40;   // inside the packed text
+            all[at] = char(all[at] ^ 0x55);
+            f.seek(0);
+            f.write(all);
+            f.close();
+            CHECK(ZipReader(R + "/rt.zip").read("b/text.txt", &ok).isEmpty() && !ok);
+            CHECK(!ZipReader(R + "/nothing.zip").isOpen());
+        }
+        // Restore Configuration: a file that is no backup changes nothing; the backup brings everything back,
+        // the remembered state too; saved passwords are not in it and stay as they are
+        {
+            touch(R + "/no.zip");
+            QString err;
+            CHECK(!SettingsSets::restoreBackup(R + "/no.zip", &err) && !err.isEmpty() && !QFileInfo::exists(cfgDir + "/servers.json"));
+            QSettings().setValue("later/value", 1);
+            l->runCommand("settings.restoreBackup", {{"file", backup}, {"confirm", false}, {"stay", true}});
+            CHECK(QFileInfo::exists(cfgDir + "/servers.json") && QFileInfo::exists(cfgDir + "/scripts/keep.js"));
+            CHECK(SettingsSets::active("toolbars") == "Lean" && QFileInfo::exists(SettingsSets::folderOf("sftp", "Other")));
+            CHECK(QSettings().value("window/geometry").toByteArray() == QByteArray("xyz") && !QSettings().contains("later/value"));
+            CHECK(secrets->items.keys() == QStringList{"unrelated"});
+            qApp->setProperty("maestroNoStateSave", QVariant());
+        }
         l->close();
         Secrets::setBackend(nullptr);
         DisplayConfig::defaults().applyGlobal();
@@ -6930,7 +7761,7 @@ int main(int argc, char** argv)
             CHECK(SettingsSets::switchTo("toolbars", "Old", &err));
             const QJsonObject live = ToolbarBuilder::loadConfig();
             CHECK(live["toolbars"] == ToolbarBuilder::defaultConfig()["toolbars"]);
-            CHECK(live["configVersion"].toInt() == 49);
+            CHECK(live["configVersion"].toInt() == 51);
             CHECK(SettingsSets::switchTo("toolbars", before, &err));
             CHECK(SettingsSets::remove("toolbars", "Old", &err));
             CHECK(commandsOf(ToolbarBuilder::loadConfig(), "View").contains("view.details"));
@@ -7025,21 +7856,22 @@ int main(int argc, char** argv)
         CHECK(pane.path() == L);   // not yet: the share is asked first
         CHECK(waitFor([&] { return pane.path() == N + "/sub"; }));
         auto* banner = pane.findChild<QLabel*>("remoteBanner");
-        CHECK(banner && banner->isHidden());
+        auto* bannerBox = pane.findChild<QFrame*>("bannerBox");   // the bar the text is in: hidden as a whole
+        CHECK(banner && bannerBox && bannerBox->isHidden());
         // a folder that is not there on a share that answers: stays, says so
         pane.goTo(N + "/missing");
-        CHECK(waitFor([&] { return !banner->isHidden(); }) && banner->property("error").toBool()
+        CHECK(waitFor([&] { return !bannerBox->isHidden(); }) && banner->property("error").toBool()
               && banner->text().contains("not found") && pane.path() == N + "/sub");
         // a newer request wins over a late answer
         pane.goTo(N);
         pane.goTo(L);
-        CHECK(pane.path() == L && banner->isHidden());
+        CHECK(pane.path() == L && bannerBox->isHidden());
         settle(300);
         CHECK(pane.path() == L);
         // a share that does not answer: the window stays where it is
         MountWatcher::instance().setVolumesForTest({{R + "/gone", "GONE", VolumeInfo::Network, "//gone/share"}});
         pane.goTo(R + "/gone/x");
-        CHECK(waitFor([&] { return !banner->isHidden(); }) && banner->text().contains("cannot be reached") && pane.path() == L);
+        CHECK(waitFor([&] { return !bannerBox->isHidden(); }) && banner->text().contains("cannot be reached") && pane.path() == L);
         // the message can be copied: its own menu, and the right button there is not the pane's
         {
             pane.applyDisplay(DisplayConfig::defaults());   // the right button on free space: the folder's menu
@@ -7049,7 +7881,7 @@ int main(int argc, char** argv)
             QObject::connect(&pane, &FilePane::commandRequested, &pane, [&] { ++commands; });
             QTest::mouseClick(banner, Qt::RightButton, {}, QPoint(10, banner->height() / 2));
             CHECK(commands == 0);
-            QTest::mouseClick(&pane, Qt::RightButton, {}, QPoint(10, banner->geometry().bottom() + 40));
+            QTest::mouseClick(&pane, Qt::RightButton, {}, QPoint(10, bannerBox->geometry().bottom() + 40));
             CHECK(commands == 1);   // outside the banner it still is the pane's
             QStringList entries;
             ContextMenu::setTestHook([&](QMenu* m) {
@@ -7316,7 +8148,7 @@ int main(int argc, char** argv)
             QJsonObject v34 = QJsonDocument::fromJson(R"({"configVersion":34,
                 "toolbars":[{"id":"menus","items":[{"label":"File","items":[{"command":"lister.new","shortcut":"Ctrl+N"}]}]}],
                 "display":{"windowTitle":"{dir} - mine"}})").object();
-            CHECK(ToolbarBuilder::migrateConfig(v34) && v34.value("configVersion").toInt() == 49);
+            CHECK(ToolbarBuilder::migrateConfig(v34) && v34.value("configVersion").toInt() == 51);
             const QString bars = QString::fromUtf8(QJsonDocument(v34.value("toolbars").toArray()).toJson(QJsonDocument::Compact));
             CHECK(!bars.contains("lister") && bars.contains(R"("command":"window.new")"));
             CHECK(v34.value("display").toObject().value("windowTitle") == "{dir} - mine");   // display settings stay
@@ -7327,13 +8159,13 @@ int main(int argc, char** argv)
                  {"command":"nav.up","shortcut":"Ctrl+Up"},{"command":"nav.home"},{"command":"nav.refresh"},{"type":"separator"},
                  {"command":"view.preview"}]},{"id":"path","area":"path","items":[]}]})";
             QJsonObject cfg = QJsonDocument::fromJson(v46).object();
-            CHECK(ToolbarBuilder::migrateConfig(cfg) && cfg.value("configVersion").toInt() == 49);
+            CHECK(ToolbarBuilder::migrateConfig(cfg) && cfg.value("configVersion").toInt() == 51);
             const QJsonArray bars = cfg.value("toolbars").toArray();
             CHECK(bars.size() == 4);
             const QJsonArray rest = bars.at(1).toObject().value("items").toArray();
             CHECK(rest.size() == 1 && rest.at(0).toObject().value("command") == "view.preview");
             const QJsonObject nav = bars.at(3).toObject();
-            CHECK(nav.value("id") == "navigation" && nav.value("area") == "top" && nav.value("break").toBool() && !nav.value("visible").toBool());
+            CHECK(nav.value("id") == "navigation" && nav.value("area") == "left" && !nav.contains("break") && !nav.value("visible").toBool());   // where shipped
             QStringList order;
             for (const QJsonValue& it : nav.value("items").toArray()) order << it.toObject().value("command").toString();
             CHECK(order == (QStringList{"nav.home", "nav.back", "nav.forward", "nav.up", "nav.refresh"}));
@@ -7343,7 +8175,7 @@ int main(int argc, char** argv)
             QJsonObject own = QJsonDocument::fromJson(QByteArray(v46).replace(R"({"command":"nav.back","shortcut":"Alt+Left"},)", "")).object();
             CHECK(ToolbarBuilder::migrateConfig(own) && own.value("toolbars").toArray().size() == 3
                   && own.value("toolbars").toArray().at(1).toObject().value("items").toArray().size() == 6);
-            // shipped: the bar of its own, a new row, the button bar without them
+            // shipped: the bar of its own, on the left below the drive bars (no new row), the button bar without them
             QStringList shipped;
             for (const QJsonValue& b : ToolbarBuilder::defaultConfig().value("toolbars").toArray()) {
                 const QJsonObject o = b.toObject();
@@ -7351,11 +8183,15 @@ int main(int argc, char** argv)
                 if (o.value("id") == "buttons")
                     for (const QJsonValue& it : o.value("items").toArray()) if (it.toObject().value("command") == "nav.back") shipped << "back on buttons";
             }
-            CHECK(shipped == (QStringList{"toolbar_navigation.json", "top", "break"}));
+            CHECK(shipped == (QStringList{"toolbar_navigation.json", "left", ""}));
+            QStringList left;   // the left bars in their order: drives, network drives, navigation
+            for (const QJsonValue& b : ToolbarBuilder::defaultConfig().value("toolbars").toArray())
+                if (b.toObject().value("area") == "left") left << b.toObject().value("id").toString();
+            CHECK(left.size() == 3 && left.last() == "navigation");
         }
         {   // 46: the bar beside the path fields, as shipped; not twice, and not over a path bar of the user's own
             QJsonObject v45 = QJsonDocument::fromJson(R"({"configVersion":45,"toolbars":[{"id":"menus","items":[]}]})").object();
-            CHECK(ToolbarBuilder::migrateConfig(v45) && v45.value("configVersion").toInt() == 49);
+            CHECK(ToolbarBuilder::migrateConfig(v45) && v45.value("configVersion").toInt() == 51);
             const QJsonArray bars45 = v45.value("toolbars").toArray();
             CHECK(bars45.size() == 2 && bars45.at(1).toObject().value("area") == "path" && bars45.at(1).toObject().value("id") == "path");
             CHECK(bars45.at(1).toObject().value("items").toArray().at(0).toObject().value("command") == "layout.folderToOther");
@@ -7378,8 +8214,9 @@ int main(int argc, char** argv)
                     ids << (v.toObject().contains("command") ? v.toObject().value("command").toString() : QString("-"));
                 return ids;
             };
-            const QStringList want{"settings.openScripts", "settings.reloadScripts", "script.stop", "-", "window.loadLayout"};
-            CHECK(ToolbarBuilder::migrateConfig(v47) && v47.value("configVersion").toInt() == 49);
+            const QStringList want{"settings.restoreBackup",   // 51: first in a menu without Reset Configuration
+                                   "settings.openScripts", "settings.reloadScripts", "script.stop", "-", "window.loadLayout"};
+            CHECK(ToolbarBuilder::migrateConfig(v47) && v47.value("configVersion").toInt() == 51);
             CHECK(settingsMenu(v47) == want);
             v47["configVersion"] = 47;
             CHECK(ToolbarBuilder::migrateConfig(v47) && settingsMenu(v47) == want);
@@ -7403,7 +8240,7 @@ int main(int argc, char** argv)
                     ids << (v.toObject().contains("command") ? v.toObject().value("command").toString() : QString("-"));
                 return ids;
             };
-            CHECK(ToolbarBuilder::migrateConfig(v48) && v48.value("configVersion").toInt() == 49);
+            CHECK(ToolbarBuilder::migrateConfig(v48) && v48.value("configVersion").toInt() == 51);
             CHECK(menu(v48, "files") == QStringList({"item.open", "-", "nav.disconnect"}));
             CHECK(menu(v48, "background") == QStringList({"nav.refresh", "-", "nav.disconnect"}));
             CHECK(menu(v48, "tab") == QStringList({"tab.close", "nav.disconnect"}));
@@ -7411,6 +8248,24 @@ int main(int argc, char** argv)
             CHECK(added.value("when").toArray() == QJsonArray({"connected"}) && added.value("args").toObject().value("path") == "{target}");
             v48["configVersion"] = 48;
             CHECK(ToolbarBuilder::migrateConfig(v48) && menu(v48, "files") == QStringList({"item.open", "-", "nav.disconnect"}));
+            // 50: Tools > Compare Folders, after Find Files (once)
+            QJsonObject v49 = QJsonDocument::fromJson(R"({"configVersion":49,"toolbars":[{"id":"menus","items":[
+                {"type":"menu","label":"Tools","items":[{"command":"file.batchRename"},{"command":"file.find"},{"command":"view.jobs"}]}]}]})").object();
+            auto tools = [](const QJsonObject& c) {
+                QStringList ids;
+                for (const QJsonValue& v : c.value("toolbars").toArray().first().toObject().value("items").toArray().first().toObject().value("items").toArray())
+                    ids << v.toObject().value("command").toString();
+                return ids;
+            };
+            CHECK(ToolbarBuilder::migrateConfig(v49) && tools(v49) == QStringList({"file.batchRename", "file.find", "file.compareFolders", "view.jobs"}));
+            v49["configVersion"] = 49;
+            CHECK(ToolbarBuilder::migrateConfig(v49) && tools(v49).count("file.compareFolders") == 1);
+            // 51: Settings > Restore Configuration, after Reset Configuration (once)
+            QJsonObject v50 = QJsonDocument::fromJson(R"({"configVersion":50,"toolbars":[{"id":"menus","items":[
+                {"type":"menu","label":"Settings","items":[{"command":"settings.sets"},{"command":"settings.resetAll"}]}]}]})").object();
+            CHECK(ToolbarBuilder::migrateConfig(v50) && tools(v50) == QStringList({"settings.sets", "settings.resetAll", "settings.restoreBackup"}));
+            v50["configVersion"] = 50;
+            CHECK(ToolbarBuilder::migrateConfig(v50) && tools(v50).count("settings.restoreBackup") == 1);
             // the "connected" condition: not for a local folder, nor for a server without an open connection
             QStringList entries;
             ContextMenu::setTestHook([&](QMenu* m) { for (QAction* a : m->actions()) entries << a->objectName(); });
@@ -7425,7 +8280,7 @@ int main(int argc, char** argv)
         {   // 44: Window > Same Folder in the Other Pane, Swap Panes, Synchronized Navigation after Dual Pane; once
             QJsonObject v43 = QJsonDocument::fromJson(R"({"configVersion":43,"toolbars":[{"id":"menus","items":[{"type":"menu","label":"Window","items":[
                 {"command":"layout.single"},{"command":"layout.dual"},{"command":"view.preview"}]}]}]})").object();
-            CHECK(ToolbarBuilder::migrateConfig(v43) && v43.value("configVersion").toInt() == 49);
+            CHECK(ToolbarBuilder::migrateConfig(v43) && v43.value("configVersion").toInt() == 51);
             auto windowMenu = [](const QJsonObject& c) {
                 QStringList ids;
                 for (const QJsonValue& v : c.value("toolbars").toArray().at(0).toObject().value("items").toArray().at(0).toObject().value("items").toArray())
@@ -7441,7 +8296,7 @@ int main(int argc, char** argv)
             QJsonObject bars = QJsonDocument::fromJson(R"({"configVersion":44,"toolbars":[
                 {"id":"buttons","items":[{"command":"nav.back"},{"command":"layout.toggleDual"},{"command":"view.preview"}]},
                 {"id":"other","items":[{"command":"nav.back"}]}]})").object();
-            CHECK(ToolbarBuilder::migrateConfig(bars) && bars.value("configVersion").toInt() == 49);
+            CHECK(ToolbarBuilder::migrateConfig(bars) && bars.value("configVersion").toInt() == 51);
             bars["configVersion"] = 44;
             CHECK(ToolbarBuilder::migrateConfig(bars));
             const QJsonArray b0 = bars.value("toolbars").toArray().at(0).toObject().value("items").toArray();
@@ -7452,7 +8307,7 @@ int main(int argc, char** argv)
             const QByteArray v42json = R"({"configVersion":42,"toolbars":[{"id":"menus","items":[{"type":"menu","label":"Edit","items":[
                 {"command":"edit.copyFiles"},{"command":"edit.paste","shortcut":"Ctrl+V"},{"command":"edit.undo"}]}]}]})";
             QJsonObject v42 = QJsonDocument::fromJson(v42json).object();
-            CHECK(ToolbarBuilder::migrateConfig(v42) && v42.value("configVersion").toInt() == 49);
+            CHECK(ToolbarBuilder::migrateConfig(v42) && v42.value("configVersion").toInt() == 51);
             const QJsonArray edit = v42.value("toolbars").toArray().at(0).toObject().value("items").toArray().at(0).toObject().value("items").toArray();
             CHECK(edit.size() == 4 && edit.at(2).toObject().value("command") == "edit.pasteAsFile"
                   && edit.at(2).toObject().value("locked").toBool() && edit.at(2).toObject().value("shortcut") == "Ctrl+Shift+V");
@@ -7477,7 +8332,7 @@ int main(int argc, char** argv)
         }
         {   // 42: the built-in icon theme "Maestro" for a saved configuration without a theme; one of its own stays
             QJsonObject none = QJsonDocument::fromJson(R"({"configVersion":41,"toolbars":[],"display":{"icons":{"theme":""}}})").object();
-            CHECK(ToolbarBuilder::migrateConfig(none) && none.value("configVersion").toInt() == 49);
+            CHECK(ToolbarBuilder::migrateConfig(none) && none.value("configVersion").toInt() == 51);
             CHECK(none.value("display").toObject().value("icons").toObject().value("theme") == "Maestro");
             QJsonObject own = QJsonDocument::fromJson(R"({"configVersion":41,"toolbars":[],"display":{"icons":{"theme":"Mine"}}})").object();
             CHECK(ToolbarBuilder::migrateConfig(own) && own.value("display").toObject().value("icons").toObject().value("theme") == "Mine");
@@ -7503,7 +8358,7 @@ int main(int argc, char** argv)
             QJsonObject v39 = QJsonDocument::fromJson(R"({"configVersion":39,"toolbars":[],"contextMenus":{
                 "files":{"items":[{"command":"item.open"},{"command":"item.openInDest"},{"command":"file.copy"}]},
                 "windowsFiles":{"position":"top","items":[{"id":"openLocation","command":"nav.goto"}]}}})").object();
-            CHECK(ToolbarBuilder::migrateConfig(v39) && v39.value("configVersion").toInt() == 49);
+            CHECK(ToolbarBuilder::migrateConfig(v39) && v39.value("configVersion").toInt() == 51);
             const QJsonObject menus = v39.value("contextMenus").toObject();
             const QJsonArray files = menus.value("files").toObject().value("items").toArray();
             CHECK(files.size() == 6 && files.at(2).toObject().value("id") == "openLocation"   // + separator, Disconnect (49)
@@ -7517,7 +8372,7 @@ int main(int argc, char** argv)
             QJsonObject v40 = QJsonDocument::fromJson(R"({"configVersion":40,"toolbars":[],"contextMenus":{
                 "files":{"items":[{"command":"item.open"},{"id":"openLocation","command":"nav.goto","label":"Mine"}]},
                 "windowsFiles":{"position":"top","items":[]}}})").object();
-            CHECK(ToolbarBuilder::migrateConfig(v40) && v40.value("configVersion").toInt() == 49);
+            CHECK(ToolbarBuilder::migrateConfig(v40) && v40.value("configVersion").toInt() == 51);
             const QJsonObject menus = v40.value("contextMenus").toObject();
             const QJsonArray files = menus.value("files").toObject().value("items").toArray();
             CHECK(files.size() == 4 && files.at(1).toObject().value("locked").toBool() && files.at(1).toObject().value("label") == "Mine");   // + separator, Disconnect (49)
@@ -7528,7 +8383,7 @@ int main(int argc, char** argv)
             const QByteArray v37json = R"({"configVersion":37,"toolbars":[{"id":"menus","items":[{"type":"menu","label":"File","items":[
                 {"command":"window.new","shortcut":"Ctrl+N"},{"command":"file.newFolder","shortcut":"F7"}]}]}],"hotkeys":[]})";
             QJsonObject v37 = QJsonDocument::fromJson(v37json).object();
-            CHECK(ToolbarBuilder::migrateConfig(v37) && v37.value("configVersion").toInt() == 49);
+            CHECK(ToolbarBuilder::migrateConfig(v37) && v37.value("configVersion").toInt() == 51);
             CHECK(ToolbarBuilder::commandShortcut(v37, "window.new") == "Ctrl+Shift+N");
             CHECK(ToolbarBuilder::commandShortcut(v37, "file.newFolder") == "Ctrl+N");
             const QJsonArray hk = v37.value("hotkeys").toArray();
@@ -8228,6 +9083,43 @@ int main(int argc, char** argv)
         }
         l->runCommand("window.loadLayout", {{"name", "Default"}});
         CHECK(Layouts::remove("Everything"));
+        l->close();
+    }
+
+    // ------------------------------------------------------------ drive buttons: the longest name
+    {
+        CHECK(DisplayConfig::defaults().driveLabelChars == 16);
+        const QString ell(QChar(0x2026));
+        CHECK(ToolbarBuilder::driveLabel("linux-headers-6.18", 8) == "linux-h" + ell);
+        CHECK(ToolbarBuilder::driveLabel("C:", 8) == "C:" && ToolbarBuilder::driveLabel("abcdefghij", 0) == "abcdefghij"
+              && ToolbarBuilder::driveLabel("abc", 1) == ell);
+        const DisplayConfig before = DisplayConfig::load();
+        DisplayConfig c = before;
+        c.driveLabelChars = 5;
+        CHECK(DisplayConfig::fromJson(c.toJson()).driveLabelChars == 5 && !(c == before));
+        CHECK(DisplayConfig::fromJson(QJsonObject{{"driveLabelChars", -3}}).driveLabelChars == 0);
+        Window* l = Window::openNew(R);
+        auto driveButtons = [l] {
+            QList<QAction*> out;
+            for (QToolBar* tb : l->findChildren<QToolBar*>())   // on the bars (replaced ones are deleted later)
+                for (QAction* a : tb->actions())
+                    if (a->property("isDrive").toBool()) out << a;
+            return out;
+        };
+        CHECK(!driveButtons().isEmpty());
+        {   // Preferences > Toolbars: 1 character; the drive buttons follow, their whole name in the tool tip
+            PreferencesDialog dlg(l);
+            dlg.showPage("toolbars");
+            auto* box = dlg.findChild<QSpinBox*>("driveLabelChars");
+            CHECK(box && box->value() == 16);
+            if (box) box->setValue(1);
+            dlg.apply();
+        }
+        CHECK(DisplayConfig::load().driveLabelChars == 1);
+        for (QAction* a : driveButtons()) CHECK(a->text() == ell && a->toolTip().contains('\n'));
+        CHECK(DisplayConfig::save(before));
+        before.applyGlobal();
+        for (QAction* a : driveButtons()) CHECK(a->text() != ell && !a->toolTip().contains('\n'));
         l->close();
     }
 

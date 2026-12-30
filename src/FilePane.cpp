@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Sven Lübke
 #include "FilePane.h"
+#include "FolderCompare.h"
 #include "Commands.h"
 #include "FindResults.h"
 #include <QDateTime>
@@ -14,6 +15,7 @@
 #include "ContextMenu.h"
 #include "DragImage.h"
 #include <QApplication>
+#include <QFocusEvent>
 #include <QClipboard>
 #include "InlineRename.h"
 #include "Archive.h"
@@ -68,15 +70,34 @@
 
 using C = DisplayConfig;
 
-/// Remembered filter texts, shared by all file displays (most recent first).
-static QStringList& filterHistory()
+/// Remembered filter texts, shared by all file displays (most recent first; FilePane::filterHistory).
+static QStringList& recentFilters()
 {
     static QStringList h;
     return h;
 }
 
+/// The most filters recentFilters keeps.
+static constexpr int kFilterHistorySize = 20;
+
 
 namespace {
+/// The filter bar's text field with its drop-down: the recent filters are filled in each time the drop-down
+/// opens (beforePopup), so it shows those remembered meanwhile, also in other file displays.
+class FilterCombo : public QComboBox
+{
+public:
+    using QComboBox::QComboBox;
+    std::function<void()> beforePopup;
+
+    /// Fills the list (beforePopup), then opens it.
+    void showPopup() override
+    {
+        if (beforePopup) beforePopup();
+        QComboBox::showPopup();
+    }
+};
+
 /// Scrolls the list sideways while a column header is dragged near or past the left or right edge, and keeps
 /// the place where the column would go up to date. Qt's own scrolling for this starts at 1 pixel per 50 ms,
 /// stops soon and leaves that place where it was, so moving a column into the hidden part of a narrow pane
@@ -249,11 +270,15 @@ FilePane::FilePane(const QString& path, QWidget* parent)
     m_pathRow->addWidget(m_pathSep);
     m_pathRow->addWidget(m_pathTools);
     lay->addWidget(pathFrame);
-    m_banner = new QLabel(this);
+    m_bannerBox = new QFrame(this);   // the text and its buttons side by side: the buttons never cover the text
+    m_bannerBox->setObjectName("bannerBox");
+    m_banner = new QLabel(m_bannerBox);
     m_banner->setObjectName("remoteBanner");
     m_banner->setWordWrap(true);
     m_banner->setTextInteractionFlags(Qt::TextSelectableByMouse);
     connect(this, &FilePane::pathChanged, this, [] { dropUnusedConnections(); });   // left a server, maybe
+    connect(this, &FilePane::pathChanged, this, &FilePane::updateCompareColumn);
+    connect(FolderCompare::notifier(), &FolderCompare::Notifier::changed, this, &FilePane::updateCompareColumn);
     m_banner->setContextMenuPolicy(Qt::CustomContextMenu);   // Copy: the selection, or the whole message
     connect(m_banner, &QWidget::customContextMenuRequested, this, [this] {
         auto* m = new QMenu(m_banner);
@@ -264,30 +289,31 @@ FilePane::FilePane(const QString& path, QWidget* parent)
         connect(copy, &QAction::triggered, m, [text] { QGuiApplication::clipboard()->setText(text); });
         ContextMenu::exec(m);
     });
-    m_banner->hide();
-    lay->addWidget(m_banner);
+    m_bannerBox->hide();
+    lay->addWidget(m_bannerBox);
     {   // an error can be closed: an x at its right end (progress messages go away by themselves)
-        auto* bl = new QHBoxLayout(m_banner);
+        auto* bl = new QHBoxLayout(m_bannerBox);
         bl->setContentsMargins(0, 0, 2, 0);
-        bl->addStretch(1);
-        m_bannerAction = new QToolButton(m_banner);   // what can be done about it (setBannerAction)
+        bl->setSpacing(4);
+        bl->addWidget(m_banner, 1);
+        m_bannerAction = new QToolButton(m_bannerBox);   // what can be done about it (setBannerAction)
         m_bannerAction->setObjectName("bannerAction");
         m_bannerAction->setCursor(Qt::ArrowCursor);
         m_bannerAction->hide();
         bl->addWidget(m_bannerAction, 0, Qt::AlignVCenter);
         connect(m_bannerAction, &QToolButton::clicked, this, [this] {
             const std::function<void()> run = m_bannerRun;   // it may show another message
-            m_banner->hide();
+            m_bannerBox->hide();
             if (run) run();
         });
-        auto* close = new QToolButton(m_banner);
+        auto* close = new QToolButton(m_bannerBox);
         close->setObjectName("bannerClose");
         close->setText(QStringLiteral("\u2715"));
         close->setAutoRaise(true);
         close->setCursor(Qt::ArrowCursor);
         close->setToolTip(tr("Close this message"));
         bl->addWidget(close, 0, Qt::AlignVCenter);
-        connect(close, &QToolButton::clicked, m_banner, &QWidget::hide);
+        connect(close, &QToolButton::clicked, m_bannerBox, &QWidget::hide);
     }
     connect(m_pathBar, &PathBar::navigateRequested, this, [this](const QString& p) {
         emit activated();
@@ -317,23 +343,29 @@ FilePane::FilePane(const QString& path, QWidget* parent)
             m_pathBar->setPath(url);
             emit pathChanged(url);
         }
-        m_banner->hide();
+        m_bannerBox->hide();
         scheduleStats();
         if (m_pendingRow >= 0 || m_pendingTop >= 0) pendingLoaded();
+        pickPendingPath();
         emit remoteLoaded();
+        if (m_remote->changed()) emit readAgain();
+    });
+    // Preferences > File Displays > Servers: the server folder shown is read again now and then. Not while it is
+    // being read, renamed in or dragged from, and not while the pane is not on screen.
+    connect(&m_serverTimer, &QTimer::timeout, this, [this] {
+        const QWidget* f = QApplication::focusWidget();   // the name editor of a rename
+        if (!Remote::isRemote(m_path) || !isVisible() || m_remote->isLoading()
+            || QApplication::mouseButtons() != Qt::NoButton || (f && f != currentView() && currentView()->isAncestorOf(f)))
+            return;
+        m_remote->reload();
     });
     // When a job changed the folder shown, it is read again once the job ends. Remote folders are not watched
     // by the system at all. Local ones are, but Windows tells the list only that a file appeared (often still
     // empty while it is being copied), not that it grew: the last file a job wrote showed 0 KB.
     connect(&JobQueue::instance(), &JobQueue::jobAdded, this, [this](Job* job) {
-        QSet<QString> dirs{job->destination()};
-        for (const QString& s : job->sources()) dirs.insert(Vfs::parentOf(s));
+        const QSet<QString> dirs = job->touchedFolders();
         connect(job, &Job::finished, this, [this, dirs] {
-            if (m_isRemote) {
-                if (dirs.contains(m_path) || isResults()) m_remote->reload();   // results: files may be gone
-            } else if (dirs.contains(m_path)) {
-                refresh();
-            }
+            if (dirs.contains(m_path) || (m_isRemote && isResults())) refresh();   // results: files may be gone
         });
     });
     connect(m_remote, &RemoteModel::failed, this, [this](const QString&, const QString& message) {
@@ -345,6 +377,12 @@ FilePane::FilePane(const QString& path, QWidget* parent)
 
     m_view = new FileView(this);
     m_view->setModel(m_proxy);
+    // the two lists of a comparison scroll, and open and close folders, together
+    connect(m_view->verticalScrollBar(), &QScrollBar::valueChanged, this, &FilePane::reportCompareScroll);
+    connect(FolderCompare::notifier(), &FolderCompare::Notifier::scrolled, this, &FilePane::scrollAlong);
+    connect(m_view, &QTreeView::expanded, this, [this](const QModelIndex& i) { reportCompareExpanded(i, true); });
+    connect(m_view, &QTreeView::collapsed, this, [this](const QModelIndex& i) { reportCompareExpanded(i, false); });
+    connect(FolderCompare::notifier(), &FolderCompare::Notifier::expanded, this, &FilePane::expandAlong);
     m_view->setRootIsDecorated(false);
     m_view->setItemsExpandable(false);
     m_view->setExpandsOnDoubleClick(false);   // double-click runs the configured action instead
@@ -433,7 +471,9 @@ FilePane::FilePane(const QString& path, QWidget* parent)
     auto* funnel = new QLabel(m_filterBar);
     funnel->setPixmap(Icons::get("builtin:filter").pixmap(16, 16));
     fl->addWidget(funnel);
-    m_filterCombo = new QComboBox(m_filterBar);
+    auto* filterCombo = new FilterCombo(m_filterBar);
+    filterCombo->beforePopup = [this] { fillFilterHistory(); };
+    m_filterCombo = filterCombo;
     m_filterCombo->setObjectName("filterCombo");
     m_filterCombo->setEditable(true);
     m_filterCombo->setInsertPolicy(QComboBox::NoInsert);   // history is managed by us
@@ -448,6 +488,13 @@ FilePane::FilePane(const QString& path, QWidget* parent)
     closeBtn->setAutoRaise(true);
     closeBtn->setToolTip(tr("Clear and close the filter (Esc)"));
     fl->addWidget(closeBtn);
+    m_filterPin = new QToolButton(m_filterBar);
+    m_filterPin->setObjectName("filterPin");
+    m_filterPin->setIcon(Icons::get("builtin:pin"));
+    m_filterPin->setCheckable(true);
+    m_filterPin->setAutoRaise(true);
+    m_filterPin->setToolTip(tr("Keep the filter: it stays when a folder or file is opened, until you close it"));
+    fl->addWidget(m_filterPin);
     m_showAll = new QCheckBox(tr("Show everything"), m_filterBar);
     m_showAll->setObjectName("filterShowAll");
     m_showAll->setToolTip(tr("Show all files for now, without losing the filter text"));
@@ -479,6 +526,7 @@ FilePane::FilePane(const QString& path, QWidget* parent)
 
     connect(m_model, &QFileSystemModel::directoryLoaded, this, [this](const QString& p) {
         if (p == m_path && (m_pendingRow >= 0 || m_pendingTop >= 0)) QTimer::singleShot(0, this, [this] { pendingLoaded(); });
+        pickPendingPath();
         if (p == m_path || m_recursive) scheduleStats();
         // recursive view + filter: a folder that was kept until it was read is decided now
         if (m_recursive && !m_proxy->filterText().isEmpty()) m_refilterTimer.start();
@@ -609,30 +657,23 @@ void FilePane::setActive(bool on)
     m_pathBar->setFixedHeight(m_pathEdit->sizeHint().height());
 }
 
-/// native separators for local paths, URLs as they are
-QString FilePane::displayPath(const QString& path)
-{
-    return Remote::isRemote(path) ? path : QDir::toNativeSeparators(path);
-}
-
 /// Whether a remote folder (server, archive, find results) is being read right now.
 bool FilePane::isLoading() const { return m_isRemote && m_remote->isLoading(); }
 /// why the remote folder could not be read ("" if it could)
 QString FilePane::remoteError() const { return m_isRemote ? m_remote->error() : QString(); }
 
 /// Shows text in the bar above the list: an error (red, with a close button) or a note (e.g. "Connecting to ...").
+/// The buttons sit beside the text (m_bannerBox), never on it.
 /// A banner action that belongs to another message is hidden.
 void FilePane::showBanner(const QString& text, bool error)
 {
     if (m_bannerAction && text != m_bannerActionFor) { m_bannerAction->hide(); m_bannerRun = nullptr; }
     m_banner->setText(text);
     m_banner->setProperty("error", error);
-    // room on the right for the close button (errors) and the action button
-    const int right = (error ? 28 : 6) + (m_bannerAction && m_bannerAction->isVisibleTo(m_banner) ? m_bannerAction->sizeHint().width() + 6 : 0);
-    m_banner->setStyleSheet(error ? QStringLiteral("QLabel{background:#fde2e1;color:#8a1f11;padding:4px %1px 4px 6px;}").arg(right)
-                                  : QStringLiteral("QLabel{background:palette(alternate-base);padding:4px %1px 4px 6px;}").arg(right));
-    if (auto* close = m_banner->findChild<QToolButton*>("bannerClose")) close->setVisible(error);
-    m_banner->show();
+    m_bannerBox->setStyleSheet(error ? QStringLiteral("QFrame#bannerBox{background:#fde2e1;}QLabel{color:#8a1f11;padding:4px 6px;}")
+                                     : QStringLiteral("QFrame#bannerBox{background:palette(alternate-base);}QLabel{padding:4px 6px;}"));
+    if (auto* close = m_bannerBox->findChild<QToolButton*>("bannerClose")) close->setVisible(error);
+    m_bannerBox->show();
 }
 
 /// Says above the list that the connection to server (a display name such as "user@host") was closed, with
@@ -646,7 +687,7 @@ void FilePane::showDisconnected(const QString& server)
 /// shows the path as text, selected, ready to type over (Ctrl+L, click on free space)
 void FilePane::editPath()
 {
-    m_pathEdit->setText(m_failedPath.isEmpty() ? displayPath(m_path) : m_failedPath);
+    m_pathEdit->setText(m_failedPath.isEmpty() ? Vfs::shownPath(m_path) : m_failedPath);
     m_pathStack->setCurrentWidget(m_pathEdit);
     m_pathEdit->setFocus();
     m_pathEdit->selectAll();
@@ -659,7 +700,6 @@ void FilePane::setBannerAction(const QString& label, std::function<void()> run)
     m_bannerRun = std::move(run);
     m_bannerAction->setText(label);
     m_bannerAction->show();
-    showBanner(m_banner->text(), m_banner->property("error").toBool());   // room for the button
 }
 
 /// the path field keeps a path that did not open
@@ -678,7 +718,7 @@ void FilePane::showPathButtons()
         m_pathStack->setCurrentWidget(m_pathEdit);
         return;
     }
-    m_pathEdit->setText(displayPath(m_path));
+    m_pathEdit->setText(Vfs::shownPath(m_path));
     m_pathStack->setCurrentWidget(m_pathBar);
 }
 
@@ -695,7 +735,7 @@ QMenu* FilePane::historyMenu(QWidget* parent)
     if (all.isEmpty()) m->addAction(tr("(no folders yet)"))->setEnabled(false);
     QPointer<FilePane> self(this);
     for (const QString& f : all) {
-        QAction* a = m->addAction(Icons::get(Remote::isRemote(f) ? "folder-remote" : "folder"), displayPath(f));
+        QAction* a = m->addAction(Icons::get(Remote::isRemote(f) ? "folder-remote" : "folder"), Vfs::shownPath(f));
         a->setData(f);
         if (f == m_path) {   // where this pane is now
             QFont bold = a->font();
@@ -744,19 +784,33 @@ void FilePane::setShowHidden(bool on)
 // ------------------------------------------------------------------ display format
 
 /// The path of the item in row idx (a proxy index; local path, URL or the find result's path).
-QString FilePane::pathOf(const QModelIndex& idx) const
-{
-    const QModelIndex src = m_proxy->mapToSource(idx.siblingAtColumn(0));
-    if (m_isRemote) return src.isValid() ? m_remote->pathAt(src.row()) : QString();
-    return m_model->filePath(src);
-}
+QString FilePane::pathOf(const QModelIndex& idx) const { return pathOfSource(m_proxy->mapToSource(idx.siblingAtColumn(0))); }
 
 /// Whether the item in row idx (a proxy index) is a folder.
-bool FilePane::isDirIndex(const QModelIndex& idx) const
+bool FilePane::isDirIndex(const QModelIndex& idx) const { return isDirSource(m_proxy->mapToSource(idx.siblingAtColumn(0))); }
+
+/// The path of the item at src, an index of the model shown (the local one or the remote one): a local path,
+/// an `sftp://` URL, a path inside an archive or a find result's path; "" for an invalid index.
+QString FilePane::pathOfSource(const QModelIndex& src) const
 {
-    const QModelIndex src = m_proxy->mapToSource(idx.siblingAtColumn(0));
-    if (m_isRemote) return src.isValid() && m_remote->entry(src.row()).isDir;
-    return m_model->isDir(src);
+    if (!src.isValid()) return {};
+    return src.model() == m_remote ? m_remote->pathAt(src.row()) : m_model->filePath(src);
+}
+
+/// Whether the item at src (an index of either model) is a folder.
+bool FilePane::isDirSource(const QModelIndex& src) const
+{
+    if (!src.isValid()) return false;
+    return src.model() == m_remote ? m_remote->entry(src.row()).isDir : m_model->isDir(src);
+}
+
+/// The bytes of the item at src (an index of either model): a file's size; a folder's calculated size
+/// ("Get Folder Size"), 0 while there is none.
+qint64 FilePane::sizeOfSource(const QModelIndex& src) const
+{
+    if (!src.isValid()) return 0;
+    if (isDirSource(src)) return qMax<qint64>(0, folderSizeOf(pathOfSource(src)));
+    return src.model() == m_remote ? m_remote->entry(src.row()).size : m_model->size(src);
 }
 
 /// Whether the focused item is a folder (false when nothing is focused).
@@ -777,11 +831,7 @@ bool FilePane::isFolder(const QString& path) const
     if (QFileInfo(path).isDir()) return true;
     if (!Remote::isRemote(path) && !(isArchive() && (path == m_path || Vfs::parentOf(path) == m_path))) return false;
     if (path == m_path) return true;
-    if (!m_isRemote || Vfs::parentOf(path) != m_path) return false;
-    const QString name = Vfs::fileName(path);
-    for (int i = 0, n = m_remote->rowCount(); i < n; ++i)
-        if (m_remote->entry(i).name == name) return m_remote->entry(i).isDir;
-    return false;
+    return Vfs::parentOf(path) == m_path && isDirSource(sourceIndexOfPath(path));
 }
 
 /// Shows the columns of cols in that order with their widths; the others are hidden (the Name column always
@@ -798,6 +848,106 @@ void FilePane::applyColumns(const QList<C::ColumnSpec>& cols)
         h->moveSection(h->visualIndex(logical), visual++);
         h->resizeSection(logical, s.width > 0 ? s.width : C::defaultWidth(logical));
     }
+    m_compareShown = false;   // shown again if a comparison still wants it
+    updateCompareColumn();
+}
+
+/// The Compare columns (the box of what Synchronize does as the first column, the state after the name) while
+/// the folder is part of a comparison on show, and the items it lists (filtered by
+/// FileSortProxy through FolderCompare::passes) (FolderCompare::covers): shown right
+/// after the name when it is not one of the configured columns, and hidden again afterwards. Such a column is
+/// left out of headerColumns, so it is never saved. A comparison of subfolders turns on the recursive view the
+/// same way (not saved either, see display). Also repaints the column (and sorts again by it) when the
+/// comparison changed. Called when the folder or a comparison changes, and after applyColumns.
+void FilePane::updateCompareColumn()
+{
+    QHeaderView* h = m_view->header();
+    if (h->count() <= C::CompareAction) return;
+    bool deep = false;
+    const bool want = !isResults() && FolderCompare::covers(m_path, &deep);
+    // a comparison of subfolders shows them as a tree (the recursive view), to the differences inside; back to
+    // the view before when it ends or the folder is no longer part of it. Only on these changes: turned off
+    // during the comparison, it stays off.
+    if (const bool tree = want && deep; tree != m_compareTree) {
+        if (tree) m_recursiveBefore = m_recursive;
+        m_compareTree = tree;
+        setRecursive(tree || m_recursiveBefore);
+    }
+    if (want && !m_compareShown && (h->isSectionHidden(C::Compare) || h->isSectionHidden(C::CompareAction))) {
+        for (int col : {C::CompareAction, C::Compare}) {
+            h->setSectionHidden(col, false);
+            h->resizeSection(col, C::defaultWidth(col));
+        }
+        h->moveSection(h->visualIndex(C::CompareAction), 0);   // the box first, before the name
+        h->moveSection(h->visualIndex(C::Compare), h->visualIndex(C::Name) + 1);   // the state after it
+        m_compareShown = true;
+    } else if (!want && m_compareShown) {
+        h->setSectionHidden(C::Compare, true);
+        h->setSectionHidden(C::CompareAction, true);
+        m_compareShown = false;
+    }
+    if (want || m_compareFiltered) m_proxy->refilter();   // which items it lists (the panel's Show buttons)
+    m_compareFiltered = want;
+    if (h->sortIndicatorSection() == C::Compare) m_proxy->invalidate();
+    m_view->viewport()->update();
+}
+
+/// The list was scrolled: while it is part of a comparison, its rows on show (path and position, from the top)
+/// go to the other list (FolderCompare::reportScroll, scrollAlong), which scrolls to the same items.
+void FilePane::reportCompareScroll()
+{
+    if (!m_compareShown || m_following || currentView() != m_view) return;
+    QStringList paths;
+    QList<int> tops;
+    const int height = m_view->viewport()->height();
+    for (QModelIndex i = m_view->QTreeView::indexAt(QPoint(0, 0)); i.isValid(); i = m_view->indexBelow(i)) {
+        const int top = m_view->visualRect(i).top();
+        if (top >= height) break;
+        paths << pathOf(i);
+        tops << top;
+    }
+    if (!paths.isEmpty()) FolderCompare::reportScroll(this, paths, tops);
+}
+
+/// The other list of a comparison scrolled (reportCompareScroll): scrolls so that the first of its rows that
+/// this list shows too (the same name on this side, FolderCompare::counterpart) is at the same height.
+void FilePane::scrollAlong(const QObject* source, const QStringList& paths, const QList<int>& tops)
+{
+    if (source == this || !m_compareShown || currentView() != m_view) return;
+    for (int k = 0; k < paths.size(); ++k) {
+        const QString other = FolderCompare::counterpart(paths.at(k));
+        if (other.isEmpty()) continue;
+        const QModelIndex i = indexOfPath(other);
+        const QRect r = i.isValid() ? m_view->visualRect(i) : QRect();
+        if (r.isEmpty()) continue;   // not listed here, or in a closed folder
+        QScrollBar* bar = m_view->verticalScrollBar();
+        const int shift = r.top() - tops.at(k);
+        m_following = true;
+        bar->setValue(bar->value() + (m_view->verticalScrollMode() == QAbstractItemView::ScrollPerPixel
+                                          ? shift : shift / qMax(1, r.height())));
+        m_following = false;
+        return;
+    }
+}
+
+/// A folder was opened or closed in the tree: while the list is part of a comparison, the other list does the
+/// same (FolderCompare::reportExpanded, expandAlong).
+void FilePane::reportCompareExpanded(const QModelIndex& folder, bool open)
+{
+    if (m_compareShown && !m_following) FolderCompare::reportExpanded(this, pathOf(folder), open);
+}
+
+/// The other list of a comparison opened or closed `folder` (reportCompareExpanded): the same folder on this
+/// side (FolderCompare::counterpart) is opened or closed too, if this list shows it.
+void FilePane::expandAlong(const QObject* source, const QString& folder, bool open)
+{
+    if (source == this || !m_compareShown) return;
+    const QString other = FolderCompare::counterpart(folder);
+    const QModelIndex i = other.isEmpty() ? QModelIndex() : indexOfPath(other);
+    if (!i.isValid() || m_view->isExpanded(i) == open) return;
+    m_following = true;
+    m_view->setExpanded(i, open);
+    m_following = false;
 }
 
 /// The columns the header shows now, in their order and with their widths.
@@ -807,6 +957,7 @@ QList<DisplayConfig::ColumnSpec> FilePane::headerColumns() const
     const QHeaderView* h = m_view->header();
     for (int v = 0; v < h->count(); ++v) {
         const int logical = h->logicalIndex(v);
+        if ((logical == C::Compare || logical == C::CompareAction) && m_compareShown) continue;   // for a comparison only
         if (!h->isSectionHidden(logical)) cols << C::ColumnSpec{C::columnId(logical), h->sectionSize(logical)};
     }
     return cols;
@@ -873,6 +1024,9 @@ void FilePane::applyDisplay(const DisplayConfig& cfg, bool applyRecursiveDefault
     m_filterKey = cfg.filterKey;
     m_filterFolders = cfg.filterFolders;
     m_filterCloseOnAction = cfg.filterCloseOnAction;
+    m_selectFolderLeft = cfg.selectFolderLeft;
+    if (cfg.serverRefreshSeconds > 0) m_serverTimer.start(cfg.serverRefreshSeconds * 1000);
+    else m_serverTimer.stop();
     if (!filterText().isEmpty()) setFilterText(filterText());
     setThumbnailSize(cfg.thumbnailSize);
     m_iconView->setThumbnailLayout(cfg.thumbnailShape, cfg.thumbnailGap);
@@ -917,7 +1071,9 @@ DisplayConfig FilePane::display() const
     c.filterKey = m_filterKey;
     c.filterFolders = m_filterFolders;
     c.filterCloseOnAction = m_filterCloseOnAction;
-    c.recursive = m_recursive;
+    c.selectFolderLeft = m_selectFolderLeft;
+    c.serverRefreshSeconds = m_serverTimer.isActive() ? m_serverTimer.interval() / 1000 : 0;
+    c.recursive = m_compareTree ? m_recursiveBefore : m_recursive;   // not the one for a comparison
     c.recursiveDepth = m_depth;
     c.viewMode = m_viewMode;
     c.thumbnailSize = m_iconView->thumbnailSize();
@@ -960,7 +1116,8 @@ void FilePane::showHeaderMenu(const QPoint& pos)
         a->setCheckable(true);
         a->setChecked(!h->isSectionHidden(i));
         a->setEnabled(i != C::Name);   // the name column cannot be hidden
-        connect(a, &QAction::toggled, this, [h, i](bool on) {
+        connect(a, &QAction::toggled, this, [this, h, i](bool on) {
+            if (i == C::Compare || i == C::CompareAction) m_compareShown = false;   // chosen here: the pane's own now
             h->setSectionHidden(i, !on);
             if (on) { h->moveSection(h->visualIndex(i), h->count() - 1); h->resizeSection(i, C::defaultWidth(i)); }
         });
@@ -989,6 +1146,25 @@ void FilePane::showHeaderMenu(const QPoint& pos)
         emit commandRequested(QString(Cmd::SettingsPreferences), {{"page", "columns"}});
     });
     menu.exec(h->mapToGlobal(pos));
+}
+
+/// A left click on an item's box in the Copy column (DisplayConfig::CompareAction) changes what Synchronize does
+/// with it (FolderCompare::requestAction; ComparePanel picks the next choice): for every selected item when the
+/// clicked one is selected, else for that one. The selection stays as it is; two quick clicks are two changes
+/// (not "open"). True when the click was taken.
+bool FilePane::compareBoxClick(QEvent* ev)
+{
+    if (ev->type() != QEvent::MouseButtonPress && ev->type() != QEvent::MouseButtonDblClick) return false;
+    auto* me = static_cast<QMouseEvent*>(ev);
+    if (me->button() != Qt::LeftButton || me->modifiers() != Qt::NoModifier) return false;
+    // the cell under the mouse, also where "select by name" makes FileView::indexAt see only the name
+    const QModelIndex idx = m_view->QTreeView::indexAt(me->position().toPoint());
+    if (!idx.isValid() || idx.column() != C::CompareAction || idx.data(Qt::DecorationRole).isNull()) return false;
+    const QString clicked = pathOf(idx);
+    QStringList paths{clicked};
+    if (m_view->selectionModel()->isSelected(idx.siblingAtColumn(0))) paths = selectedPaths();
+    FolderCompare::requestAction(paths, clicked);
+    return true;
 }
 
 /// Whether folders are sorted before files.
@@ -1059,7 +1235,7 @@ void FilePane::processExpandQueue()
     }
     if (m_expandQueue.isEmpty()) {
         m_expandTimer.stop();
-        if (m_expandBanner) { m_banner->hide(); m_expandBanner = false; }
+        if (m_expandBanner) { m_bannerBox->hide(); m_expandBanner = false; }
         scheduleStats();
     }
 }
@@ -1070,7 +1246,7 @@ void FilePane::stopExpanding()
     m_expandQueue.clear();
     m_expandTimer.stop();
     m_expandedFolders = 0;
-    if (m_expandBanner) { m_banner->hide(); m_expandBanner = false; }
+    if (m_expandBanner) { m_bannerBox->hide(); m_expandBanner = false; }
 }
 
 /// Switches the recursive view on (the subfolders' items too, up to the configured depth, opened in the
@@ -1121,7 +1297,7 @@ void FilePane::setRemoteMode(bool on)
     m_proxy->setRemoteActive(on);
     applyColumns(shown);
     m_view->sortByColumn(qMax(0, C::columnIndex(d.sortColumn)), d.sortDescending ? Qt::DescendingOrder : Qt::AscendingOrder);
-    if (!on) m_banner->hide();
+    if (!on) m_bannerBox->hide();
     showColumnSet();   // back from find results: the folder columns
 }
 
@@ -1145,8 +1321,9 @@ bool FilePane::navigateRemote(const QString& url, bool rec)
 /// A server folder or a folder inside an archive: listed on a worker thread by the remote model.
 void FilePane::showVirtual(const QString& u, bool rec, const QString& waitText)
 {
+    const QString from = m_path;   // for selectFolderLeft
     setRemoteMode(true);
-    m_banner->hide();
+    m_bannerBox->hide();
     m_path = u;
     m_view->setCurrentDir(u);
     m_iconView->setCurrentDir(u);
@@ -1156,7 +1333,7 @@ void FilePane::showVirtual(const QString& u, bool rec, const QString& waitText)
     setRootIndex(QModelIndex());
     showColumnSet();   // find results have their own columns (with Location)
     m_failedPath.clear();
-    m_pathEdit->setText(displayPath(u));
+    m_pathEdit->setText(Vfs::shownPath(u));
     m_pathBar->setPath(u);
     // A quick answer (connection already open, small archive) should not flash a banner.
     QTimer::singleShot(250, this, [this, u, waitText] {
@@ -1165,6 +1342,7 @@ void FilePane::showVirtual(const QString& u, bool rec, const QString& waitText)
     if (rec) record(u);
     emit pathChanged(u);
     scheduleStats();
+    selectFolderLeft(from);
 }
 
 static QString networkRoot(const QString& p);   // below
@@ -1172,9 +1350,11 @@ static QString networkRoot(const QString& p);   // below
 /// Opens a folder of any kind: path aliases, a locked tab's guard, sftp://, find results, archives (and
 /// folders inside them), local folders; network shares are checked on a worker thread first (goWhenReachable).
 /// record: add it to Back/Forward. Returns false when it can't be opened (the message shows above the list).
+/// A folder above the one shown before: the subfolder on the way is selected (selectFolderLeft).
 /// Used by goTo, Back/Forward, Up and the path field.
 bool FilePane::navigate(const QString& typed, bool record)
 {
+    const QString from = m_path;   // for selectFolderLeft
     // an alias ("docs", "docs/2024", "/docs"; Preferences > General > Path Aliases)
     const QString alias = PathAliases::resolve(typed);
     const QString path = alias.isEmpty() ? typed : alias;
@@ -1184,8 +1364,9 @@ bool FilePane::navigate(const QString& typed, bool record)
         if (want != m_path && m_lockGuard(want)) return true;
     }
     clearPendingRow();   // a place asked for belongs to the folder before
+    m_pendingPath.clear();
     ++m_navGen;   // a network check still out for an earlier request loses to this one
-    if (m_netWaiting) { m_netWaiting = false; m_banner->hide(); }
+    if (m_netWaiting) { m_netWaiting = false; m_bannerBox->hide(); }
     if (Remote::isRemote(path.trimmed())) return navigateRemote(path.trimmed(), record);
     if (FindResults::isResults(path.trimmed())) {
         showVirtual(path.trimmed(), record, tr("Reading the find results\u2026"));
@@ -1253,7 +1434,23 @@ bool FilePane::navigate(const QString& typed, bool record)
     if (record) this->record(p);
     emit pathChanged(p);
     scheduleStats();
+    selectFolderLeft(from);
     return true;
+}
+
+/// Back in a folder above the one shown before (`from`): the first folder on the way down to it is the selected
+/// item, for every kind of folder (local, server, archive; out of an archive: the archive file), when
+/// Preferences > Mouse say so (selectFolderLeft). Called by navigate and showVirtual once the new folder is set.
+void FilePane::selectFolderLeft(const QString& from)
+{
+    if (!m_selectFolderLeft || from.isEmpty() || isResults() || FindResults::isResults(from)) return;
+    QString child = from;
+    for (QString up = Vfs::parentOf(child); !up.isEmpty() && up != child; child = up, up = Vfs::parentOf(child)) {
+        if (Remote::isRemote(up) ? up == m_path : Platform::pathsEqual(up, m_path)) {
+            selectPath(child);
+            return;
+        }
+    }
 }
 
 /// The share a path lies on ("O:/", "//server/share", a network mount on Linux), or "" for a local path.
@@ -1285,7 +1482,7 @@ void FilePane::goWhenReachable(const QString& path, const QString& root, bool re
     Async::run(this, [root] { return QFileInfo::exists(root); }, [this, gen, path, record, shown](bool reachable) {
         if (gen != m_navGen) return;   // went elsewhere meanwhile
         m_netWaiting = false;
-        m_banner->hide();
+        m_bannerBox->hide();
         bool went = false;
         if (reachable) {   // the connection is up now: navigate()'s own checks are quick
             m_netChecked = true;
@@ -1306,16 +1503,13 @@ void FilePane::goWhenReachable(const QString& path, const QString& root, bool re
 /// Opens path and adds it to the history (navigate). Example: pane->goTo("D:/Projects")
 void FilePane::goTo(const QString& path) { navigate(path, true); }
 
-/// Opens the folder above; out of an archive or a server folder the folder left becomes the focused item.
+/// Opens the folder above (navigate selects the folder left, Preferences > Mouse; out of an archive: the
+/// archive file).
 void FilePane::goUp()
 {
     if (m_isRemote) {
         const QString parent = Vfs::parentOf(m_path);
-        if (parent.isEmpty()) return;
-        const QString from = m_path;
-        navigate(parent, true);
-        // out of an archive: the archive file is the current item
-        if (!isArchive() && !Remote::isRemote(from)) selectPath(from);
+        if (!parent.isEmpty()) navigate(parent, true);
         return;
     }
     QDir d(m_path);
@@ -1338,12 +1532,16 @@ void FilePane::goForward()
 void FilePane::refresh()
 {
     FolderSize::forgetBelow(m_path);   // calculated folder sizes are read again on request
-    if (m_isRemote) { m_remote->reload(); return; }
+    if (m_isRemote) {
+        m_remote->reload();   // changes the rows in place; emits readAgain when something changed
+        return;
+    }
     const QString p = m_path;
     m_model->setRootPath(QDir::rootPath());
     m_model->setRootPath(p);
     setRootIndex(m_proxy->mapFromSource(m_model->index(p)));
     scheduleStats();
+    emit readAgain();
 }
 
 /// Selects every item shown.
@@ -1371,38 +1569,40 @@ bool FilePane::isRenaming() const
         && currentView()->findChild<QWidget*>(QStringLiteral("renameEditor"))->isVisible();
 }
 
-/// Makes path the focused and only selected item, scrolled into view; a local folder still being read selects
-/// it once it is loaded. Example: pane->selectPath("D:/Projects/readme.txt")
+/// Makes path the focused and only selected item, scrolled into view, in every kind of folder (local, server,
+/// archive, find results); in a folder still being read once it is loaded (pickPendingPath).
+/// Example: pane->selectPath("D:/Projects/readme.txt")
 void FilePane::selectPath(const QString& path)
 {
-    if (isResults()) {   // a row of the results
-        for (int r = 0, n = m_remote->rowCount(); r < n; ++r) {
-            if (m_remote->pathAt(r) != QDir::cleanPath(QDir::fromNativeSeparators(path))) continue;
-            const QModelIndex i = m_proxy->mapFromSource(m_remote->index(r, 0));
-            if (!i.isValid()) return;
-            m_view->selectionModel()->setCurrentIndex(i, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
-            currentView()->scrollTo(i);
-            return;
-        }
-        return;
-    }
-    auto pick = [this, path] {
-        if (m_isRemote) return false;
-        const QModelIndex i = m_proxy->mapFromSource(m_model->index(path));
-        if (!i.isValid()) return false;
-        m_view->selectionModel()->setCurrentIndex(i, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
-        currentView()->scrollTo(i);
-        return true;
-    };
-    if (pick()) return;
-    // the folder is still being read
-    auto* conn = new QMetaObject::Connection;
-    *conn = connect(m_model, &QFileSystemModel::directoryLoaded, this, [this, pick, conn, want = Vfs::parentOf(path)](const QString& dir) {
-        if (QDir::cleanPath(dir) != QDir::cleanPath(want) && m_path != want) return;
-        pick();
-        disconnect(*conn);
-        delete conn;
-    });
+    m_pendingPath = path;
+    pickPendingPath();
+}
+
+/// Selects the item selectPath asked for, if the list has it now; true when it was there. Also called when a
+/// folder has been read (local and remote).
+bool FilePane::pickPendingPath()
+{
+    if (m_pendingPath.isEmpty()) return false;
+    const QModelIndex i = indexOfPath(m_pendingPath);
+    if (!i.isValid()) return false;
+    m_pendingPath.clear();
+    m_view->selectionModel()->setCurrentIndex(i, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    currentView()->scrollTo(i);
+    return true;
+}
+
+/// The list's row of path (a local path, `sftp://` URL, a path inside an archive, a find result), invalid when
+/// the list doesn't show it (yet, or the filter hides it).
+QModelIndex FilePane::indexOfPath(const QString& path) const { return m_proxy->mapFromSource(sourceIndexOfPath(path)); }
+
+/// The index of path in the model shown (shown in the list or not); invalid when that model doesn't have it.
+QModelIndex FilePane::sourceIndexOfPath(const QString& path) const
+{
+    const QString want = Remote::isRemote(path) ? path : QDir::cleanPath(QDir::fromNativeSeparators(path));
+    if (m_proxy->sourceModel() != m_remote) return m_model->index(want);
+    for (int r = 0, n = m_remote->rowCount(); r < n; ++r)
+        if (m_remote->pathAt(r) == want) return m_remote->index(r, 0);
+    return {};
 }
 
 /// The row of the focused item among the items of the folder shown, in the order shown (0 = the first);
@@ -1644,16 +1844,9 @@ FilePane::Stats FilePane::stats() const
         m_totDirs = m_totFiles = 0;
         m_totBytes = 0;
         forEachVisibleRow([this](const QModelIndex& i) {
-            if (m_isRemote) {
-                const int row = m_proxy->mapToSource(i).row();
-                const Remote::Entry& e = m_remote->entry(row);
-                if (e.isDir) { ++m_totDirs; m_totBytes += qMax<qint64>(0, folderSizeOf(m_remote->pathAt(row))); }
-                else { ++m_totFiles; m_totBytes += e.size; }
-                return;
-            }
-            const QFileInfo fi = m_model->fileInfo(m_proxy->mapToSource(i));
-            if (fi.isDir()) { ++m_totDirs; m_totBytes += qMax<qint64>(0, folderSizeOf(fi.absoluteFilePath())); }
-            else { ++m_totFiles; m_totBytes += fi.size(); }
+            const QModelIndex src = m_proxy->mapToSource(i.siblingAtColumn(0));
+            ++(isDirSource(src) ? m_totDirs : m_totFiles);
+            m_totBytes += sizeOfSource(src);   // folders with their "Get Folder Size" result, once there is one
         });
         m_totalsDirty = false;
     }
@@ -1662,60 +1855,85 @@ FilePane::Stats FilePane::stats() const
     s.totFiles = m_totFiles;
     s.totBytes = m_totBytes;
     for (const QModelIndex& i : selectedRowIndexes()) {
-        if (m_isRemote) {
-            const int row = m_proxy->mapToSource(i).row();
-            const Remote::Entry& e = m_remote->entry(row);
-            if (e.isDir) { ++s.selDirs; s.selBytes += qMax<qint64>(0, folderSizeOf(m_remote->pathAt(row))); }
-            else { ++s.selFiles; s.selBytes += e.size; }
-            continue;
-        }
-        const QFileInfo fi = m_model->fileInfo(m_proxy->mapToSource(i));
-        // folders count with their "Get Folder Size" result, once there is one
-        if (fi.isDir()) { ++s.selDirs; s.selBytes += qMax<qint64>(0, folderSizeOf(fi.absoluteFilePath())); }
-        else { ++s.selFiles; s.selBytes += fi.size(); }
+        const QModelIndex src = m_proxy->mapToSource(i.siblingAtColumn(0));
+        ++(isDirSource(src) ? s.selDirs : s.selFiles);
+        s.selBytes += sizeOfSource(src);
     }
     return s;
 }
 
 // ------------------------------------------------------------------ filter bar
 
-/// Opens the filter bar with its recent filters in the drop-down; initial (if not null) becomes the text.
-void FilePane::openFilterBar(const QString& initial)
+/// Opens the filter bar; initial (if not null) becomes the text. focus: the text field gets the focus (not
+/// when a session or layout brings a kept filter back).
+void FilePane::openFilterBar(const QString& initial, bool focus)
 {
-    {   // fresh history in the drop-down, without touching the text being edited
-        const QSignalBlocker b(m_filterCombo);
-        const QString cur = m_filterEdit->text();
-        m_filterCombo->clear();
-        m_filterCombo->addItems(filterHistory());
-        m_filterCombo->setCurrentIndex(-1);
-        m_filterEdit->setText(cur);
-    }
+    fillFilterHistory();
     m_filterBar->show();
     if (!initial.isNull()) m_filterEdit->setText(initial);
+    if (!focus) return;
     m_filterEdit->setFocus();
     m_filterEdit->end(false);
 }
 
-/// Puts the filter text at the top of the recent filters (20 are kept).
+/// Puts the recent filters (filterHistory) into the drop-down, without touching the text being edited.
+/// Used when the bar opens and each time the drop-down opens (FilterCombo::beforePopup).
+void FilePane::fillFilterHistory()
+{
+    const QSignalBlocker b(m_filterCombo);
+    const QString cur = m_filterEdit->text();
+    const int pos = m_filterEdit->cursorPosition();
+    m_filterCombo->clear();
+    m_filterCombo->addItems(recentFilters());
+    m_filterCombo->setCurrentIndex(-1);
+    m_filterEdit->setText(cur);
+    m_filterEdit->setCursorPosition(pos);
+}
+
+/// Puts the filter text at the top of the recent filters (kFilterHistorySize are kept). Used on Enter, on
+/// leaving the text field and on closing the bar.
 void FilePane::rememberFilter()
 {
     const QString t = m_filterEdit->text().trimmed();
     if (t.isEmpty()) return;
-    QStringList& h = filterHistory();
+    QStringList h = recentFilters();
     h.removeAll(t);
     h.prepend(t);
-    while (h.size() > 20) h.removeLast();
+    setFilterHistory(h);
 }
 
-/// Closes the filter bar and clears the filter (the text goes into the recent filters); the list gets the focus.
+/// The recent filters of all file displays, the newest first. Saved with the session (Layouts::saveSession).
+QStringList FilePane::filterHistory() { return recentFilters(); }
+
+/// Sets the recent filters (empty texts are left out, at most kFilterHistorySize). Used by rememberFilter and
+/// by Layouts::restoreSession.
+void FilePane::setFilterHistory(const QStringList& texts)
+{
+    QStringList& h = recentFilters();
+    h.clear();
+    for (const QString& t : texts)
+        if (!t.trimmed().isEmpty() && !h.contains(t.trimmed()) && h.size() < kFilterHistorySize) h << t.trimmed();
+}
+
+/// Closes the filter bar and clears the filter (the text goes into the recent filters) and its pin. The list
+/// gets the focus when the focus was in the bar.
 void FilePane::closeFilterBar()
 {
+    const bool hadFocus = m_filterBar->isAncestorOf(QApplication::focusWidget());
     rememberFilter();
+    m_filterPin->setChecked(false);
     m_showAll->setChecked(false);
     m_filterEdit->clear();   // -> setFilterText("")
     m_filterBar->hide();
-    currentView()->setFocus();
+    if (hadFocus) currentView()->setFocus();
 }
+
+/// Whether the filter is kept (the pin in the filter bar): opening an item does not close it.
+bool FilePane::filterPinned() const { return filterBarVisible() && m_filterPin->isChecked(); }
+
+/// Keeps the filter (on) or lets it go with the next opened item, as Preferences say (off). Used by the
+/// session and layouts (Layouts::apply) and by view.filter {"pin": true}.
+void FilePane::setFilterPinned(bool on) { m_filterPin->setChecked(on); }
 
 /// Filters the list by text (wildcards, as typed in the filter bar); "" shows everything.
 void FilePane::setFilterText(const QString& text)
@@ -1742,21 +1960,14 @@ FilePane::FilterStats FilePane::filterStats() const
     if (m_filterBar->isHidden()) return st;
     st.active = !filterText().isEmpty();
     st.showEverything = m_showAll->isChecked();
-    auto countHidden = [&](const QModelIndex& proxyParent) {
-        if (m_isRemote) {
-            for (int i = 0, n = m_remote->rowCount(); i < n; ++i) {
-                if (m_proxy->mapFromSource(m_remote->index(i, 0)).isValid()) continue;
-                const Remote::Entry& e = m_remote->entry(i);
-                if (e.isDir) ++st.hidDirs; else { ++st.hidFiles; st.hidBytes += e.size; }
-            }
-            return;
-        }
-        const QModelIndex src = m_proxy->mapToSource(proxyParent);
-        for (int i = 0, n = m_model->rowCount(src); i < n; ++i) {
-            const QModelIndex c = m_model->index(i, 0, src);
+    auto countHidden = [&](const QModelIndex& proxyParent) {   // the rows of the model shown the filter hides
+        const QAbstractItemModel* m = m_proxy->sourceModel();
+        const QModelIndex src = m_proxy->mapToSource(proxyParent);   // a server folder: invalid, its rows are flat
+        for (int i = 0, n = m->rowCount(src); i < n; ++i) {
+            const QModelIndex c = m->index(i, 0, src);
             if (m_proxy->mapFromSource(c).isValid()) continue;
-            if (m_model->isDir(c)) ++st.hidDirs;
-            else { ++st.hidFiles; st.hidBytes += m_model->size(c); }
+            if (isDirSource(c)) ++st.hidDirs;
+            else { ++st.hidFiles; st.hidBytes += sizeOfSource(c); }
         }
     };
     countHidden(m_view->rootIndex());
@@ -1907,7 +2118,7 @@ DisplayConfig::Action FilePane::actionFor(const QString& target, const QString& 
 /// Runs the configured action of `button` ("double", "middle", "right", "back", "forward") for
 /// `target` ("folder", "file", "empty"). Returns false if nothing is configured for it. After the action of
 /// a file or folder (not the right button's menu) an open filter bar is closed and its filter cleared, if
-/// Preferences > File Displays > Filter Bar says so (filterCloseOnAction).
+/// Preferences > File Displays > Filter Bar says so (filterCloseOnAction) and the filter is not pinned.
 bool FilePane::runMouseAction(const QString& target, const QString& button)
 {
     const DisplayConfig::Action a = actionFor(target, button, m_view->currentIndex());
@@ -1916,7 +2127,7 @@ bool FilePane::runMouseAction(const QString& target, const QString& button)
     // a file's or folder's action was the reason for filtering: the filter goes (Preferences > Filter Bar);
     // not for the right button, which only opens the menu
     if (m_filterCloseOnAction && target != QLatin1String("empty") && button != QLatin1String("right")
-        && filterBarVisible())
+        && filterBarVisible() && !filterPinned())
         closeFilterBar();
     return true;
 }
@@ -1925,8 +2136,8 @@ bool FilePane::runMouseAction(const QString& target, const QString& button)
 /// on the message banner is left to the banner's own menu (Copy).
 void FilePane::mousePressEvent(QMouseEvent* e)
 {
-    if (e->button() == Qt::RightButton && m_banner->isVisible()
-        && m_banner->geometry().contains(e->position().toPoint())) {
+    if (e->button() == Qt::RightButton && m_bannerBox->isVisible()
+        && m_bannerBox->geometry().contains(e->position().toPoint())) {
         e->accept();
         return;
     }
@@ -2073,6 +2284,7 @@ bool FilePane::eventFilter(QObject* obj, QEvent* ev)
     }
     if (ev->type() == QEvent::FocusIn || ev->type() == QEvent::MouseButtonPress)
         emit activated();
+    if (obj == m_view->viewport() && compareBoxClick(ev)) return true;   // before a slow click renames
     if (obj == m_view->viewport()) slowClickEvent(m_view, ev);
     else if (obj == m_iconView->viewport()) slowClickEvent(m_iconView, ev);
     if ((obj == m_view || obj == m_iconView) && ev->type() == QEvent::KeyPress) m_slowTimer.stop();
@@ -2099,7 +2311,7 @@ bool FilePane::eventFilter(QObject* obj, QEvent* ev)
     // Esc in the path field: back to the current folder's path; a second Esc returns to the list.
     if (obj == m_pathEdit && ev->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(ev)->key() == Qt::Key_Escape) {
         m_failedPath.clear();   // Esc gives the path that did not open up
-        const QString current = displayPath(m_path);
+        const QString current = Vfs::shownPath(m_path);
         if (m_pathEdit->text() != current) {
             m_pathEdit->setText(current);
             m_pathEdit->selectAll();
@@ -2118,6 +2330,11 @@ bool FilePane::eventFilter(QObject* obj, QEvent* ev)
     if (obj == m_pathEdit && ev->type() == QEvent::FocusOut) {
         QTimer::singleShot(0, this, [this] { if (!m_pathEdit->hasFocus() && editingPath()) showPathButtons(); });
     }
+    // leaving the text field (into the list, ...): the filter typed is one of the recent ones (not for the
+    // drop-down, which takes the focus while it is open)
+    if ((obj == m_filterEdit || obj == m_filterCombo) && ev->type() == QEvent::FocusOut
+        && static_cast<QFocusEvent*>(ev)->reason() != Qt::PopupFocusReason)
+        rememberFilter();
     if ((obj == m_filterEdit || obj == m_filterCombo) && ev->type() == QEvent::KeyPress) {
         auto* ke = static_cast<QKeyEvent*>(ev);
         if (ke->key() == Qt::Key_Escape) { closeFilterBar(); return true; }
@@ -2168,7 +2385,7 @@ void FilePane::openRemoteFile(const QString& url)
         return r;
     }, [this](R r) {
         if (!r.error.isEmpty()) { showBanner(r.error, true); return; }
-        m_banner->hide();
+        m_bannerBox->hide();
         QDesktopServices::openUrl(QUrl::fromLocalFile(r.local));
     });
 }
@@ -2188,7 +2405,7 @@ void FilePane::openArchiveFile(const QString& path)
         return r;
     }, [this](R r) {
         if (!r.error.isEmpty()) { showBanner(r.error, true); return; }
-        m_banner->hide();
+        m_bannerBox->hide();
         if (Archive::isBrowsable(r.local)) navigate(r.local, true);
         else QDesktopServices::openUrl(QUrl::fromLocalFile(r.local));
     });

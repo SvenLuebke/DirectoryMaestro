@@ -80,6 +80,13 @@ QString join(const QString& dir, const QString& name)
     return dir.endsWith('/') ? dir + name : dir + '/' + name;
 }
 
+/// A path as the person reads it: an `sftp://` address as it is, any other path (also one inside an archive)
+/// with the system's separators. Example (Windows): shownPath("D:/a/b") == `D:\a\b`
+QString shownPath(const QString& path)
+{
+    return Remote::isRemote(path) ? path : QDir::toNativeSeparators(path);
+}
+
 } // namespace Vfs
 
 // ======================================================================= shared parts

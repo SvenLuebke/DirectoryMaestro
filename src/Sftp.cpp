@@ -704,13 +704,19 @@ QString Connection::readLink(const QString& path, QString* err)
 
 /// Free and total bytes of the disk holding path; false when the server can't tell (no statvfs extension).
 /// Copies the file path on the server into localFile (replaced if it is there), at most maxBytes of it
-/// (-1: all). False and *err when it cannot be read or written. Runs on a worker thread. Used to open a
-/// server's file in its program (FilePane::openRemoteFile) and by the preview (only the start of a long text).
-/// Example: c->download("/srv/notes.txt", "C:/Temp/notes.txt", 64 * 1024, &err)
-bool Connection::download(const QString& path, const QString& localFile, qint64 maxBytes, QString* err)
+/// (-1: all): its start, or with fromEnd its last maxBytes. False and *err when it cannot be read or written.
+/// Runs on a worker thread. Used to open a server's file in its program (FilePane::openRemoteFile) and by the
+/// preview (only the start or the end of a long text).
+/// Example: c->download("/srv/app.log", "C:/Temp/app.log", 64 * 1024, &err, true)
+bool Connection::download(const QString& path, const QString& localFile, qint64 maxBytes, QString* err, bool fromEnd)
 {
     auto in = openFile(path, false, err);
     if (!in) return false;
+    if (fromEnd && maxBytes > 0) {
+        const std::optional<Entry> e = stat(path, err);
+        if (!e) return false;
+        if (e->size > maxBytes && !in->seek(e->size - maxBytes)) { if (err) *err = lastError(); return false; }
+    }
     QFile out(localFile);
     if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) { if (err) *err = out.errorString(); return false; }
     QByteArray buf(64 * 1024, Qt::Uninitialized);
@@ -747,6 +753,13 @@ public:
         const ssize_t n = sftp_read(m_f, buf, size_t(max));
         if (n < 0) m_c->sftpError(m_path);
         return qint64(n);
+    }
+    bool seek(qint64 pos) override
+    {
+        QMutexLocker l(&m_c->d->mutex);
+        if (sftp_seek64(m_f, uint64_t(pos)) == 0) return true;
+        m_c->sftpError(m_path);
+        return false;
     }
     qint64 write(const char* buf, qint64 n) override
     {
@@ -817,7 +830,7 @@ QString Connection::readLink(const QString&, QString*) { return {}; }
 bool Connection::symlink(const QString&, const QString&, QString*) { return false; }
 std::unique_ptr<File> Connection::openFile(const QString&, bool, QString*, uint) { return nullptr; }
 bool Connection::freeSpace(const QString&, qint64*, qint64*) { return false; }
-bool Connection::download(const QString&, const QString&, qint64, QString* err) { if (err) *err = noSupport(); return false; }
+bool Connection::download(const QString&, const QString&, qint64, QString* err, bool) { if (err) *err = noSupport(); return false; }
 bool Connection::isAlive() { return false; }
 QString Connection::lastError() const { return noSupport(); }
 QString Connection::sftpError(const QString&) { return noSupport(); }

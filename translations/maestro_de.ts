@@ -882,6 +882,14 @@ Codes für die Auswahl: {f} die erste Datei, {F} alle Dateien, {d} {D} Ordner, {
         <translation>Umbenennen...</translation>
     </message>
     <message>
+        <source>Compare Folders...</source>
+        <translation>Ordner vergleichen...</translation>
+    </message>
+    <message>
+        <source>Restore Configuration...</source>
+        <translation>Konfiguration wiederherstellen...</translation>
+    </message>
+    <message>
         <source>Details</source>
         <translation>Details</translation>
     </message>
@@ -1128,6 +1136,151 @@ Codes für die Auswahl: {f} die erste Datei, {F} alle Dateien, {d} {D} Ordner, {
     <message>
         <source>Administrator Mode</source>
         <translation>Administratormodus</translation>
+    </message>
+</context>
+<context>
+    <name>ComparePanel</name>
+    <message>
+        <source>&amp;Subfolders</source>
+        <translation>&amp;Unterordner</translation>
+    </message>
+    <message>
+        <source>Compare c&amp;ontents</source>
+        <translation>&amp;Inhalt vergleichen</translation>
+    </message>
+    <message>
+        <source>Both ways</source>
+        <translation>In beide Richtungen</translation>
+    </message>
+    <message>
+        <source>Left to right</source>
+        <translation>Von links nach rechts</translation>
+    </message>
+    <message>
+        <source>Right to left</source>
+        <translation>Von rechts nach links</translation>
+    </message>
+    <message>
+        <source>What is copied unless you choose otherwise: new files and newer versions</source>
+        <translation>Was kopiert wird, wenn Sie nichts anderes wählen: neue Dateien und neuere Fassungen</translation>
+    </message>
+    <message>
+        <source>Compare &amp;Again</source>
+        <translation>&amp;Erneut vergleichen</translation>
+    </message>
+    <message>
+        <source>S&amp;ynchronize</source>
+        <translation>&amp;Synchronisieren</translation>
+    </message>
+    <message>
+        <source>Copies the items with an arrow in the Copy column; files with the same name are replaced</source>
+        <translation>Kopiert die Elemente mit einem Pfeil in der Spalte „Kopieren“; gleichnamige Dateien werden ersetzt</translation>
+    </message>
+    <message>
+        <source>Copy:</source>
+        <translation>Kopieren:</translation>
+    </message>
+    <message>
+        <source>Show the items copied to the right</source>
+        <translation>Die Elemente zeigen, die nach rechts kopiert werden</translation>
+    </message>
+    <message>
+        <source>Show the items copied to the left</source>
+        <translation>Die Elemente zeigen, die nach links kopiert werden</translation>
+    </message>
+    <message>
+        <source>Show the items that are the same on both sides</source>
+        <translation>Die Elemente zeigen, die auf beiden Seiten gleich sind</translation>
+    </message>
+    <message>
+        <source>Show the items whose files differ on both sides</source>
+        <translation>Die Elemente zeigen, deren Dateien sich auf beiden Seiten unterscheiden</translation>
+    </message>
+    <message>
+        <source>Options</source>
+        <translation>Optionen</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>Übersicht</translation>
+    </message>
+    <message>
+        <source>Type</source>
+        <translation>Typ</translation>
+    </message>
+    <message>
+        <source>Copy to right</source>
+        <translation>Nach rechts kopieren</translation>
+    </message>
+    <message>
+        <source>Copy to left</source>
+        <translation>Nach links kopieren</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>Dateien</translation>
+    </message>
+    <message>
+        <source>Folders</source>
+        <translation>Ordner</translation>
+    </message>
+    <message>
+        <source>Show</source>
+        <translation>Anzeigen</translation>
+    </message>
+    <message>
+        <source>Files of the same size are compared byte by byte (slower)</source>
+        <translation>Dateien gleicher Größe werden Byte für Byte verglichen (langsamer)</translation>
+    </message>
+    <message>
+        <source>Only for local folders: files on a server or in an archive would have to be fetched first</source>
+        <translation>Nur für lokale Ordner: Dateien auf einem Server oder in einem Archiv müssten erst geholt werden</translation>
+    </message>
+    <message>
+        <source>Folders not read: %1</source>
+        <translation>Nicht gelesene Ordner: %1</translation>
+    </message>
+    <message>
+        <source>Same</source>
+        <translation>Gleich</translation>
+    </message>
+    <message>
+        <source>Different</source>
+        <translation>Verschieden</translation>
+    </message>
+    <message>
+        <source>Copy →</source>
+        <translation>Kopieren →</translation>
+    </message>
+    <message>
+        <source>← Copy</source>
+        <translation>← Kopieren</translation>
+    </message>
+    <message>
+        <source>Comparing…</source>
+        <translation>Wird verglichen…</translation>
+    </message>
+    <message>
+        <source>Cannot compare: %1</source>
+        <translation>Vergleich nicht möglich: %1</translation>
+    </message>
+    <message>
+        <source>Copying…</source>
+        <translation>Wird kopiert…</translation>
+    </message>
+    <message>
+        <source>Synchronize</source>
+        <translation>Synchronisieren</translation>
+    </message>
+    <message>
+        <source>To be copied to the right: %1
+To be copied to the left: %2
+
+Files there with the same name are replaced.</source>
+        <translation>Nach rechts zu kopieren: %1
+Nach links zu kopieren: %2
+
+Dateien gleichen Namens dort werden ersetzt.</translation>
     </message>
 </context>
 <context>
@@ -1489,10 +1642,6 @@ Codes für die Auswahl: {f} die erste Datei, {F} alle Dateien, {d} {D} Ordner, {
         <translation>&lt;b&gt;Menüs&lt;/b&gt;</translation>
     </message>
     <message>
-        <source>Right-click: Restore Default</source>
-        <translation>Rechtsklick: Standard wiederherstellen</translation>
-    </message>
-    <message>
         <source>Its actions as shipped (nothing is saved until OK or Apply)</source>
         <translation>Seine Aktionen wie ausgeliefert (gespeichert wird erst mit OK oder Übernehmen)</translation>
     </message>
@@ -1579,6 +1728,10 @@ Mehrere Zeilen laufen nacheinander; die Aktion nimmt Name und Symbol von der ers
     <message>
         <source>Action properties</source>
         <translation>Eigenschaften der Aktion</translation>
+    </message>
+    <message>
+        <source>Drop an action onto a menu here to move it there (Ctrl: copy it). Right-click: Restore Default</source>
+        <translation>Eine Aktion hierher auf ein Menü ziehen, um sie dorthin zu verschieben (Strg: kopieren). Rechtsklick: Standard wiederherstellen</translation>
     </message>
     <message>
         <source>Names</source>
@@ -1907,6 +2060,14 @@ Mehrere Zeilen laufen nacheinander; die Aktion nimmt Name und Symbol von der ers
         <translation>SVN-Datum</translation>
     </message>
     <message>
+        <source>Compare</source>
+        <translation>Vergleich</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>Kopieren</translation>
+    </message>
+    <message>
         <source>Windows: %1</source>
         <translation>Windows: %1</translation>
     </message>
@@ -1979,6 +2140,10 @@ Mehrere Zeilen laufen nacheinander; die Aktion nimmt Name und Symbol von der ers
     <message>
         <source>Clear and close the filter (Esc)</source>
         <translation>Filter leeren und schließen (Esc)</translation>
+    </message>
+    <message>
+        <source>Keep the filter: it stays when a folder or file is opened, until you close it</source>
+        <translation>Filter behalten: Er bleibt, wenn ein Ordner oder eine Datei geöffnet wird, bis Sie ihn schließen</translation>
     </message>
     <message>
         <source>Show everything</source>
@@ -2243,6 +2408,105 @@ Mehrere Zeilen laufen nacheinander; die Aktion nimmt Name und Symbol von der ers
     <message>
         <source>Find: %1</source>
         <translation>Suche: %1</translation>
+    </message>
+</context>
+<context>
+    <name>FolderCompare</name>
+    <message>
+        <source>Same</source>
+        <translation>Gleich</translation>
+    </message>
+    <message>
+        <source>Only on the left</source>
+        <translation>Nur links</translation>
+    </message>
+    <message>
+        <source>Only on the right</source>
+        <translation>Nur rechts</translation>
+    </message>
+    <message>
+        <source>Newer on the left</source>
+        <translation>Links neuer</translation>
+    </message>
+    <message>
+        <source>Newer on the right</source>
+        <translation>Rechts neuer</translation>
+    </message>
+    <message>
+        <source>Same time, other size</source>
+        <translation>Gleiche Zeit, andere Größe</translation>
+    </message>
+    <message>
+        <source>Same size and time, other content</source>
+        <translation>Gleiche Größe und Zeit, anderer Inhalt</translation>
+    </message>
+    <message>
+        <source>File and folder</source>
+        <translation>Datei und Ordner</translation>
+    </message>
+    <message>
+        <source>Newer here</source>
+        <translation>Hier neuer</translation>
+    </message>
+    <message>
+        <source>Only here</source>
+        <translation>Nur hier</translation>
+    </message>
+    <message>
+        <source>Older here</source>
+        <translation>Hier älter</translation>
+    </message>
+    <message>
+        <source>Other size</source>
+        <translation>Andere Größe</translation>
+    </message>
+    <message>
+        <source>Other content</source>
+        <translation>Anderer Inhalt</translation>
+    </message>
+    <message>
+        <source>Differences inside: %1</source>
+        <translation>Unterschiede darin: %1</translation>
+    </message>
+    <message>
+        <source>The folder it is in is copied as a whole</source>
+        <translation>Der Ordner, in dem es liegt, wird als Ganzes kopiert</translation>
+    </message>
+    <message>
+        <source>Synchronize copies the other side&apos;s item here</source>
+        <translation>Synchronisieren kopiert das Element der anderen Seite hierher</translation>
+    </message>
+    <message>
+        <source>Synchronize leaves it as it is</source>
+        <translation>Synchronisieren lässt es, wie es ist</translation>
+    </message>
+    <message>
+        <source>Click: copy it to the other side, or not (for all selected items)</source>
+        <translation>Klick: auf die andere Seite kopieren oder nicht (für alle ausgewählten Elemente)</translation>
+    </message>
+    <message>
+        <source>(missing)</source>
+        <translation>(fehlt)</translation>
+    </message>
+    <message>
+        <source>(folder)</source>
+        <translation>(Ordner)</translation>
+    </message>
+    <message>
+        <source>Left:</source>
+        <translation>Links:</translation>
+    </message>
+    <message>
+        <source>Right:</source>
+        <translation>Rechts:</translation>
+    </message>
+    <message>
+        <source>Synchronize copies it to the right</source>
+        <translation>Synchronisieren kopiert es nach rechts</translation>
+    </message>
+    <message>
+        <source>Synchronize copies it to the left</source>
+        <translation>Synchronisieren kopiert es nach links</translation>
     </message>
 </context>
 <context>
@@ -2646,6 +2910,22 @@ Die Symbolnamen, die Directory Maestro verwendet:
     <message>
         <source>%1 could not be removed</source>
         <translation>%1 konnte nicht entfernt werden</translation>
+    </message>
+    <message>
+        <source>Open in Directory Maestro</source>
+        <translation>In Directory Maestro öffnen</translation>
+    </message>
+    <message>
+        <source>The entries for opening folders could not be written</source>
+        <translation>Die Einträge zum Öffnen von Ordnern konnten nicht geschrieben werden</translation>
+    </message>
+    <message>
+        <source>Not possible on macOS</source>
+        <translation>Unter macOS nicht möglich</translation>
+    </message>
+    <message>
+        <source>xdg-mime (from xdg-utils) could not set the program for folders</source>
+        <translation>xdg-mime (aus xdg-utils) konnte das Programm für Ordner nicht festlegen</translation>
     </message>
     <message>
         <source>%1 could not be written: %2</source>
@@ -3123,6 +3403,22 @@ Die Symbolnamen, die Directory Maestro verwendet:
         <translation>einloggen</translation>
     </message>
     <message>
+        <source>file manager</source>
+        <translation>Dateimanager</translation>
+    </message>
+    <message>
+        <source>explorer</source>
+        <translation>Explorer</translation>
+    </message>
+    <message>
+        <source>default</source>
+        <translation>Standard</translation>
+    </message>
+    <message>
+        <source>open folders</source>
+        <translation>Ordner öffnen</translation>
+    </message>
+    <message>
         <source>alternating</source>
         <translation>abwechselnd</translation>
     </message>
@@ -3153,6 +3449,46 @@ Die Symbolnamen, die Directory Maestro verwendet:
     <message>
         <source>dense</source>
         <translation>dicht</translation>
+    </message>
+    <message>
+        <source>Servers (SFTP)</source>
+        <translation>Server (SFTP)</translation>
+    </message>
+    <message>
+        <source>sftp</source>
+        <translation>sftp</translation>
+    </message>
+    <message>
+        <source>server</source>
+        <translation>Server</translation>
+    </message>
+    <message>
+        <source>ssh</source>
+        <translation>ssh</translation>
+    </message>
+    <message>
+        <source>remote</source>
+        <translation>entfernt</translation>
+    </message>
+    <message>
+        <source>refresh</source>
+        <translation>aktualisieren</translation>
+    </message>
+    <message>
+        <source>reload</source>
+        <translation>neu laden</translation>
+    </message>
+    <message>
+        <source>read again</source>
+        <translation>erneut lesen</translation>
+    </message>
+    <message>
+        <source>update</source>
+        <translation>Aktualisierung</translation>
+    </message>
+    <message>
+        <source>latest</source>
+        <translation>neueste</translation>
     </message>
     <message>
         <source>Backdrops</source>
@@ -3201,6 +3537,18 @@ Die Symbolnamen, die Directory Maestro verwendet:
     <message>
         <source>long lines</source>
         <translation>lange Zeilen</translation>
+    </message>
+    <message>
+        <source>end</source>
+        <translation>Ende</translation>
+    </message>
+    <message>
+        <source>tail</source>
+        <translation>tail</translation>
+    </message>
+    <message>
+        <source>limit</source>
+        <translation>Grenze</translation>
     </message>
     <message>
         <source>paste</source>
@@ -3593,6 +3941,10 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
         <translation>Bericht.txt</translation>
     </message>
     <message>
+        <source>Restore Configuration...</source>
+        <translation>Konfiguration wiederherstellen...</translation>
+    </message>
+    <message>
         <source>Wrap long lines at the width of the preview</source>
         <translation>Lange Zeilen an der Breite der Vorschau umbrechen</translation>
     </message>
@@ -3609,6 +3961,30 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
         <translation>bis </translation>
     </message>
     <message>
+        <source> KB</source>
+        <translation> KB</translation>
+    </message>
+    <message>
+        <source>Of a longer text only its start is shown (or its end, see below); a text shown only in part cannot be edited. More takes longer each time a file is shown.</source>
+        <translation>Von einem längeren Text wird nur der Anfang gezeigt (oder sein Ende, siehe unten); ein nur teilweise gezeigter Text kann nicht bearbeitet werden. Mehr dauert bei jeder gezeigten Datei länger.</translation>
+    </message>
+    <message>
+        <source>Text read</source>
+        <translation>Gelesener Text</translation>
+    </message>
+    <message>
+        <source>e.g. *.log, *.out</source>
+        <translation>z. B. *.log, *.out</translation>
+    </message>
+    <message>
+        <source>Long text files with these names show their end, the newest lines of a log. The End button above the preview switches any long text between its start and its end.</source>
+        <translation>Lange Textdateien mit diesen Namen zeigen ihr Ende, die neuesten Zeilen eines Protokolls. Die Schaltfläche „Ende“ über der Vorschau schaltet jeden langen Text zwischen Anfang und Ende um.</translation>
+    </message>
+    <message>
+        <source>Start at the end</source>
+        <translation>Am Ende beginnen</translation>
+    </message>
+    <message>
         <source> MB</source>
         <translation> MB</translation>
     </message>
@@ -3623,6 +3999,30 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
     <message>
         <source>Files on servers</source>
         <translation>Dateien auf Servern</translation>
+    </message>
+    <message>
+        <source>every </source>
+        <translation>alle </translation>
+    </message>
+    <message>
+        <source> seconds</source>
+        <translation> Sekunden</translation>
+    </message>
+    <message>
+        <source>Off (only Refresh, F5)</source>
+        <translation>Aus (nur Aktualisieren, F5)</translation>
+    </message>
+    <message>
+        <source>Each time, the folder&apos;s list is fetched from the server: a short request, but one per open server folder</source>
+        <translation>Jedes Mal wird die Liste des Ordners vom Server geholt: eine kurze Anfrage, aber eine je geöffnetem Server-Ordner</translation>
+    </message>
+    <message>
+        <source>Read the folder shown again</source>
+        <translation>Den angezeigten Ordner erneut lesen</translation>
+    </message>
+    <message>
+        <source>&lt;small&gt;A server does not tell when its files change, unlike the local disks. A server folder is read when it is opened, after Refresh (F5) and after a copy or move into it; with this option also on its own. Selection and scroll position stay; the preview reads its file again when the folder changed.&lt;/small&gt;</source>
+        <translation>&lt;small&gt;Anders als die lokalen Laufwerke meldet ein Server nicht, wenn sich seine Dateien ändern. Ein Server-Ordner wird gelesen, wenn er geöffnet wird, nach Aktualisieren (F5) und nach einem Kopieren oder Verschieben in ihn; mit dieser Einstellung auch von selbst. Auswahl und Bildlaufposition bleiben; die Vorschau liest ihre Datei erneut, wenn sich der Ordner geändert hat.&lt;/small&gt;</translation>
     </message>
     <message>
         <source>None (only until Directory Maestro quits)</source>
@@ -3671,6 +4071,42 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
     <message>
         <source>&lt;small&gt;It starts %1 now. OK makes it start this program.&lt;/small&gt;</source>
         <translation>&lt;small&gt;Zurzeit startet er %1. OK lässt ihn dieses Programm starten.&lt;/small&gt;</translation>
+    </message>
+    <message>
+        <source>A new start opens a window in the Directory Maestro that runs already</source>
+        <translation>Ein neuer Start öffnet ein Fenster im bereits laufenden Directory Maestro</translation>
+    </message>
+    <message>
+        <source>Started again (its program, a shortcut, a folder opened with it): the running Directory Maestro opens the new window, with the folder if one was given. Off: each start is a Directory Maestro of its own, with its own windows.</source>
+        <translation>Erneut gestartet (das Programm, eine Verknüpfung, ein damit geöffneter Ordner): Der laufende Directory Maestro öffnet das neue Fenster, mit dem Ordner, falls einer angegeben wurde. Aus: Jeder Start ist ein eigener Directory Maestro mit eigenen Fenstern.</translation>
+    </message>
+    <message>
+        <source>&lt;b&gt;Folders&lt;/b&gt;</source>
+        <translation>&lt;b&gt;Ordner&lt;/b&gt;</translation>
+    </message>
+    <message>
+        <source>Open folders with Directory Maestro instead of Explorer</source>
+        <translation>Ordner mit Directory Maestro statt mit dem Explorer öffnen</translation>
+    </message>
+    <message>
+        <source>&lt;small&gt;Folders and drives opened on the desktop or from other programs, and Win+E, open in Directory Maestro; their menu also has &quot;Open in Directory Maestro&quot;. Explorer stays for the desktop and the taskbar, and some programs&apos; &quot;Show in folder&quot; still opens it. Off: Explorer again.&lt;/small&gt;</source>
+        <translation>&lt;small&gt;Ordner und Laufwerke, die auf dem Desktop oder aus anderen Programmen geöffnet werden, und Win+E öffnen sich in Directory Maestro; ihr Menü hat außerdem „In Directory Maestro öffnen“. Der Explorer bleibt für Desktop und Taskleiste, und „Im Ordner anzeigen“ mancher Programme öffnet weiterhin ihn. Aus: wieder der Explorer.&lt;/small&gt;</translation>
+    </message>
+    <message>
+        <source>Open folders with Directory Maestro instead of the desktop&apos;s file manager</source>
+        <translation>Ordner mit Directory Maestro statt mit dem Dateimanager des Desktops öffnen</translation>
+    </message>
+    <message>
+        <source>&lt;small&gt;Folders opened on the desktop or from other programs, and their &quot;Show in folder&quot;, open in Directory Maestro. Off: the file manager used before again.&lt;/small&gt;</source>
+        <translation>&lt;small&gt;Ordner, die auf dem Desktop oder aus anderen Programmen geöffnet werden, und deren „Im Ordner anzeigen“ öffnen sich in Directory Maestro. Aus: wieder der vorher verwendete Dateimanager.&lt;/small&gt;</translation>
+    </message>
+    <message>
+        <source>Show all tabs: those that don&apos;t fit go on to further rows</source>
+        <translation>Alle Tabs zeigen: Was nicht in eine Zeile passt, kommt in weitere Zeilen</translation>
+    </message>
+    <message>
+        <source>Off: one row of tabs, with arrow buttons to scroll it</source>
+        <translation>Aus: eine Zeile Tabs, mit Pfeil-Schaltflächen zum Blättern</translation>
     </message>
     <message>
         <source>Right side: the buttons beside the path field on its left, towards the left side</source>
@@ -4056,6 +4492,18 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
     <message>
         <source>(no picture)</source>
         <translation>(kein Bild)</translation>
+    </message>
+    <message>
+        <source>no limit</source>
+        <translation>keine Grenze</translation>
+    </message>
+    <message>
+        <source>A longer name of a drive is cut, ending in &quot;…&quot;; its tool tip has the whole name. 0: never cut.</source>
+        <translation>Ein längerer Name eines Laufwerks wird gekürzt und endet mit „…“; sein Tooltip zeigt den ganzen Namen. 0: nie kürzen.</translation>
+    </message>
+    <message>
+        <source>Drive buttons: longest name</source>
+        <translation>Laufwerksschaltflächen: längster Name</translation>
     </message>
     <message>
         <source>The new language is used when Directory Maestro starts again.</source>
@@ -4734,6 +5182,14 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
         <translation>&lt;small&gt;Bearbeiten &gt; Rückgängig (Strg+Z) nimmt die letzte Dateiaktion zurück, Bearbeiten &gt; Rückgängig-Verlauf... jede der letzten (und alle neueren): Umbenennen, neue Ordner, Kopieren (die Kopien kommen in den Papierkorb), Verschieben (zurückverschoben) und Löschen in den Papierkorb (zurück aus dem Papierkorb). Nicht möglich: endgültiges Löschen (Umschalt+Entf), Aktionen auf SFTP-Servern oder in Archiven und überschriebene Dateien, außer die Option oben ist an. Der Verlauf bleibt, bis Directory Maestro beendet wird.&lt;/small&gt;</translation>
     </message>
     <message>
+        <source>Going up selects the folder you came from</source>
+        <translation>Beim Wechsel nach oben den Ordner auswählen, aus dem Sie kommen</translation>
+    </message>
+    <message>
+        <source>When a folder above the one shown opens (Up, Backspace, Back, a click in the path bar), the subfolder you came out of is the selected item</source>
+        <translation>Wenn ein Ordner oberhalb des angezeigten geöffnet wird (Übergeordneter Ordner, Rücktaste, Zurück, ein Klick in die Pfadleiste), ist der Unterordner ausgewählt, aus dem Sie kommen</translation>
+    </message>
+    <message>
         <source>Clear the filter when a file or folder is opened</source>
         <translation>Filter aufheben, wenn eine Datei oder ein Ordner geöffnet wird</translation>
     </message>
@@ -4945,6 +5401,14 @@ ein Programm und seine Argumente für Programm ausführen (notepad.exe {path}), 
         <translation>Nicht gefunden</translation>
     </message>
     <message>
+        <source>End</source>
+        <translation>Ende</translation>
+    </message>
+    <message>
+        <source>Show the end of this long text instead of its start: the newest lines of a log (End)</source>
+        <translation>Das Ende dieses langen Textes statt seines Anfangs zeigen: die neuesten Zeilen eines Protokolls (Ende)</translation>
+    </message>
+    <message>
         <source>Too large to unpack for the preview</source>
         <translation>Zu groß, um es für die Vorschau zu entpacken</translation>
     </message>
@@ -4978,6 +5442,10 @@ ein Programm und seine Argumente für Programm ausführen (notepad.exe {path}), 
     <message>
         <source>only the start is shown</source>
         <translation>nur der Anfang wird angezeigt</translation>
+    </message>
+    <message>
+        <source>only the end is shown</source>
+        <translation>nur das Ende wird angezeigt</translation>
     </message>
     <message>
         <source>Invalid expression</source>
@@ -6032,6 +6500,26 @@ Vergleichen Sie ihn mit dem, den Ihnen der Administrator des Servers gegeben hat
         <translation>Rückgängig</translation>
     </message>
     <message>
+        <source>Restore Configuration</source>
+        <translation>Konfiguration wiederherstellen</translation>
+    </message>
+    <message>
+        <source>Zip files (*.zip)</source>
+        <translation>Zip-Dateien (*.zip)</translation>
+    </message>
+    <message>
+        <source>Replace the whole configuration with the backup %1?
+
+Settings, layouts, toolbars, the last session, scripts and SFTP bookmarks come from the backup; saved passwords stay. Directory Maestro restarts afterwards.</source>
+        <translation>Die gesamte Konfiguration durch die Sicherung %1 ersetzen?
+
+Einstellungen, Layouts, Symbolleisten, die letzte Sitzung, Skripte und SFTP-Lesezeichen kommen aus der Sicherung; gespeicherte Passwörter bleiben. Directory Maestro startet danach neu.</translation>
+    </message>
+    <message>
+        <source>Compare Folders needs a second folder: the other pane, or another window</source>
+        <translation>Ordner vergleichen braucht einen zweiten Ordner: die andere Seite oder ein anderes Fenster</translation>
+    </message>
+    <message>
         <source>not found</source>
         <translation>nicht gefunden</translation>
     </message>
@@ -6276,12 +6764,28 @@ Vergleichen Sie ihn mit dem, den Ihnen der Administrator des Servers gegeben hat
         <translation>Konfiguration zurücksetzen</translation>
     </message>
     <message>
-        <source>&lt;b&gt;All of Directory Maestro&apos;s settings are removed&lt;/b&gt;, as if it had just been installed:</source>
-        <translation>&lt;b&gt;Alle Einstellungen von Directory Maestro werden entfernt&lt;/b&gt;, als wäre es gerade erst installiert worden:</translation>
+        <source>All configuration</source>
+        <translation>Die gesamte Konfiguration</translation>
     </message>
     <message>
-        <source>Save a backup first (a .zip file; Settings Sets can bring parts of it back)</source>
-        <translation>Zuerst eine Sicherung speichern (eine .zip-Datei; über Einstellungssätze lassen sich Teile davon zurückholen)</translation>
+        <source>Only the layout &quot;%1&quot;</source>
+        <translation>Nur das Layout „%1“</translation>
+    </message>
+    <message>
+        <source>Everything (like a fresh install)</source>
+        <translation>Alles (wie neu installiert)</translation>
+    </message>
+    <message>
+        <source>Own choice</source>
+        <translation>Eigene Auswahl</translation>
+    </message>
+    <message>
+        <source>Not part of the configuration:</source>
+        <translation>Nicht Teil der Konfiguration:</translation>
+    </message>
+    <message>
+        <source>Save a backup first (a .zip file; Settings &gt; Restore Configuration... brings it back)</source>
+        <translation>Vorher eine Sicherung speichern (eine .zip-Datei; Einstellungen &gt; Konfiguration wiederherstellen... holt sie zurück)</translation>
     </message>
     <message>
         <source>Browse...</source>
@@ -6302,6 +6806,22 @@ Vergleichen Sie ihn mit dem, den Ihnen der Administrator des Servers gegeben hat
     <message>
         <source>Reset and Quit</source>
         <translation>Zurücksetzen und beenden</translation>
+    </message>
+    <message>
+        <source>Directory Maestro&apos;s settings go back to the built-in ones: every layout, the settings sets, the last session and what it remembers. Your scripts, SFTP bookmarks and saved passwords stay: they are not part of the configuration.</source>
+        <translation>Die Einstellungen von Directory Maestro kehren zu den eingebauten zurück: alle Layouts, die Einstellungssätze, die letzte Sitzung und was es sich merkt. Ihre Skripte, SFTP-Lesezeichen und gespeicherten Passwörter bleiben, denn sie gehören nicht zur Konfiguration.</translation>
+    </message>
+    <message>
+        <source>Only the layout in use gets the built-in settings: Preferences, toolbars, menus, keys and its window arrangement. Everything else stays.</source>
+        <translation>Nur das verwendete Layout erhält die eingebauten Einstellungen: Einstellungen, Symbolleisten, Menüs, Tasten und seine Fensteranordnung. Alles andere bleibt.</translation>
+    </message>
+    <message>
+        <source>As if Directory Maestro had just been installed: the whole configuration folder goes, with scripts, SFTP bookmarks and saved passwords.</source>
+        <translation>Als wäre Directory Maestro gerade installiert worden: Der ganze Konfigurationsordner wird entfernt, mit Skripten, SFTP-Lesezeichen und gespeicherten Passwörtern.</translation>
+    </message>
+    <message>
+        <source>Only what is checked below is reset.</source>
+        <translation>Nur was unten angehakt ist, wird zurückgesetzt.</translation>
     </message>
 </context>
 <context>
@@ -6586,20 +7106,96 @@ Vergleichen Sie ihn mit dem, den Ihnen der Administrator des Servers gegeben hat
         <translation>Der aktive Satz kann nicht gelöscht werden: Wechseln Sie zuerst zu einem anderen</translation>
     </message>
     <message>
-        <source>Every file in %1: settings, toolbars and menus, layouts, SFTP bookmarks, path aliases, scripts, icon themes and the saved settings sets</source>
-        <translation>Jede Datei in %1: Einstellungen, Symbolleisten und Menüs, Layouts, SFTP-Lesezeichen, Pfad-Aliase, Skripte, Symbolthemen und die gespeicherten Einstellungssätze</translation>
+        <source>The layout in use: %1</source>
+        <translation>Das verwendete Layout: %1</translation>
     </message>
     <message>
-        <source>Window positions, recent folders, the file action log and other remembered state</source>
-        <translation>Fensterpositionen, zuletzt besuchte Ordner, das Dateiaktionsprotokoll und anderer gemerkter Zustand</translation>
+        <source>Its settings (all of Preferences), toolbars, menus, context menus and keys, and its window arrangement. It gets the built-in settings.</source>
+        <translation>Seine Einstellungen (alles in Einstellungen), Symbolleisten, Menüs, Kontextmenüs und Tasten sowie seine Fensteranordnung. Es erhält die eingebauten Einstellungen.</translation>
     </message>
     <message>
-        <source>Saved SFTP passwords and key passphrases in %1</source>
-        <translation>Gespeicherte SFTP-Passwörter und Schlüssel-Passphrasen in %1</translation>
+        <source>All other layouts</source>
+        <translation>Alle anderen Layouts</translation>
     </message>
     <message>
-        <source>Some files in %1 could not be removed</source>
-        <translation>Einige Dateien in %1 konnten nicht entfernt werden</translation>
+        <source>Every other saved layout (Settings &gt; Load Layout) is deleted.</source>
+        <translation>Jedes andere gespeicherte Layout (Einstellungen &gt; Layout laden) wird gelöscht.</translation>
+    </message>
+    <message>
+        <source>Settings sets</source>
+        <translation>Einstellungssätze</translation>
+    </message>
+    <message>
+        <source>The saved settings sets (Preferences &gt; General &gt; Settings Sets), except those of SFTP bookmarks and scripts.</source>
+        <translation>Die gespeicherten Einstellungssätze (Einstellungen &gt; Allgemein &gt; Einstellungssätze), außer denen der SFTP-Lesezeichen und Skripte.</translation>
+    </message>
+    <message>
+        <source>Last session</source>
+        <translation>Letzte Sitzung</translation>
+    </message>
+    <message>
+        <source>The windows and tabs that open at the next start, the fields of Find and the kept find results.</source>
+        <translation>Die Fenster und Tabs, die beim nächsten Start geöffnet werden, die Felder der Suche und die aufbewahrten Suchergebnisse.</translation>
+    </message>
+    <message>
+        <source>Remembered state</source>
+        <translation>Gemerkter Zustand</translation>
+    </message>
+    <message>
+        <source>Window positions, recent folders, the undo steps and other things Directory Maestro remembers.</source>
+        <translation>Fensterpositionen, zuletzt besuchte Ordner, die Rückgängig-Schritte und anderes, was sich Directory Maestro merkt.</translation>
+    </message>
+    <message>
+        <source>File action log</source>
+        <translation>Protokoll der Dateiaktionen</translation>
+    </message>
+    <message>
+        <source>The list of copied, moved, renamed and deleted files (Tools &gt; Log).</source>
+        <translation>Die Liste der kopierten, verschobenen, umbenannten und gelöschten Dateien (Extras &gt; Protokoll).</translation>
+    </message>
+    <message>
+        <source>Own icon themes</source>
+        <translation>Eigene Symbolthemen</translation>
+    </message>
+    <message>
+        <source>Icon themes you added in %1.</source>
+        <translation>Symbolthemen, die Sie in %1 hinzugefügt haben.</translation>
+    </message>
+    <message>
+        <source>Your scripts in %1 and their settings sets. Not part of the configuration: kept unless chosen.</source>
+        <translation>Ihre Skripte in %1 und ihre Einstellungssätze. Sie gehören nicht zur Konfiguration und bleiben, wenn sie nicht ausgewählt sind.</translation>
+    </message>
+    <message>
+        <source>The saved servers and their settings sets. Not part of the configuration: kept unless chosen.</source>
+        <translation>Die gespeicherten Server und ihre Einstellungssätze. Sie gehören nicht zur Konfiguration und bleiben, wenn sie nicht ausgewählt sind.</translation>
+    </message>
+    <message>
+        <source>Saved SFTP passwords</source>
+        <translation>Gespeicherte SFTP-Passwörter</translation>
+    </message>
+    <message>
+        <source>Passwords and key passphrases of the SFTP bookmarks in %1. Kept unless chosen.</source>
+        <translation>Passwörter und Schlüssel-Passphrasen der SFTP-Lesezeichen in %1; sie bleiben erhalten, wenn sie nicht ausgewählt sind.</translation>
+    </message>
+    <message>
+        <source>Some files could not be removed: %1</source>
+        <translation>Einige Dateien konnten nicht entfernt werden: %1</translation>
+    </message>
+    <message>
+        <source>The backup has a file outside the configuration folder: %1</source>
+        <translation>Die Sicherung enthält eine Datei außerhalb des Konfigurationsordners: %1</translation>
+    </message>
+    <message>
+        <source>The backup is damaged: %1</source>
+        <translation>Die Sicherung ist beschädigt: %1</translation>
+    </message>
+    <message>
+        <source>This is no backup of Directory Maestro&apos;s configuration</source>
+        <translation>Dies ist keine Sicherung der Konfiguration von Directory Maestro</translation>
+    </message>
+    <message>
+        <source>Some files could not be written: %1</source>
+        <translation>Einige Dateien konnten nicht geschrieben werden: %1</translation>
     </message>
 </context>
 <context>
@@ -7037,10 +7633,6 @@ Vergleichen Sie ihn mit dem, den Ihnen der Administrator des Servers gegeben hat
         <translation>&lt;b&gt;Symbolleisten&lt;/b&gt;</translation>
     </message>
     <message>
-        <source>Right-click: Restore Default, Delete</source>
-        <translation>Rechtsklick: Standard wiederherstellen, Löschen</translation>
-    </message>
-    <message>
         <source>New</source>
         <translation>Neu</translation>
     </message>
@@ -7256,6 +7848,10 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
     <message>
         <source>A button needs a command: the previous one is kept</source>
         <translation>Eine Schaltfläche braucht einen Befehl: der bisherige bleibt</translation>
+    </message>
+    <message>
+        <source>Drop an action onto a toolbar here to move it there (Ctrl: copy it). Right-click: Restore Default, Delete</source>
+        <translation>Eine Aktion hierher auf eine Symbolleiste ziehen, um sie dorthin zu verschieben (Strg: kopieren). Rechtsklick: Standard wiederherstellen, Löschen</translation>
     </message>
     <message>
         <source>&lt;b&gt;Actions&lt;/b&gt; (drag to reorder; drop onto a menu to nest; drag commands in from the right)</source>
@@ -7616,6 +8212,10 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
         <translation>Suchen</translation>
     </message>
     <message>
+        <source>Compare Folders</source>
+        <translation>Ordner vergleichen</translation>
+    </message>
+    <message>
         <source>Unknown command: %1</source>
         <translation>Unbekannter Befehl: %1</translation>
     </message>
@@ -7725,6 +8325,13 @@ Gespeichert wird erst mit OK oder Übernehmen.</translation>
     <message>
         <source>New tab</source>
         <translation>Neuer Tab</translation>
+    </message>
+</context>
+<context>
+    <name>ZipReader</name>
+    <message>
+        <source>This is no .zip file, or it is damaged</source>
+        <translation>Dies ist keine .zip-Datei, oder sie ist beschädigt</translation>
     </message>
 </context>
 </TS>

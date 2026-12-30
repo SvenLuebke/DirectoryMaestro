@@ -22,6 +22,7 @@
 #include <QComboBox>
 #include <QDragMoveEvent>
 #include <QPainter>
+#include <QTreeWidgetItemIterator>
 #include <QDialogButtonBox>
 #include <QTabWidget>
 #include <QFormLayout>
@@ -163,8 +164,8 @@ void CommandPicker::filter()
     }
 }
 
-/// The item tree of one toolbar (Icon | Function name | Shortcut): reorders by drag & drop, takes commands
-/// from CommandList (commandDropped); its check boxes switch entries on and off (entryToggled).
+/// The item tree of one toolbar or context menu (Icon | Function name | Shortcut): reorders by drag & drop,
+/// takes commands from CommandList; its check boxes switch entries on and off (entryToggled).
 ItemTree::ItemTree(QWidget* parent)
     : QTreeWidget(parent)
 {
@@ -248,12 +249,134 @@ bool ItemTree::mayRemove(const QTreeWidgetItem* it)
     return true;
 }
 
-/// Tells about items put into the tree (loading, adding, moving) with itemsInserted, so their text can
-/// follow where they are now (an entry of a click button shows LMB, RMB or MMB).
+/// The item's entry as stored (without "items": what a menu holds are its child items).
+QJsonObject ItemTree::entryOf(const QTreeWidgetItem* it)
+{
+    return QJsonObject::fromVariantMap(it->data(0, Qt::UserRole).toMap());
+}
+
+/// What differs between Customize Toolbars and its Context Menus tab: which entries hold others
+/// (`holdsEntries`: menus, on toolbars also click buttons) and how an entry's icon and text are shown
+/// (`showEntry`, called for new items and again wherever they are put).
+void ItemTree::setEntryRules(std::function<bool(const QJsonObject&)> holdsEntries, std::function<void(QTreeWidgetItem*)> showEntry)
+{
+    m_holds = std::move(holdsEntries);
+    m_show = std::move(showEntry);
+}
+
+/// Whether `entry` holds other entries (setEntryRules; without rules: menus).
+bool ItemTree::holds(const QJsonObject& entry) const
+{
+    return m_holds ? m_holds(entry) : ToolbarBuilder::isMenu(entry);
+}
+
+/// A tree item for an entry, without what it holds (build adds that); only entries that hold others take drops.
+QTreeWidgetItem* ItemTree::makeItem(const QJsonObject& entry) const
+{
+    auto* it = new QTreeWidgetItem;
+    QJsonObject o = entry;
+    o.remove("items");
+    it->setData(0, Qt::UserRole, o.toVariantMap());
+    Qt::ItemFlags f = Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled;
+    if (holds(o)) f |= Qt::ItemIsDropEnabled;
+    it->setFlags(f);
+    if (m_show) m_show(it);
+    showEnabled(it);
+    return it;
+}
+
+/// A tree item for an entry with everything it holds.
+QTreeWidgetItem* ItemTree::build(const QJsonObject& entry) const
+{
+    QTreeWidgetItem* it = makeItem(entry);
+    if (holds(entry))
+        for (const QJsonValue& v : entry.value("items").toArray()) it->addChild(build(v.toObject()));
+    return it;
+}
+
+/// Shows `entries` (a toolbar's or a context menu's, as stored), every menu open.
+void ItemTree::load(const QJsonArray& entries)
+{
+    clear();
+    for (const QJsonValue& v : entries) addTopLevelItem(build(v.toObject()));
+    expandAll();
+}
+
+/// The entries under `parent` (nullptr: all) as stored, menus with their "items". What the page keeps.
+QJsonArray ItemTree::entries(QTreeWidgetItem* parent) const
+{
+    QTreeWidgetItem* p = parent ? parent : invisibleRootItem();
+    QJsonArray out;
+    for (int i = 0; i < p->childCount(); ++i) out << entryWithItems(p->child(i));
+    return out;
+}
+
+/// One item as stored, a menu with what it holds ("items").
+QJsonObject ItemTree::entryWithItems(QTreeWidgetItem* it) const
+{
+    QJsonObject o = entryOf(it);
+    if (holds(o)) o["items"] = entries(it);
+    return o;
+}
+
+/// The selected items (in their order; one inside a selected menu goes with the menu) as stored, taken out of
+/// the tree. `copy`: they stay, and the copies lose their keys. Locked items stay (outside Expert mode) unless
+/// copied. What dropping them onto another toolbar or menu does (ContainerList::moveTo).
+QJsonArray ItemTree::takeSelected(bool copy)
+{
+    QList<QTreeWidgetItem*> picked;
+    for (QTreeWidgetItemIterator i(this); *i; ++i) {
+        QTreeWidgetItem* it = *i;
+        if (!it->isSelected()) continue;
+        bool inside = false;
+        for (QTreeWidgetItem* p = it->parent(); p && !inside; p = p->parent()) inside = p->isSelected();
+        if (!inside && (copy || mayRemove(it))) picked << it;
+    }
+    QJsonArray out;
+    for (QTreeWidgetItem* it : std::as_const(picked))
+        out << (copy ? ToolbarBuilder::withoutKeys(entryWithItems(it)) : entryWithItems(it));
+    if (!copy) qDeleteAll(picked);
+    return out;
+}
+
+/// Puts `entries` (as stored) at the end of the tree, each as a new item (insertAt).
+void ItemTree::appendAtEnd(const QJsonArray& entries)
+{
+    for (const QJsonValue& v : entries) insertAt(build(v.toObject()), nullptr, topLevelItemCount());
+}
+
+/// Selects the last `count` top-level items, the last one current, and scrolls to it.
+void ItemTree::selectLast(int count)
+{
+    const int n = topLevelItemCount();
+    if (count <= 0 || n == 0) return;
+    setCurrentItem(topLevelItem(n - 1));
+    for (int i = qMax(0, n - count); i < n; ++i) topLevelItem(i)->setSelected(true);
+    scrollToItem(topLevelItem(n - 1));
+}
+
+/// A new item for the command `commandId` after the selected one (a double-click in the command list, its
+/// add button).
+void ItemTree::addCommand(const QString& commandId)
+{
+    insertAfterCurrent(makeItem({{"command", commandId}}));
+}
+
+/// Items put into the tree (loading, adding, moving) show their text again with what they hold, as the entry
+/// rules say (setEntryRules): it can depend on where they are now (an entry of a click button shows LMB, RMB or
+/// MMB; a clone lost its keys). Then itemsInserted tells the page.
 void ItemTree::rowsInserted(const QModelIndex& parent, int start, int end)
 {
     QTreeWidget::rowsInserted(parent, start, end);
-    emit itemsInserted(parent.isValid() ? itemFromIndex(parent) : nullptr, start, end);
+    QTreeWidgetItem* p = parent.isValid() ? itemFromIndex(parent) : nullptr;
+    std::function<void(QTreeWidgetItem*)> refresh = [&](QTreeWidgetItem* it) {
+        if (m_show) m_show(it);
+        showEnabled(it);   // after the text: the lock and the switched-off look
+        for (int i = 0; i < it->childCount(); ++i) refresh(it->child(i));
+    };
+    for (int i = start; i <= end; ++i)
+        if (QTreeWidgetItem* it = p ? p->child(i) : topLevelItem(i)) refresh(it);
+    emit itemsInserted(p, start, end);
 }
 
 /// Advertising our format makes the view show its normal drop indicator (above / below / onto a menu).
@@ -373,8 +496,7 @@ void ItemTree::insertAfterCurrent(QTreeWidgetItem* it)
     else insertAt(it, nullptr, indexOfTopLevelItem(cur) + 1);
 }
 
-/// A command from the list becomes a new entry where it was dropped (onto a menu: inside it) through
-/// commandDropped. Own items are moved; with Ctrl held at the drop the item is cloned there instead (with
+/// A command from the list becomes a new entry where it was dropped (onto a menu: inside it). Own items are moved; with Ctrl held at the drop the item is cloned there instead (with
 /// the entries of a menu or 3-click button, without keys).
 void ItemTree::dropEvent(QDropEvent* e)
 {
@@ -390,7 +512,7 @@ void ItemTree::dropEvent(QDropEvent* e)
         QTreeWidgetItem* parent = nullptr;
         int row = 0;
         dropTarget(e, &parent, &row);
-        emit commandDropped(QString::fromUtf8(e->mimeData()->data(CommandList::mimeFormat())), parent, row);
+        insertAt(makeItem({{"command", QString::fromUtf8(e->mimeData()->data(CommandList::mimeFormat()))}}), parent, row);
         finish();
         return;
     }
@@ -404,6 +526,126 @@ void ItemTree::dropEvent(QDropEvent* e)
     }
     if (e->source() == this && e->dropAction() == Qt::CopyAction) e->setDropAction(Qt::MoveAction);   // moved
     QTreeWidget::dropEvent(e);
+}
+
+// ------------------------------------------------------------------ the list of toolbars or context menus
+
+/// The list of toolbars or context menus: takes drops of entries from the item tree and of commands from the
+/// command list (bind tells it which tree).
+ContainerList::ContainerList(QWidget* parent) : QListWidget(parent)
+{
+    setAcceptDrops(true);
+    viewport()->setAcceptDrops(true);   // drops arrive there, in the coordinates itemAt expects
+}
+
+/// The tree whose entries the rows hold, and `store`, which adds entries to a row that is not shown (the
+/// toolbar's or menu's entries kept by the page). The row shown is the tree.
+void ContainerList::bind(ItemTree* tree, Store store)
+{
+    m_tree = tree;
+    m_store = std::move(store);
+}
+
+/// The selected entries of the tree go to the end of row `row`'s toolbar or menu (a menu with what it holds),
+/// as dropping them onto that row does; `copy` (Ctrl at the drop): copies without keys, the entries stay.
+/// Then that row is shown with them selected. Returns how many went; 0 for the row shown itself.
+/// Example: barList->moveTo(2, false)
+int ContainerList::moveTo(int row, bool copy)
+{
+    if (!m_tree || row < 0 || row >= count() || row == currentRow()) return 0;
+    const QJsonArray entries = m_tree->takeSelected(copy);
+    putAtEnd(row, entries);
+    return int(entries.size());
+}
+
+/// An entry for the command `commandId` at the end of row `row`'s toolbar or menu, as dropping the command onto
+/// that row does; then that row is shown with it selected.
+void ContainerList::addTo(int row, const QString& commandId)
+{
+    if (!m_tree || row < 0 || row >= count() || commandId.isEmpty()) return;
+    putAtEnd(row, {QJsonObject{{"command", commandId}}});
+}
+
+/// Puts `entries` at the end of row `row` (into the tree when it is the row shown, else through the store),
+/// shows that row and selects them.
+void ContainerList::putAtEnd(int row, const QJsonArray& entries)
+{
+    if (entries.isEmpty()) return;
+    if (row == currentRow()) m_tree->appendAtEnd(entries);
+    else {
+        m_store(row, entries);
+        setCurrentRow(row);   // the page takes the tree back into the row shown before, then shows this one
+    }
+    m_tree->selectLast(int(entries.size()));
+}
+
+/// The row a drag at the mouse would go to, or -1: a command may go to any row, entries from the item tree
+/// only to another one than they are in. Anything else is not taken.
+int ContainerList::rowFor(QDropEvent* e) const
+{
+    const bool command = e->mimeData()->hasFormat(CommandList::mimeFormat());
+    if (!command && !qobject_cast<ItemTree*>(e->source())) return -1;
+    const QListWidgetItem* it = itemAt(e->position().toPoint());
+    const int r = it ? row(it) : -1;
+    return r >= 0 && (command || r != currentRow()) ? r : -1;
+}
+
+/// A drag comes in: taken if it holds entries from the item tree or a command (where it may go: dragMoveEvent).
+void ContainerList::dragEnterEvent(QDragEnterEvent* e)
+{
+    if (e->mimeData()->hasFormat(CommandList::mimeFormat()) || qobject_cast<ItemTree*>(e->source())) e->accept();
+    else e->ignore();
+}
+
+/// Marks the row under the mouse with a frame when the drag can go there.
+void ContainerList::dragMoveEvent(QDragMoveEvent* e)
+{
+    const int r = rowFor(e);
+    setDropRow(r);
+    if (r < 0) { e->ignore(); return; }
+    e->setDropAction((e->modifiers() & Qt::ControlModifier) ? Qt::CopyAction : Qt::MoveAction);
+    e->accept();
+}
+
+/// The drag left the list: no mark.
+void ContainerList::dragLeaveEvent(QDragLeaveEvent* e)
+{
+    setDropRow(-1);
+    e->accept();
+}
+
+/// The drop onto the row under the mouse: moveTo (Ctrl: copy) or addTo. The drag source is told "copied" either
+/// way, so the item tree removes nothing itself: moveTo does.
+void ContainerList::dropEvent(QDropEvent* e)
+{
+    const int r = rowFor(e);
+    setDropRow(-1);
+    if (r < 0) { e->ignore(); return; }
+    if (e->mimeData()->hasFormat(CommandList::mimeFormat()))
+        addTo(r, QString::fromUtf8(e->mimeData()->data(CommandList::mimeFormat())));
+    else
+        moveTo(r, (e->modifiers() & Qt::ControlModifier) != 0);
+    e->setDropAction(Qt::CopyAction);
+    e->accept();
+}
+
+/// Marks row `row` as the drop target (-1: none).
+void ContainerList::setDropRow(int r)
+{
+    if (r == m_dropRow) return;
+    m_dropRow = r;
+    viewport()->update();
+}
+
+/// The list, then a frame in the highlight colour around the row a drop would go to.
+void ContainerList::paintEvent(QPaintEvent* e)
+{
+    QListWidget::paintEvent(e);
+    if (m_dropRow < 0 || !item(m_dropRow)) return;
+    QPainter p(viewport());
+    p.setPen(QPen(palette().color(QPalette::Highlight), 2));
+    p.setBrush(Qt::NoBrush);
+    p.drawRect(visualItemRect(item(m_dropRow)).adjusted(1, 1, -1, -1));
 }
 
 /// Builds Customize Toolbars: the Toolbars tab (toolbar list, toolbar settings, item tree, "Action
@@ -431,9 +673,10 @@ ToolbarEditor::ToolbarEditor(QWidget* parent)
     // ---- left: toolbars and their properties
     auto* left = new QVBoxLayout;
     left->addWidget(new QLabel(tr("<b>Toolbars</b>")));
-    m_barList = new QListWidget;
+    m_barList = new ContainerList;
     m_barList->setObjectName("barList");
-    m_barList->setToolTip(tr("Right-click: Restore Default, Delete"));
+    m_barList->setToolTip(tr("Drop an action onto a toolbar here to move it there (Ctrl: copy it). "
+                             "Right-click: Restore Default, Delete"));
     m_barList->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_barList, &QWidget::customContextMenuRequested, this, &ToolbarEditor::barListMenu);
     left->addWidget(m_barList, 1);
@@ -512,7 +755,7 @@ ToolbarEditor::ToolbarEditor(QWidget* parent)
     auto addSimple = [&](const QString& text, const QJsonObject& proto) {
         auto* b = new QPushButton(text);
         itemButtons->addWidget(b);
-        connect(b, &QPushButton::clicked, this, [this, proto] { m_tree->insertAfterCurrent(makeItem(proto)); });
+        connect(b, &QPushButton::clicked, this, [this, proto] { m_tree->insertAfterCurrent(m_tree->makeItem(proto)); });
     };
     addSimple(tr("+ Separator"), {{"type", "separator"}});
     addSimple(tr("+ Menu"), {{"type", "menu"}, {"label", tr("New Menu")}});
@@ -567,6 +810,10 @@ ToolbarEditor::ToolbarEditor(QWidget* parent)
 
     // ---- wiring
     connect(m_barList, &QListWidget::currentRowChanged, this, &ToolbarEditor::selectBar);
+    m_tree->setEntryRules(&ToolbarBuilder::hasEntries, [this](QTreeWidgetItem* it) { refreshItemText(it); });
+    m_barList->bind(m_tree, [this](int row, const QJsonArray& entries) {
+        for (const QJsonValue& v : entries) m_items[row].append(v);
+    });
     connect(newBarBtn, &QPushButton::clicked, this, &ToolbarEditor::newBar);
     connect(delBarBtn, &QPushButton::clicked, this, &ToolbarEditor::deleteBar);
     connect(m_barTitle, &QLineEdit::textEdited, this, &ToolbarEditor::applyBarEdit);
@@ -588,19 +835,8 @@ ToolbarEditor::ToolbarEditor(QWidget* parent)
     connect(m_entryStyle, &QComboBox::currentIndexChanged, this, &ToolbarEditor::applyItemEdit);
     connect(m_menuArrow, &QCheckBox::toggled, this, &ToolbarEditor::applyItemEdit);
     connect(m_click, &QComboBox::currentIndexChanged, this, &ToolbarEditor::applyItemEdit);
-    connect(m_tree, &ItemTree::itemsInserted, this, [this](QTreeWidgetItem* parent, int first, int last) {
-        std::function<void(QTreeWidgetItem*)> refresh = [&](QTreeWidgetItem* it) {
-            refreshItemText(it);
-            ItemTree::showEnabled(it);   // after the text: the lock and the switched-off look
-            for (int i = 0; i < it->childCount(); ++i) refresh(it->child(i));
-        };
-        for (int i = first; i <= last; ++i)
-            if (QTreeWidgetItem* it = parent ? parent->child(i) : m_tree->topLevelItem(i)) refresh(it);
-        if (parent && ToolbarBuilder::isClickButton(itemObj(parent))) refreshItemText(parent);   // it looks like its left-click action
-    });
-
-    connect(m_tree, &ItemTree::commandDropped, this, [this](const QString& id, QTreeWidgetItem* parent, int row) {
-        m_tree->insertAt(makeItem({{"command", id}}), parent, row);
+    connect(m_tree, &ItemTree::itemsInserted, this, [this](QTreeWidgetItem* parent, int, int) {
+        if (parent && ToolbarBuilder::isClickButton(ItemTree::entryOf(parent))) refreshItemText(parent);   // it looks like its left-click action
     });
     connect(m_tree, &ItemTree::newItemPlaced, this, &ToolbarEditor::assignClick);
     connect(m_commands, &CommandPicker::chosen, this, &ToolbarEditor::addCommand);
@@ -695,7 +931,7 @@ bool ToolbarEditor::selectItem(const QString& barId, const QString& path)
 /// Takes the item tree back into the current toolbar's items (before another toolbar is shown or saved).
 void ToolbarEditor::commitCurrentBar()
 {
-    if (m_cur >= 0 && m_cur < m_items.size()) m_items[m_cur] = treeToJson();
+    if (m_cur >= 0 && m_cur < m_items.size()) m_items[m_cur] = m_tree->entries();
 }
 
 /// Shows toolbar row (its settings and items; -1 = none) after taking the shown one's tree back.
@@ -725,8 +961,7 @@ void ToolbarEditor::selectBar(int row)
         m_barFile->setText(b.value("file").toString());
         m_barFile->setPlaceholderText(ToolbarBuilder::proposedFileName(b.value("title").toString()));
         m_barFile->setStyleSheet(QString());
-        populateTree(nullptr, m_items[row]);
-        m_tree->expandAll();
+        m_tree->load(m_items[row]);
     }
     m_loading = false;
     onItemSelected();
@@ -832,7 +1067,7 @@ void ToolbarEditor::deleteBar()
 {
     const int row = m_cur;
     if (row < 0) return;
-    if (!DisplayConfig::expert() && ToolbarBuilder::anyLocked(treeToJson())) {
+    if (!DisplayConfig::expert() && ToolbarBuilder::anyLocked(m_tree->entries())) {
         QMessageBox::information(this, tr("Delete Toolbar"), tr("This toolbar holds actions that can't be deleted "
                                                               "(only in Expert mode: Preferences > Appearance)."));
         return;
@@ -911,57 +1146,11 @@ void ToolbarEditor::barListMenu(const QPoint& at)
 
 // ------------------------------------------------------------------ item tree
 
-/// The item's entry as stored (without "items": a menu's entries are its child items).
-QJsonObject ToolbarEditor::itemObj(const QTreeWidgetItem* it) const
-{
-    return QJsonObject::fromVariantMap(it->data(0, Qt::UserRole).toMap());
-}
-
-/// A tree item for an entry (without its menu's entries: populateTree adds them); only menus accept drops.
-QTreeWidgetItem* ToolbarEditor::makeItem(const QJsonObject& obj)
-{
-    auto* it = new QTreeWidgetItem;
-    QJsonObject o = obj;
-    o.remove("items");
-    it->setData(0, Qt::UserRole, o.toVariantMap());
-    Qt::ItemFlags f = Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled;
-    if (ToolbarBuilder::hasEntries(o)) f |= Qt::ItemIsDropEnabled;   // only menus and click buttons contain items
-    it->setFlags(f);
-    refreshItemText(it);
-    ItemTree::showEnabled(it);
-    return it;
-}
-
-/// Adds the entries items (with their menus' entries) under parent (nullptr: top level).
-void ToolbarEditor::populateTree(QTreeWidgetItem* parent, const QJsonArray& items)
-{
-    for (const QJsonValue& v : items) {
-        const QJsonObject o = v.toObject();
-        QTreeWidgetItem* it = makeItem(o);
-        if (parent) parent->addChild(it); else m_tree->addTopLevelItem(it);
-        if (ToolbarBuilder::hasEntries(o)) populateTree(it, o.value("items").toArray());
-    }
-}
-
-/// The entries under parent (nullptr: the whole tree) as stored, menus with their "items".
-QJsonArray ToolbarEditor::treeToJson(QTreeWidgetItem* parent) const
-{
-    QTreeWidgetItem* p = parent ? parent : m_tree->invisibleRootItem();
-    QJsonArray out;
-    for (int i = 0; i < p->childCount(); ++i) {
-        QTreeWidgetItem* c = p->child(i);
-        QJsonObject o = itemObj(c);
-        if (ToolbarBuilder::hasEntries(o)) o["items"] = treeToJson(c);
-        out << o;
-    }
-    return out;
-}
-
 /// Shows the item's icon, name, shortcut and tooltip from its entry (commands, menus, separators, spacers,
 /// drive and bookmark lists).
 void ToolbarEditor::refreshItemText(QTreeWidgetItem* it)
 {
-    const QJsonObject o = itemObj(it);
+    const QJsonObject o = ItemTree::entryOf(it);
     const QString type = o.value("type").toString();
     QIcon icon;
     QString text, shortcut, tip;
@@ -984,8 +1173,8 @@ void ToolbarEditor::refreshItemText(QTreeWidgetItem* it)
     } else if (type == "clicks") {   // looks like its left-click action
         text = tr("3-click button");
         for (int i = 0; i < it->childCount(); ++i)
-            if (ToolbarBuilder::clickOf(itemObj(it->child(i))) == Qt::LeftButton) {
-                text = tr("%1  (3-click button)").arg(ToolbarBuilder::actionName(itemObj(it->child(i))));
+            if (ToolbarBuilder::clickOf(ItemTree::entryOf(it->child(i))) == Qt::LeftButton) {
+                text = tr("%1  (3-click button)").arg(ToolbarBuilder::actionName(ItemTree::entryOf(it->child(i))));
                 icon = it->child(i)->icon(0);
                 break;
             }
@@ -1005,7 +1194,7 @@ void ToolbarEditor::refreshItemText(QTreeWidgetItem* it)
         icon = Icons::get(o.value("icon").toString());
         if (icon.isNull() && c) icon = Icons::get(c->iconName);
         tip = commandText(o);   // the action name, with its arguments
-        if (it->parent() && ToolbarBuilder::isClickButton(itemObj(it->parent()))) {   // LMB / RMB / MMB first
+        if (it->parent() && ToolbarBuilder::isClickButton(ItemTree::entryOf(it->parent()))) {   // LMB / RMB / MMB first
             const Qt::MouseButton b = ToolbarBuilder::clickOf(o);
             text = (b == Qt::RightButton ? tr("RMB") : b == Qt::MiddleButton ? tr("MMB") : tr("LMB")) + u' ' + text;
         }
@@ -1021,11 +1210,11 @@ void ToolbarEditor::refreshItemText(QTreeWidgetItem* it)
 void ToolbarEditor::assignClick(QTreeWidgetItem* it)
 {
     QTreeWidgetItem* p = it ? it->parent() : nullptr;
-    QJsonObject o = it ? itemObj(it) : QJsonObject();
-    if (!p || !ToolbarBuilder::isClickButton(itemObj(p)) || o.contains("click") || !o.value("type").toString().isEmpty()) return;
+    QJsonObject o = it ? ItemTree::entryOf(it) : QJsonObject();
+    if (!p || !ToolbarBuilder::isClickButton(ItemTree::entryOf(p)) || o.contains("click") || !o.value("type").toString().isEmpty()) return;
     QSet<int> taken;
     for (int i = 0; i < p->childCount(); ++i)
-        if (p->child(i) != it) taken.insert(ToolbarBuilder::clickOf(itemObj(p->child(i))));
+        if (p->child(i) != it) taken.insert(ToolbarBuilder::clickOf(ItemTree::entryOf(p->child(i))));
     o["click"] = !taken.contains(Qt::LeftButton) ? "left" : !taken.contains(Qt::RightButton) ? "right"
                : !taken.contains(Qt::MiddleButton) ? "middle" : "left";
     it->setData(0, Qt::UserRole, o.toVariantMap());
@@ -1037,7 +1226,7 @@ void ToolbarEditor::assignClick(QTreeWidgetItem* it)
 void ToolbarEditor::addCommand(const QString& id)
 {
     if (m_cur < 0) return;
-    m_tree->insertAfterCurrent(makeItem({{"command", id}}));
+    m_tree->addCommand(id);
 }
 
 /// Whether it is a button on the bar itself: a top-level item, or an action of a top-level click button.
@@ -1054,7 +1243,7 @@ void ToolbarEditor::onItemSelected()
 {
     QTreeWidgetItem* it = m_tree->currentItem();
     m_loading = true;
-    const QJsonObject o = it ? itemObj(it) : QJsonObject();
+    const QJsonObject o = it ? ItemTree::entryOf(it) : QJsonObject();
     const QString type = o.value("type").toString();
     const bool isCmd = it && type.isEmpty();
     const bool isMenuItem = it && ToolbarBuilder::isMenu(o);
@@ -1073,7 +1262,7 @@ void ToolbarEditor::onItemSelected()
     m_showLabel->setChecked(o.contains("showLabel") ? o.value("showLabel").toBool() : barShowsLabels());
     m_itemForm->formLayout()->setRowVisible(m_entryStyle, isMenuItem);
     m_itemForm->formLayout()->setRowVisible(m_menuArrow, isMenuItem && !it->parent());
-    const bool clickEntry = isCmd && it->parent() && ToolbarBuilder::isClickButton(itemObj(it->parent()));
+    const bool clickEntry = isCmd && it->parent() && ToolbarBuilder::isClickButton(ItemTree::entryOf(it->parent()));
     m_itemForm->formLayout()->setRowVisible(m_click, clickEntry);
     m_click->setCurrentIndex(ToolbarBuilder::clickOf(o) == Qt::RightButton ? 1 : ToolbarBuilder::clickOf(o) == Qt::MiddleButton ? 2 : 0);
     m_menuArrow->setChecked(o.contains("arrow") ? o.value("arrow").toBool() : !barIsMenuBar());
@@ -1132,12 +1321,12 @@ void ToolbarEditor::applyItemEdit()
 {
     QTreeWidgetItem* it = m_tree->currentItem();
     if (!it || m_loading) return;
-    QJsonObject o = itemObj(it);
+    QJsonObject o = ItemTree::entryOf(it);
     auto setOrRemove = [&o](const char* key, const QString& v) {
         if (v.isEmpty()) o.remove(key); else o[key] = v;
     };
     m_itemForm->store(o);   // command, label, tooltip, icon, shortcut, lock
-    if (o.value("type").toString().isEmpty() && it->parent() && ToolbarBuilder::isClickButton(itemObj(it->parent())))
+    if (o.value("type").toString().isEmpty() && it->parent() && ToolbarBuilder::isClickButton(ItemTree::entryOf(it->parent())))
         o["click"] = m_click->currentData().toString();
     if (ToolbarBuilder::isMenu(o)) setOrRemove("entryStyle", m_entryStyle->currentData().toString());
     if (ToolbarBuilder::isMenu(o) && !it->parent()) {   // stored only where it differs from the bar's default
@@ -1151,7 +1340,7 @@ void ToolbarEditor::applyItemEdit()
     }
     it->setData(0, Qt::UserRole, o.toVariantMap());
     refreshItemText(it);
-    if (it->parent() && ToolbarBuilder::isClickButton(itemObj(it->parent()))) refreshItemText(it->parent());
+    if (it->parent() && ToolbarBuilder::isClickButton(ItemTree::entryOf(it->parent()))) refreshItemText(it->parent());
     ItemTree::showEnabled(it);   // the lock behind the name
 }
 
@@ -1512,7 +1701,7 @@ ButtonEditDialog* ToolbarEditor::openShortcut(QTreeWidgetItem* row, bool clone)
         const bool found = selectItem(bar, path);
         m_tabs->blockSignals(false);
         if (!found || !m_tree->currentItem()) return nullptr;
-        item = itemObj(m_tree->currentItem());
+        item = ItemTree::entryOf(m_tree->currentItem());
     }
     if (clone) {   // the command (and its name) only: the copy needs a key of its own
         QJsonObject copy;
@@ -1583,7 +1772,7 @@ void ToolbarEditor::setShortcutEnabled(QTreeWidgetItem* row, bool on)
         m_tabs->blockSignals(false);
         if (!found || !m_tree->currentItem()) return;
         QTreeWidgetItem* it = m_tree->currentItem();
-        QJsonObject o = itemObj(it);
+        QJsonObject o = ItemTree::entryOf(it);
         if (ToolbarBuilder::isKeyEnabled(o) == on) return;
         ToolbarBuilder::setKeyEnabled(o, on);
         it->setData(0, Qt::UserRole, o.toVariantMap());
@@ -1612,7 +1801,7 @@ void ToolbarEditor::removeShortcut(QTreeWidgetItem* row)
         m_tabs->blockSignals(true);
         if (selectItem(bar, path) && m_tree->currentItem()) {
             QTreeWidgetItem* it = m_tree->currentItem();
-            QJsonObject o = itemObj(it);
+            QJsonObject o = ItemTree::entryOf(it);
             o.remove("shortcut");   // the button stays
             it->setData(0, Qt::UserRole, o.toVariantMap());
             refreshItemText(it);

@@ -58,7 +58,9 @@ private:
     QLineEdit* m_search;
 };
 
-/// The item tree: reorders its own items by drag & drop and accepts commands dragged from CommandList.
+/// The entries of one toolbar or context menu, shared by Customize Toolbars and its Context Menus tab: the
+/// entries as JSON and back, reordering by drag & drop, commands dragged in from CommandList. What differs
+/// between the two is given with setEntryRules.
 class ItemTree : public QTreeWidget
 {
     Q_OBJECT
@@ -66,12 +68,21 @@ public:
     explicit ItemTree(QWidget* parent = nullptr);
     static void showEnabled(QTreeWidgetItem* it);
     static bool mayRemove(const QTreeWidgetItem* it);
+    static QJsonObject entryOf(const QTreeWidgetItem* it);
+    void setEntryRules(std::function<bool(const QJsonObject&)> holdsEntries, std::function<void(QTreeWidgetItem*)> showEntry);
+    QTreeWidgetItem* makeItem(const QJsonObject& entry) const;
+    void load(const QJsonArray& entries);
+    QJsonArray entries(QTreeWidgetItem* parent = nullptr) const;
+    QJsonObject entryWithItems(QTreeWidgetItem* it) const;
+    QJsonArray takeSelected(bool copy);
+    void appendAtEnd(const QJsonArray& entries);
+    void selectLast(int count);
+    void addCommand(const QString& commandId);
     QTreeWidgetItem* cloneTo(QTreeWidgetItem* it, QTreeWidgetItem* parent, int row);
     void insertAt(QTreeWidgetItem* it, QTreeWidgetItem* parent, int row);
     void insertAfterCurrent(QTreeWidgetItem* it);
 
 signals:
-    void commandDropped(const QString& commandId, QTreeWidgetItem* parent, int row);   ///< parent == nullptr: top level
     void entryToggled(QTreeWidgetItem* it);
     void itemsInserted(QTreeWidgetItem* parent, int first, int last);   ///< loaded, added or moved; parent == nullptr: top level
     void newItemPlaced(QTreeWidgetItem* it);   ///< a new item (added, dropped command, clone) is in place, not yet selected
@@ -91,8 +102,42 @@ public:
 
 private:
     void setDropMark(const QRect& r, bool onto);
+    bool holds(const QJsonObject& entry) const;
+    QTreeWidgetItem* build(const QJsonObject& entry) const;
     QRect m_dropMark;
     bool m_dropOnto = false;
+    std::function<bool(const QJsonObject&)> m_holds;     ///< which entries hold others (setEntryRules)
+    std::function<void(QTreeWidgetItem*)> m_show;        ///< shows an entry's text and icon (setEntryRules)
+};
+
+/// The list of toolbars, or of context menus, beside their ItemTree. Entries dragged from the tree onto another
+/// row go to the end of that toolbar or menu (moveTo; Ctrl: copies), commands dragged from the command list are
+/// added to it (addTo). Where the entries of a row that is not shown are kept is the page's: bind.
+class ContainerList : public QListWidget
+{
+    Q_OBJECT
+public:
+    using Store = std::function<void(int row, const QJsonArray& entries)>;
+    explicit ContainerList(QWidget* parent = nullptr);
+    void bind(ItemTree* tree, Store store);
+    int moveTo(int row, bool copy);
+    void addTo(int row, const QString& commandId);
+    int dropRow() const { return m_dropRow; }   ///< the row marked as the drop target now (-1: none)
+
+protected:
+    void dragEnterEvent(QDragEnterEvent* e) override;
+    void dragMoveEvent(QDragMoveEvent* e) override;
+    void dragLeaveEvent(QDragLeaveEvent* e) override;
+    void dropEvent(QDropEvent* e) override;
+    void paintEvent(QPaintEvent* e) override;
+
+private:
+    int rowFor(QDropEvent* e) const;
+    void setDropRow(int row);
+    void putAtEnd(int row, const QJsonArray& entries);
+    int m_dropRow = -1;
+    ItemTree* m_tree = nullptr;
+    Store m_store;
 };
 
 /// GUI for editing the toolbar configuration (the same JSON the bars are built from).
@@ -125,10 +170,6 @@ private:
     void loadFrom(const QJsonObject& cfg);
     void selectBar(int row);
     void commitCurrentBar();
-    void populateTree(QTreeWidgetItem* parent, const QJsonArray& items);
-    QJsonArray treeToJson(QTreeWidgetItem* parent = nullptr) const;
-    QTreeWidgetItem* makeItem(const QJsonObject& obj);
-    QJsonObject itemObj(const QTreeWidgetItem* it) const;
     void refreshItemText(QTreeWidgetItem* it);
     void addCommand(const QString& id);
     void onItemSelected();
@@ -152,7 +193,7 @@ private:
     class QPushButton *m_keyEdit = nullptr, *m_keyClone = nullptr, *m_keyRemove = nullptr;
     class ButtonEditDialog* openShortcut(QTreeWidgetItem* row, bool clone);
     QJsonArray m_hotkeys;           ///< keys without a button (hotkeys.json)
-    QListWidget* m_barList;
+    ContainerList* m_barList;
     ItemTree* m_tree;
     CommandPicker* m_commands;
 

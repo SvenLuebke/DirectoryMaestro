@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Sven Lübke
 #include "TabArea.h"
+#include "DisplayConfig.h"
 #include <QIcon>
 
 #include <QApplication>
+#include <QHelpEvent>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QStackedWidget>
+#include <QStyleOptionTab>
+#include <QStylePainter>
+#include <QToolTip>
 #include <QVBoxLayout>
 
 static const char* const kPlusMarker = "dirmaestro-new-tab";
@@ -38,7 +43,244 @@ WindowTabBar::WindowTabBar(QWidget* parent)
     // A tab dropped behind the "+" (by a program, or a drag that ended there): put "+" back at the end.
     connect(this, &QTabBar::tabMoved, this, [this] {
         if (!(QApplication::mouseButtons() & Qt::LeftButton)) keepPlusLast();
+        relayoutRows();
     });
+}
+
+// ---- several rows
+// QTabBar lays its tabs out in one row, in private code. With several rows this bar keeps QTabBar for the
+// tabs themselves (texts, icons, data, close buttons, keys, styles) and does the rest itself: the rects of
+// the tabs (rowRects), the style option of a tab (initStyleOption: Qt places the close buttons by it too),
+// painting, the mouse (selecting, moving a tab), tool tips and the hover mark.
+
+/// Turns several rows on or off (Preferences > File Displays > Tabs, through TabArea::applyDisplay).
+/// Off: one row with scroll buttons, all QTabBar's own.
+void WindowTabBar::setMultiRow(bool on)
+{
+    if (on == m_multiRow) return;
+    m_multiRow = on;
+    m_hover = -1;
+    setUsesScrollButtons(!on);
+    // new close buttons: QTabBar's ones keep the clip area of the last one-row painting, which would cut
+    // them off below the first row
+    if (tabsClosable()) {
+        setTabsClosable(false);
+        setCloseButtons(true);
+    }
+    relayoutRows();
+}
+
+/// The rects of all tabs in a bar width wide: in order, a tab that doesn't fit any more starts a new row.
+/// All rows are as high as the highest tab; a tab wider than the bar is cut to its width.
+QList<QRect> WindowTabBar::rowRects(int width) const
+{
+    QList<QSize> sizes;
+    int rowHeight = 0;
+    for (int i = 0; i < count(); ++i) {
+        sizes << tabSizeHint(i);
+        rowHeight = qMax(rowHeight, sizes.last().height());
+    }
+    QList<QRect> r;
+    int x = 0, y = 0;
+    for (const QSize& s : std::as_const(sizes)) {
+        const int w = qMin(s.width(), qMax(1, width));
+        if (x > 0 && x + w > width) {
+            x = 0;
+            y += rowHeight;
+        }
+        r << QRect(x, y, w, rowHeight);
+        x += w;
+    }
+    return r;
+}
+
+/// rowRects for the bar's current width, kept until the tabs or the width change (relayoutRows).
+const QList<QRect>& WindowTabBar::rects() const
+{
+    if (m_rectsWidth != width() || m_rects.size() != count()) {
+        m_rects = rowRects(width());
+        m_rectsWidth = width();
+    }
+    return m_rects;
+}
+
+/// After a change of the tabs (text, icon, order, number) or of the width: new rects, the close buttons
+/// placed on them (as QTabBar places them, from the style option), a new height when the rows changed.
+void WindowTabBar::relayoutRows()
+{
+    const int rows = m_rects.isEmpty() ? 0 : m_rects.last().bottom();
+    m_rectsWidth = -1;
+    if (!m_multiRow) return;
+    placeButtons();
+    if (rects().isEmpty() || rects().last().bottom() != rows) updateGeometry();
+    update();
+}
+
+/// With several rows: the close buttons on their tabs (as QTabBar places them, from the style option). QTabBar
+/// places them itself too, knowing one row only (a resize, another current tab, a new button, a moved tab):
+/// each button is watched, and a move of QTabBar's brings this one after it (eventFilter).
+void WindowTabBar::placeButtons()
+{
+    if (!m_multiRow) return;
+    m_placing = true;
+    for (int i = 0; i < count(); ++i)
+        for (auto side : {QTabBar::LeftSide, QTabBar::RightSide}) {
+            QWidget* b = tabButton(i, side);
+            if (!b) continue;
+            if (!b->property("maestroRows").toBool()) {
+                b->installEventFilter(this);
+                b->setProperty("maestroRows", true);
+            }
+            QStyleOptionTab o;
+            initStyleOption(&o, i);
+            // worked out for the tab at 0,0 and moved onto it: some styles (Fusion with Qt 6.8) take the
+            // button's height from the top of the bar, whatever row the tab is in
+            const QPoint at = o.rect.topLeft();
+            o.rect.moveTopLeft(QPoint(0, 0));
+            b->move(at + style()->subElementRect(side == QTabBar::LeftSide ? QStyle::SE_TabBarTabLeftButton
+                                                                          : QStyle::SE_TabBarTabRightButton, &o, this).topLeft());
+        }
+    m_placing = false;
+}
+
+/// A close button moved by QTabBar (one row): placeButtons again, once, when the event loop comes back.
+bool WindowTabBar::eventFilter(QObject* watched, QEvent* e)
+{
+    if (e->type() == QEvent::Move && m_multiRow && !m_placing && !m_placeQueued) {
+        m_placeQueued = true;
+        QMetaObject::invokeMethod(this, [this] { m_placeQueued = false; placeButtons(); }, Qt::QueuedConnection);
+    }
+    return QTabBar::eventFilter(watched, e);
+}
+
+
+/// QTabBar laid its tabs out anew (text, icon, a tab more or less, size, style): the rows follow.
+void WindowTabBar::tabLayoutChange()
+{
+    QTabBar::tabLayoutChange();
+    relayoutRows();
+}
+
+/// The number of rows (1 with one row).
+int WindowTabBar::rowCount() const
+{
+    if (!m_multiRow || rects().isEmpty()) return 1;
+    const int h = rects().first().height();
+    return h > 0 ? rects().last().bottom() / h + 1 : 1;
+}
+
+/// Where tab index is in the bar; with several rows from rects(), else QTabBar's.
+QRect WindowTabBar::tabRect(int index) const
+{
+    if (!m_multiRow) return QTabBar::tabRect(index);
+    return index >= 0 && index < rects().size() ? rects().at(index) : QRect();
+}
+
+/// The tab at pos (bar coordinates), or -1.
+int WindowTabBar::tabAt(const QPoint& pos) const
+{
+    if (!m_multiRow) return QTabBar::tabAt(pos);
+    for (int i = 0; i < rects().size(); ++i)
+        if (rects().at(i).contains(pos)) return i;
+    return -1;
+}
+
+/// With several rows the height depends on the width.
+bool WindowTabBar::hasHeightForWidth() const { return m_multiRow || QTabBar::hasHeightForWidth(); }
+
+/// The height all tabs need in a bar width wide.
+int WindowTabBar::heightForWidth(int width) const
+{
+    if (!m_multiRow) return QTabBar::heightForWidth(width);
+    const QList<QRect> r = rowRects(width);
+    return r.isEmpty() ? 0 : r.last().bottom() + 1;
+}
+
+/// With several rows: as wide as one row would be, as high as the rows at the current width.
+QSize WindowTabBar::sizeHint() const
+{
+    QSize s = QTabBar::sizeHint();
+    if (m_multiRow) s.setHeight(heightForWidth(width() > 0 ? width() : s.width()));
+    return s;
+}
+
+/// With several rows: as narrow as the widest tab, so the bar never makes the window wider.
+QSize WindowTabBar::minimumSizeHint() const
+{
+    if (!m_multiRow) return QTabBar::minimumSizeHint();
+    int w = 0;
+    for (int i = 0; i < count(); ++i) w = qMax(w, minimumTabSizeHint(i).width());
+    return {w, rects().isEmpty() ? 0 : rects().first().height()};
+}
+
+/// QTabBar's style option of a tab, with several rows on the tab's rect in its row: the first and last tab
+/// of each row are drawn as such, and the hover mark is the one of this bar.
+void WindowTabBar::initStyleOption(QStyleOptionTab* o, int index) const
+{
+    QTabBar::initStyleOption(o, index);
+    if (!m_multiRow || index < 0 || index >= rects().size()) return;
+    const QList<QRect>& r = rects();
+    o->rect = r.at(index);
+    const bool first = index == 0 || r.at(index - 1).top() != o->rect.top();
+    const bool last = index == r.size() - 1 || r.at(index + 1).top() != o->rect.top();
+    o->position = first && last ? QStyleOptionTab::OnlyOneTab
+                : first ? QStyleOptionTab::Beginning : last ? QStyleOptionTab::End : QStyleOptionTab::Middle;
+    const int cur = currentIndex();
+    o->selectedPosition = !first && cur == index - 1 ? QStyleOptionTab::PreviousIsSelected
+                        : !last && cur == index + 1 ? QStyleOptionTab::NextIsSelected : QStyleOptionTab::NotAdjacent;
+    o->state.setFlag(QStyle::State_MouseOver, index == m_hover);
+}
+
+/// Paints the tabs; with several rows as QTabBar does in one row: the base line, the tabs, the current one last.
+void WindowTabBar::paintEvent(QPaintEvent* e)
+{
+    if (!m_multiRow) {
+        QTabBar::paintEvent(e);
+        return;
+    }
+    QStylePainter p(this);
+    QStyleOptionTabBarBase base;
+    base.initFrom(this);
+    base.shape = shape();
+    base.documentMode = documentMode();
+    const int overlap = style()->pixelMetric(QStyle::PM_TabBarBaseOverlap, nullptr, this);
+    base.rect = QRect(0, height() - overlap, width(), overlap);
+    for (const QRect& r : rects()) base.tabBarRect |= r;
+    const int cur = currentIndex();
+    base.selectedTabRect = tabRect(cur);
+    if (drawBase() && overlap > 0) p.drawPrimitive(QStyle::PE_FrameTabBarBase, base);
+    for (int i = 0; i < count(); ++i) {
+        if (i == cur) continue;
+        QStyleOptionTab o;
+        initStyleOption(&o, i);
+        p.drawControl(QStyle::CE_TabBarTab, o);
+    }
+    if (cur >= 0) {
+        QStyleOptionTab o;
+        initStyleOption(&o, cur);
+        p.drawControl(QStyle::CE_TabBarTab, o);
+    }
+}
+
+/// With several rows: the tool tip and the hover mark of the tab under the mouse (QTabBar's own know one row).
+bool WindowTabBar::event(QEvent* e)
+{
+    if (m_multiRow && e->type() == QEvent::ToolTip) {
+        auto* he = static_cast<QHelpEvent*>(e);
+        const int i = tabAt(he->pos());
+        if (i >= 0 && !tabToolTip(i).isEmpty()) QToolTip::showText(he->globalPos(), tabToolTip(i), this, tabRect(i));
+        else QToolTip::hideText();
+        return true;
+    }
+    const bool r = QTabBar::event(e);
+    if (m_multiRow && (e->type() == QEvent::HoverMove || e->type() == QEvent::HoverEnter || e->type() == QEvent::HoverLeave)) {
+        const int h = e->type() == QEvent::HoverLeave ? -1 : tabAt(static_cast<QHoverEvent*>(e)->position().toPoint());
+        if (h != m_hover) {
+            m_hover = h;
+            update();
+        }
+    }
+    return r;
 }
 
 void WindowTabBar::setCloseButtons(bool on)
@@ -116,6 +358,12 @@ void WindowTabBar::mousePressEvent(QMouseEvent* e)
         return;
     }
     m_pressIndex = (e->button() == Qt::LeftButton) ? i : -1;
+    if (m_multiRow) {   // several rows: QTabBar's own handling knows one row only
+        m_pressPos = e->position().toPoint();
+        if (i >= 0) setCurrentIndex(i);
+        e->accept();
+        return;
+    }
     QTabBar::mousePressEvent(e);
 }
 
@@ -124,7 +372,7 @@ void WindowTabBar::mouseMoveEvent(QMouseEvent* e)
 {
     if (m_pressIndex >= 0 && (e->buttons() & Qt::LeftButton)) {
         const int y = e->position().toPoint().y();
-        const int margin = height();
+        const int margin = m_multiRow ? tabRect(0).height() : height();   // a row
         if (y < -margin || y > height() + margin) {
             const int idx = m_pressIndex;
             m_pressIndex = -1;
@@ -137,13 +385,33 @@ void WindowTabBar::mouseMoveEvent(QMouseEvent* e)
             return;
         }
     }
+    if (m_multiRow) {
+        // moving a tab: it takes the place of the tab under the mouse, but only when it then is under the
+        // mouse itself (tabs of other widths would otherwise swap back and forth)
+        const QPoint pos = e->position().toPoint();
+        if (m_pressIndex >= 0 && (e->buttons() & Qt::LeftButton) && isMovable()
+            && (pos - m_pressPos).manhattanLength() >= QApplication::startDragDistance()) {
+            const int to = tabAt(pos);
+            if (to >= 0 && to != m_pressIndex && to != plusIndex()) {
+                moveTab(m_pressIndex, to);
+                if (tabAt(pos) == to) m_pressIndex = to;
+                else moveTab(to, m_pressIndex);
+            }
+        }
+        const int h = tabAt(pos);
+        if (h != m_hover) {
+            m_hover = h;
+            update();
+        }
+        return;
+    }
     QTabBar::mouseMoveEvent(e);
 }
 
 void WindowTabBar::mouseReleaseEvent(QMouseEvent* e)
 {
     m_pressIndex = -1;
-    QTabBar::mouseReleaseEvent(e);
+    if (!m_multiRow) QTabBar::mouseReleaseEvent(e);
     keepPlusLast();   // a tab dragged past the "+" ends up before it
 }
 
@@ -223,6 +491,14 @@ void TabArea::removeTab(int index)
 
 void TabArea::setTabIcon(int index, const QIcon& icon) { if (pageOf(m_bar, index)) m_bar->setTabIcon(index, icon); }
 void TabArea::setTabToolTip(int index, const QString& tip) { if (pageOf(m_bar, index)) m_bar->setTabToolTip(index, tip); }
+/// The tab settings of Preferences > File Displays > Tabs; for a new window and after Preferences.
+void TabArea::applyDisplay(const DisplayConfig& cfg)
+{
+    setHideSingle(cfg.tabsHideSingle);
+    setCloseButtons(cfg.tabsCloseButtons);
+    m_bar->setMultiRow(cfg.tabsRows);
+}
+
 void TabArea::setHideSingle(bool on) { m_hideSingle = on; updateBar(); }
 bool TabArea::barShown() const { return !m_bar->isHidden(); }
 void TabArea::updateBar() { m_bar->setHidden(m_hideSingle && count() <= 1); }

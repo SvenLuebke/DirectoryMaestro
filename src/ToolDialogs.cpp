@@ -4,6 +4,10 @@
 #include "ToolDialogs.h"
 #include <QFileDialog>
 #include "SettingsSets.h"
+#include <QListWidget>
+#include <QEvent>
+#include <QSignalBlocker>
+#include "Layouts.h"
 #include <QDir>
 #include "FolderTab.h"
 #include "Undo.h"
@@ -471,21 +475,67 @@ bool UndoHistoryDialog::undoTo(int row)
 
 // ------------------------------------------------------------------ reset configuration
 
+/// The Reset Configuration dialog: on the left what to reset (all configuration, only the layout in use,
+/// everything, own choice), as narrow as its texts; on the right a line on that choice, the parts as check boxes
+/// in two columns (the configuration; what is not part of it) and the line on the box under the mouse; below
+/// them a backup, and Reset and Restart / Reset and Quit.
+/// Starts with "All configuration": scripts, SFTP bookmarks and passwords stay.
 ResetConfigDialog::ResetConfigDialog(QWidget* parent) : QDialog(parent)
 {
     setWindowTitle(tr("Reset Configuration"));
     setObjectName("resetConfig");
     auto* lay = new QVBoxLayout(this);
-    auto* head = new QLabel(tr("<b>All of Directory Maestro's settings are removed</b>, as if it had just been installed:"));
-    head->setWordWrap(true);
-    lay->addWidget(head);
-    QString list;
-    for (const QString& s : SettingsSets::resetSummary()) list += QStringLiteral("<li>%1</li>").arg(s.toHtmlEscaped());
-    auto* what = new QLabel(QStringLiteral("<ul>%1</ul>").arg(list));
-    what->setWordWrap(true);
-    what->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    lay->addWidget(what);
-    m_backup = new QCheckBox(tr("Save a backup first (a .zip file; Settings Sets can bring parts of it back)"));
+    auto* cols = new QHBoxLayout;
+    m_choices = new QListWidget;
+    m_choices->setObjectName("resetChoices");
+    const QList<QPair<QString, int>> choices{
+        {tr("All configuration"), SettingsSets::kResetConfiguration},
+        {tr("Only the layout \"%1\"").arg(Layouts::current()), SettingsSets::ResetLayout},
+        {tr("Everything (like a fresh install)"), SettingsSets::kResetEverything},
+        {tr("Own choice"), -1},
+    };
+    for (const auto& [text, parts] : choices) {
+        auto* it = new QListWidgetItem(text, m_choices);
+        it->setData(Qt::UserRole, parts);
+    }
+    m_choices->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_choices->setFixedWidth(qMin(m_choices->sizeHintForColumn(0), 320) + 2 * m_choices->frameWidth() + 12);
+    m_choices->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+    cols->addWidget(m_choices);
+    auto* right = new QVBoxLayout;
+    m_about = new QLabel;
+    m_about->setObjectName("resetAbout");
+    m_about->setWordWrap(true);
+    right->addWidget(m_about);
+
+    auto* grid = new QGridLayout;
+    auto* outside = new QLabel(QStringLiteral("<small>%1</small>").arg(tr("Not part of the configuration:")));
+    grid->addWidget(outside, 0, 1);
+    int rows[2] = {0, 1};   // column 0: the configuration, column 1: below its heading
+    for (const SettingsSets::ResetItem& item : SettingsSets::resetItems()) {
+        auto* box = new QCheckBox(item.title);
+        box->setObjectName(QStringLiteral("resetPart%1").arg(item.part));
+        box->setProperty("resetText", item.text);   // shown in m_hint
+        box->installEventFilter(this);
+        const int col = (item.part & SettingsSets::kResetConfiguration) ? 0 : 1;
+        grid->addWidget(box, rows[col]++, col);
+        m_boxes.append({item.part, box});
+        connect(box, &QCheckBox::toggled, this, &ResetConfigDialog::boxesChanged);
+    }
+    grid->setColumnStretch(0, 1);
+    grid->setColumnStretch(1, 1);
+    right->addLayout(grid);
+    m_hint = new QLabel;
+    m_hint->setObjectName("resetHint");
+    m_hint->setWordWrap(true);
+    m_hint->setEnabled(false);   // the grey of a hint
+    m_hint->setMinimumHeight(2 * fontMetrics().lineSpacing());
+    right->addWidget(m_hint);
+    right->addStretch();
+    cols->addLayout(right, 1);
+    lay->addLayout(cols, 1);
+
+    m_backup = new QCheckBox(tr("Save a backup first (a .zip file; Settings > Restore Configuration... brings it back)"));
     m_backup->setObjectName("resetBackup");
     m_backup->setChecked(true);
     lay->addWidget(m_backup);
@@ -503,16 +553,92 @@ ResetConfigDialog::ResetConfigDialog(QWidget* parent) : QDialog(parent)
     row->addWidget(browse);
     lay->addLayout(row);
     auto* buttons = new QDialogButtonBox;
-    QPushButton* restart = buttons->addButton(tr("Reset and Restart"), QDialogButtonBox::AcceptRole);
-    restart->setObjectName("resetRestart");
-    QPushButton* quit = buttons->addButton(tr("Reset and Quit"), QDialogButtonBox::AcceptRole);
-    quit->setObjectName("resetQuit");
+    m_restartButton = buttons->addButton(tr("Reset and Restart"), QDialogButtonBox::AcceptRole);
+    m_restartButton->setObjectName("resetRestart");
+    m_quitButton = buttons->addButton(tr("Reset and Quit"), QDialogButtonBox::AcceptRole);
+    m_quitButton->setObjectName("resetQuit");
     buttons->addButton(QDialogButtonBox::Cancel)->setDefault(true);
-    connect(restart, &QPushButton::clicked, this, [this] { m_restart = true; accept(); });
-    connect(quit, &QPushButton::clicked, this, [this] { m_restart = false; accept(); });
+    connect(m_restartButton, &QPushButton::clicked, this, [this] { m_restart = true; accept(); });
+    connect(m_quitButton, &QPushButton::clicked, this, [this] { m_restart = false; accept(); });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     lay->addWidget(buttons);
+
+    connect(m_choices, &QListWidget::currentRowChanged, this, &ResetConfigDialog::choose);
+    m_choices->setCurrentRow(0);
+    setMinimumWidth(640);
 }
 
+/// The box under the mouse, or the one that got the keyboard focus: the line below the boxes says what it holds.
+bool ResetConfigDialog::eventFilter(QObject* watched, QEvent* e)
+{
+    if (e->type() == QEvent::Enter || e->type() == QEvent::FocusIn)
+        if (auto* box = qobject_cast<QCheckBox*>(watched)) m_hint->setText(box->property("resetText").toString());
+    return QDialog::eventFilter(watched, e);
+}
+
+/// A choice on the left: its parts get checked (Own choice keeps the boxes as they are), and the line above
+/// them says what it does.
+void ResetConfigDialog::choose(int row)
+{
+    if (row < 0 || row >= m_choices->count()) return;
+    if (m_choices->currentRow() != row) { m_choices->setCurrentRow(row); return; }   // comes back here
+    static const char* const about[] = {
+        QT_TRANSLATE_NOOP("ResetConfigDialog", "Directory Maestro's settings go back to the built-in ones: every layout, the settings "
+                                               "sets, the last session and what it remembers. Your scripts, SFTP bookmarks and saved "
+                                               "passwords stay: they are not part of the configuration."),
+        QT_TRANSLATE_NOOP("ResetConfigDialog", "Only the layout in use gets the built-in settings: Preferences, toolbars, menus, keys "
+                                               "and its window arrangement. Everything else stays."),
+        QT_TRANSLATE_NOOP("ResetConfigDialog", "As if Directory Maestro had just been installed: the whole configuration folder goes, "
+                                               "with scripts, SFTP bookmarks and saved passwords."),
+        QT_TRANSLATE_NOOP("ResetConfigDialog", "Only what is checked below is reset."),
+    };
+    m_about->setText(tr(about[qMin(row, 3)]));
+    const int parts = m_choices->item(row)->data(Qt::UserRole).toInt();
+    if (parts >= 0) setParts(parts);
+    else boxesChanged();
+}
+
+/// Checks exactly the boxes of `parts` (SettingsSets::ResetPart flags); the choice on the left follows.
+void ResetConfigDialog::setParts(int parts)
+{
+    for (const auto& [part, box] : std::as_const(m_boxes)) {
+        const QSignalBlocker b(box);
+        box->setChecked(parts & part);
+    }
+    boxesChanged();
+}
+
+/// The boxes changed: the choice that has exactly these parts is selected (else Own choice), and the reset
+/// buttons work only with something checked.
+void ResetConfigDialog::boxesChanged()
+{
+    const int now = parts();
+    int match = m_choices->count() - 1;   // Own choice
+    for (int r = 0; r + 1 < m_choices->count(); ++r)
+        if (m_choices->item(r)->data(Qt::UserRole).toInt() == now) { match = r; break; }
+    if (match != m_choices->currentRow()) {
+        const QSignalBlocker b(m_choices);
+        m_choices->setCurrentRow(match);
+        choose(match);   // its line; Own choice leaves the boxes alone
+        return;
+    }
+    m_restartButton->setEnabled(now != 0);
+    m_quitButton->setEnabled(now != 0);
+}
+
+/// The parts checked (SettingsSets::ResetPart flags).
+int ResetConfigDialog::parts() const
+{
+    int p = 0;
+    for (const auto& [part, box] : m_boxes)
+        if (box->isChecked()) p |= part;
+    return p;
+}
+
+/// The row chosen on the left: 0 all configuration, 1 only the layout in use, 2 everything, 3 own choice.
+int ResetConfigDialog::choice() const { return m_choices->currentRow(); }
+
+/// Whether a backup is to be saved first.
 bool ResetConfigDialog::backup() const { return m_backup->isChecked(); }
+/// Where the backup goes.
 QString ResetConfigDialog::backupPath() const { return QDir::fromNativeSeparators(m_path->text().trimmed()); }

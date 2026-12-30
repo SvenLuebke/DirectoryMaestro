@@ -41,6 +41,7 @@ static QStringList markers(const QString& s)
 
 int main(int argc, char** argv)
 {
+    hideOffscreenNotes();   // the offscreen platform's notes (TestResult.h)
     QApplication app(argc, argv);
     QApplication::setApplicationName("dirmaestro-i18ntest");
     QStandardPaths::setTestModeEnabled(true);

@@ -12,6 +12,7 @@
 #include <QKeyEvent>
 #include <QMutex>
 #include <QPainter>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QStyle>
 #include <QStyleOptionFrame>
@@ -64,8 +65,37 @@ QList<Alias> all()
     return store();
 }
 
-QString expandTarget(const QString& path)
+/// The environment variables in `text` replaced by their values: on Windows `%NAME%`, elsewhere `$NAME` and
+/// `${NAME}` (a `$` is common in Windows paths, as in `\\server\c$`, and `%` is rare in Unix paths). A variable
+/// that is not set stays as it is written, as in the Windows command prompt. Used by expandTarget, so path
+/// fields, alias targets and commands that take a folder all understand them.
+/// Example (Windows): expandVariables("%APPDATA%\\Code") == `C:\Users\me\AppData\Roaming\Code`
+QString expandVariables(const QString& text)
 {
+#ifdef Q_OS_WIN
+    static const QRegularExpression re(QStringLiteral("%([A-Za-z_][A-Za-z0-9_()]*)%"));
+#else
+    static const QRegularExpression re(QStringLiteral("\\$(?:\\{([A-Za-z_][A-Za-z0-9_]*)\\}|([A-Za-z_][A-Za-z0-9_]*))"));
+#endif
+    QString out;
+    qsizetype last = 0;
+    for (auto it = re.globalMatch(text); it.hasNext();) {
+        const QRegularExpressionMatch m = it.next();
+        const QString name = m.captured(1).isEmpty() ? m.captured(2) : m.captured(1);
+        out += text.mid(last, m.capturedStart() - last);
+        out += qEnvironmentVariableIsSet(name.toLocal8Bit().constData()) ? qEnvironmentVariable(name.toLocal8Bit().constData())
+                                                                        : m.captured(0);
+        last = m.capturedEnd();
+    }
+    return last == 0 ? text : out + text.mid(last);
+}
+
+/// What a path or an alias target stands for: environment variables (expandVariables) replaced, then `~` as the
+/// home folder and `shell:` names (Platform::knownFolder). Anything else comes back as it is.
+/// Example: expandTarget("shell:Downloads/x") == the Downloads folder + "/x"
+QString expandTarget(const QString& input)
+{
+    const QString path = expandVariables(input);
     if (path == QLatin1String("~") || path.startsWith(QLatin1String("~/")) || path.startsWith(QLatin1String("~\\")))
         return QDir::homePath() + path.mid(1);
     if (isShellTarget(path)) {   // "shell:Downloads", "shell:Local AppData/Temp"
@@ -81,7 +111,8 @@ QString expandTarget(const QString& path)
 QString resolve(const QString& input)
 {
     const QString text = input.trimmed();
-    if (isShellTarget(text)) {   // typed directly, as in Explorer's address bar
+    // typed directly, as in Explorer's address bar: "shell:Downloads", "%APPDATA%\Code", "$HOME/src"
+    if (isShellTarget(text) || (!Remote::isRemote(text) && expandVariables(text) != text)) {
         const QString p = expandTarget(text);
         // \ separates as / (as for aliases below), also on Linux where fromNativeSeparators keeps it
         return p == text ? QString() : QDir::cleanPath(QString(p).replace(u'\\', u'/'));
@@ -201,7 +232,7 @@ void PathEdit::updateProposal()
         for (const PathAliases::Alias& a : PathAliases::all()) {
             if (!a.name.startsWith(partial, Qt::CaseInsensitive) || a.path.isEmpty()) continue;
             const QString target = PathAliases::expandTarget(a.path);
-            const QString shown = Remote::isRemote(target) ? target : QDir::toNativeSeparators(target);
+            const QString shown = Vfs::shownPath(target);
             QString full = shown;
             if (!Remote::isRemote(full) && !isSepChar(full.back())) full += QDir::separator();
             aliasMatches << Match{full, a.name.mid(partial.size()), QStringLiteral("\u2192 ") + shown, true};

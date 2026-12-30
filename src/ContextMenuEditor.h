@@ -6,6 +6,7 @@
 #include <QWidget>
 
 class CommandPicker;
+class ContainerList;
 class ItemTree;
 class QCheckBox;
 class QComboBox;
@@ -17,7 +18,9 @@ class QTreeWidgetItem;
 
 /// Customize Toolbars > Context Menus: the right-click menus of context_menus.json (ContextMenu.h).
 /// A list of the menus, the entries of the selected one (drag to reorder, drop onto a submenu to
-/// nest, commands dragged in from the right) and the selected entry's properties.
+/// nest, onto another menu in the list to move them there, commands dragged in from the right) and the
+/// selected entry's properties. The list and the entries are the same classes as for the toolbars
+/// (ContainerList, ItemTree); only the properties differ.
 // Each function is described at its definition in ContextMenuEditor.cpp.
 class ContextMenuPage : public QWidget
 {
@@ -37,14 +40,11 @@ public:
 private:
     void showMenu(int row);
     void commit();
-    QJsonArray treeToJson(QTreeWidgetItem* parent) const;
-    void populate(QTreeWidgetItem* parent, const QJsonArray& items);
-    QTreeWidgetItem* makeItem(const QJsonObject& o);
     void refreshText(QTreeWidgetItem* it);
     void onSelected();
     void applyEdit();
 
-    QListWidget* m_menuList;
+    ContainerList* m_menuList;
     QCheckBox* m_explorer;                 ///< own menus: use the Explorer menu (Windows)
     QLabel* m_positionLabel;
     QComboBox* m_position;                 ///< Windows additions: above / below Explorer's entries

@@ -44,6 +44,7 @@ signals:
     void jobsEnqueued();                    // a drop in the pane queued a job
     void sourceChanged();                   // the pane navigated, or its stats changed
     void currentItemChanged();              // the focused item of the pane moved (preview)
+    void readAgain();                       // the pane's folder was read again (preview)
     void commandRequested(const QString& command, const QVariantMap& args);   // from a double-click
 
 private:

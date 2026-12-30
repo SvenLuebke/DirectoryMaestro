@@ -23,6 +23,7 @@ struct DisplayConfig
         ModDate, ModTime, ModRelative, SizeBytes, SizeKB,
         Owner, Group, Perms,
         SvnStatus, SvnRevision, SvnLastRev, SvnAuthor, SvnDate,   // Subversion (SvnStatus.h)
+        Compare, CompareAction,                         // Compare Folders: state, what Synchronize does (FolderCompare::cellData)
         ColumnCount
     };
 
@@ -62,10 +63,14 @@ struct DisplayConfig
         bool matches(const QString& fileName) const;
         bool operator==(const FileType& o) const { return name == o.name && patterns == o.patterns && mouse == o.mouse && enabled == o.enabled; }
     };
+    // wildcard patterns ("*.log; notes?.txt"): split from what a person typed, and matched against a file name
+    static QStringList splitPatterns(const QString& text);
+    static bool matchesPatterns(const QStringList& patterns, const QString& fileName);
     QList<FileType> fileTypes;
     // What a button does on a file: the first matching type that sets it, else mouse["file.<button>"].
     Action fileAction(const QString& fileName, const QString& button) const;
     bool selectByName = true;           // true: only a click on the name selects, the rest of the row is empty space
+    bool selectFolderLeft = true;       // a folder above the one shown opens (Up, Back, path bar): the subfolder left is selected
     QString filterKey = "*";          // typed in a file display: opens the filter bar ("" = off)
     bool filterFolders = true;          // the filter bar hides non-matching folders too
     bool filterCloseOnAction = true;    // a file's or folder's action (double-click, Enter, ...) clears the filter
@@ -77,6 +82,7 @@ struct DisplayConfig
     QString statusBar = defaultStatusBar();
     bool lockToolbars = true;           // toolbars cannot be dragged, moved or undocked
     bool openMenusOnHover = true;       // menu bar: once a menu is open, pointing at another title opens it
+    int driveLabelChars = 16;           // drive buttons: a longer label is cut, ending in "…" (0: never)
     bool showHidden = false;            // new windows show hidden files (View > Show Hidden Files toggles per window)
     // the "Size" column: "auto" (1.2 MB), "bytes" (1,234,567) or "kb" (1,206 KB); "Size (bytes)" and
     // "Size (KB)" always show theirs (sizeColumnText() in FileModel.h)
@@ -131,6 +137,8 @@ struct DisplayConfig
     bool trayIcon = false;
 #endif
     bool trayKeepRunning = false;
+    // A start while Directory Maestro runs opens a new window in the running one (Instance.h); off: a program of its own
+    bool singleInstance = true;
     // Rename (F2): in the file display itself or in a dialog, and what is selected at first:
     // "name" = without the extension, "all" = the whole name (InlineRename.h).
     QString iconTheme = QStringLiteral("Maestro");   // "" = system icons; else a theme of Icons::themes() (Icons.h)
@@ -158,11 +166,15 @@ struct DisplayConfig
     // Preferences > File Displays > Tabs: no tab row with one tab; folder icons "off" | "custom" | "all"
     bool tabsHideSingle = false;
     bool tabsCloseButtons = true;       // the x on each tab
+    bool tabsRows = true;               // tabs that don't fit go on to further rows (else scroll buttons)
     QString tabIcons = QStringLiteral("custom");
     // Preferences > Windows > Preview: text files in the preview
     bool previewWrap = false;           // long lines wrap at the pane's width
     bool previewLineNumbers = false;    // the line numbers at the left
     int previewTabWidth = 4;            // a tab is as wide as this many characters (1 to 16)
+    int serverRefreshSeconds = 0;       // a server folder shown is read again this often (0: only F5)
+    int previewTextKB = 512;            // the most of a text file the preview reads, KB
+    QStringList previewEndPatterns{QStringLiteral("*.log")};   // long text files the preview shows from their end
     int previewServerMB = 10;           // files on SFTP servers: the most downloaded for the preview, MB (0: none)
     // Preferences > File Displays > Dual Pane: the path field of the active (SOURCE) side and of the
     // others; "" = from the system colours (highlight / a tint of it, a gray border)

@@ -272,7 +272,8 @@ void startDrag(QAbstractItemView* view, Qt::DropActions supported, Qt::DropActio
     f->armed = true;
 }
 
-static void runDrag(QAbstractItemView* view, Qt::DropActions supported, Qt::DropAction defaultAction, Qt::MouseButton button)
+static void runDrag(QAbstractItemView* view, Qt::DropActions supported, Qt::DropAction defaultAction,
+                    [[maybe_unused]] Qt::MouseButton button)   // only the Windows drag asks for it
 {
     // one index per item (column 0), in the order shown, only what can be dragged
     QModelIndexList items;

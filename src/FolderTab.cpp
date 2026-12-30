@@ -43,6 +43,7 @@ FolderTab::FolderTab(const QString& path, bool showHidden, QWidget* parent)
         emit commandRequested(cmd, args);
     });
     connect(p, &FilePane::currentItemChanged, this, &FolderTab::currentItemChanged);
+    connect(p, &FilePane::readAgain, this, &FolderTab::readAgain);
     connect(p, &FilePane::statsChanged, this, &FolderTab::sourceChanged);
     updateIcon();
 }

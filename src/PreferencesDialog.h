@@ -57,6 +57,7 @@ private:
     QWidget* buildRecursivePage();
     QWidget* buildViewsPage();
     QWidget* buildArchivesPage();
+    QWidget* buildServersPage();
     QWidget* buildDragPage();
     QWidget* buildAppearancePage();
     QWidget* buildRenamePage();
@@ -67,10 +68,14 @@ private:
     QWidget* buildTrayPage();
     class QCheckBox* m_trayIcon = nullptr;
     class QCheckBox* m_trayKeepRunning = nullptr;
+    class QCheckBox* m_singleInstance = nullptr;
     class QCheckBox* m_autostart = nullptr;        // Start: with the login (Platform::setAutostart)
     class QCheckBox* m_autostartTray = nullptr;    //   only in the notification area (--tray)
     class QLabel* m_autostartOther = nullptr;      //   the entry starts another program file
     void applyAutostart();
+    class QSpinBox* m_driveLabelChars = nullptr;   // Toolbars: the longest label of a drive button
+    class QCheckBox* m_folderHandler = nullptr;    // Folders: open them with Directory Maestro (Platform::folderHandler)
+    void applyFolderHandler();
     Backdrop::Spec backdropFromUi(int which) const;   // 0 = file displays, 1 = window window
     void refreshBackdropPreview(int which);
     struct BackdropUi { QLineEdit* image = nullptr; QComboBox* mode = nullptr; class QSpinBox* opacity = nullptr; QLabel* preview = nullptr; };
@@ -120,7 +125,10 @@ private:
     QCheckBox* m_previewLineNumbers = nullptr;
     QSpinBox* m_previewTabWidth = nullptr;
     QSpinBox* m_previewServerMB = nullptr;
+    QSpinBox* m_previewTextKB = nullptr;
+    QLineEdit* m_previewEnd = nullptr;
     QCheckBox* m_tabsCloseButtons = nullptr;
+    QCheckBox* m_tabsRows = nullptr;
     QCheckBox* m_pathButtonsInner = nullptr;
     QCheckBox* m_tabDoubleClose = nullptr;
     QComboBox* m_tabIcons = nullptr;
@@ -148,6 +156,7 @@ private:
     QCheckBox* m_foldersFirst;
     QHash<QString, QComboBox*> m_mouseBoxes;
     QComboBox* m_selectBy;
+    QCheckBox* m_selectFolderLeft;
     QLineEdit* m_filterKey;
     QCheckBox* m_filterFolders;
     QCheckBox* m_filterCloseOnAction;
@@ -181,6 +190,7 @@ private:
     QToolButton* m_altColor = nullptr;   // property "color": "" = automatic
     void refreshAltColor();
     QSpinBox* m_undoSteps = nullptr;
+    QSpinBox* m_serverRefresh = nullptr;
     QSpinBox* m_findKept = nullptr;
     QLineEdit* m_adminDurations = nullptr;
     QLabel* m_adminPreview = nullptr;

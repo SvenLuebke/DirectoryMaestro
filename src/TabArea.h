@@ -5,6 +5,7 @@
 #include <QWidget>
 
 class QStackedWidget;
+struct DisplayConfig;
 
 // Tab bar whose last tab is an empty "+" tab: same shape as a folder tab, always right after
 // the last real tab. Clicking it asks for a new tab; it can never become the current tab,
@@ -17,6 +18,17 @@ public:
     int plusIndex() const;          // always count() - 1
     int insertRealTab(const QString& text);
     void setCloseButtons(bool on);  // the x on each tab (never on "+")
+    // Preferences > Tabs: tabs that don't fit go on to further rows (else: one row with scroll buttons)
+    void setMultiRow(bool on);
+    bool multiRow() const { return m_multiRow; }
+    int rowCount() const;
+    // QTabBar's own ones know one row only: these know the rows (callers hold a WindowTabBar*)
+    QRect tabRect(int index) const;
+    int tabAt(const QPoint& pos) const;
+    bool hasHeightForWidth() const override;
+    int heightForWidth(int width) const override;
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override;
 
     static constexpr const char* kMime = "application/x-dirmaestro-tab";
 
@@ -33,9 +45,25 @@ protected:
     void mousePressEvent(QMouseEvent* e) override;
     void mouseReleaseEvent(QMouseEvent* e) override;
     void mouseDoubleClickEvent(QMouseEvent* e) override;
+    void initStyleOption(QStyleOptionTab* option, int index) const override;
+    void paintEvent(QPaintEvent* e) override;
+    void tabLayoutChange() override;
+    bool eventFilter(QObject* watched, QEvent* e) override;
+    bool event(QEvent* e) override;
 
 private:
     void keepPlusLast();
+    QList<QRect> rowRects(int width) const;
+    const QList<QRect>& rects() const;
+    void relayoutRows();
+    void placeButtons();
+    bool m_placing = false;        // placeButtons is moving the buttons
+    bool m_placeQueued = false;    // QTabBar moved one: placeButtons follows
+    bool m_multiRow = false;
+    mutable QList<QRect> m_rects;   // rects() for m_rectsWidth
+    mutable int m_rectsWidth = -1;
+    int m_hover = -1;               // the tab under the mouse (several rows)
+    QPoint m_pressPos;
     int m_lastReal = 0;
     int m_pressIndex = -1;    // real tab under a left press, for dragging it out
 };
@@ -64,6 +92,7 @@ public:
     void setHideSingle(bool on);
     bool barShown() const;
     void setCloseButtons(bool on) { m_bar->setCloseButtons(on); }   // Preferences > Tabs
+    void applyDisplay(const DisplayConfig& cfg);
     QString tabText(int index) const;
 
     WindowTabBar* tabBar() const { return m_bar; }

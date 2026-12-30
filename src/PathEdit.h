@@ -18,7 +18,8 @@ QList<Alias> defaults();               // home ("~"), then "shell:" folders: des
 bool isShellTarget(const QString& path);   // "shell:Downloads": Platform::knownFolder, looked up when used
 void set(const QList<Alias>& aliases);
 QList<Alias> all();
-QString expandTarget(const QString& path);   // "~" -> home folder, "shell:Downloads/x" -> the Downloads folder + "/x"
+QString expandVariables(const QString& text);   // "%APPDATA%" (Windows), "$HOME" / "${HOME}" (elsewhere)
+QString expandTarget(const QString& path);   // variables, "~" -> home folder, "shell:Downloads/x" -> the Downloads folder + "/x"
 // The path the text stands for if it starts with an alias, else "" (also for real paths).
 QString resolve(const QString& text);
 } // namespace PathAliases

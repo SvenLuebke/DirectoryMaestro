@@ -320,7 +320,7 @@ void CmdRun::EditCopyPath(Window* l, Args a)
     if (paths.isEmpty()) if (FilePane* p = l->source()) paths = p->selectedOrCurrentPaths();
     if (paths.isEmpty()) return;
     QStringList native;
-    for (const QString& s : std::as_const(paths)) native << FilePane::displayPath(s);
+    for (const QString& s : std::as_const(paths)) native << Vfs::shownPath(s);
     QApplication::clipboard()->setText(native.join('\n'));
 }
 

@@ -15,6 +15,7 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
+class QToolButton;
 class QModelIndex;
 class FileView;
 class FileIconView;
@@ -46,6 +47,7 @@ public:
     ~FilePane() override;
 
     QString path() const { return m_path; }
+    bool compareColumnShown() const { return m_compareShown; }   // the Compare columns are there for a comparison
     QStringList selectedPaths() const;
     QModelIndexList selectedRowIndexes() const;
     QStringList selectedOrCurrentPaths() const;
@@ -63,7 +65,6 @@ public:
     void showDisconnected(const QString& server);
     bool isLoading() const;
     QString remoteError() const;
-    static QString displayPath(const QString& path);
     /// The path field's look for the active (SOURCE) pane and the others ("" = system colours)
     struct PathColors { QString activeBorder, activeBack, inactiveBorder, inactiveBack; };
     static void setPathColors(const PathColors& c);
@@ -120,8 +121,12 @@ public:
 
     // Filter bar (opened by typing the filter key, "*" by default): narrows the list while typing.
 
-    void openFilterBar(const QString& initial = {});
+    void openFilterBar(const QString& initial = {}, bool focus = true);
     void closeFilterBar();
+    bool filterPinned() const;
+    void setFilterPinned(bool on);
+    static QStringList filterHistory();
+    static void setFilterHistory(const QStringList& texts);
     void setFilterText(const QString& text);
     QString filterText() const;
     bool filterBarVisible() const;
@@ -155,6 +160,7 @@ signals:
     void remoteLoaded();   ///< a remote folder was read (or failed: see remoteError())
     void statsChanged();
     void currentItemChanged();   ///< the focused item moved
+    void readAgain();            ///< the folder was read again (F5, after a job): its files may have changed
     void activated();   ///< user focused / clicked into this pane
     void jobEnqueued(); ///< a drop started a copy/move job
     void recursiveChanged(bool on);
@@ -173,6 +179,7 @@ private:
     bool m_active = false;
     void slowClickEvent(QAbstractItemView* v, QEvent* ev);
     QTimer m_slowTimer;
+    QTimer m_serverTimer;   ///< reads a server folder again (DisplayConfig::serverRefreshSeconds; stopped: off)
     std::function<bool(const QString&)> m_lockGuard;
     QPersistentModelIndex m_slowIdx;
     QPoint m_slowPress;
@@ -191,6 +198,11 @@ private:
     bool m_pendingShown = false;  ///< the place was shown once: topRow reads the list itself again
     bool m_pendingLoaded = false; ///< the folder was read while the list was not on screen: done when it is
     bool showPendingRow();
+    QString m_pendingPath;       ///< selectPath while its folder is read: picked when it is loaded (local or remote)
+    bool pickPendingPath();
+    QModelIndex indexOfPath(const QString& path) const;
+    QModelIndex sourceIndexOfPath(const QString& path) const;
+    void selectFolderLeft(const QString& from);
     void pendingLoaded();
     void clearPendingRow();
     int m_navGen = 0;            ///< raised by every navigation: a late network answer is dropped
@@ -201,6 +213,7 @@ private:
     void scheduleStats(bool totalsChanged = true);
     void updateFilterCounts();
     void rememberFilter();
+    void fillFilterHistory();
     void applyColumns(const QList<DisplayConfig::ColumnSpec>& cols);
     void expandChildren(const QModelIndex& parent, int first, int last, int level);
     void processExpandQueue();
@@ -208,8 +221,13 @@ private:
     int levelOf(const QModelIndex& proxyIdx) const;
     void forEachVisibleRow(const std::function<void(const QModelIndex&)>& fn) const;
     void showHeaderMenu(const QPoint& pos);
+    // A row's facts, for either model (local folders, or server / archive / find results): the only code
+    // besides the folder handling itself that asks which model is shown. Code that works with rows uses these.
     QString pathOf(const QModelIndex& proxyIdx) const;
     bool isDirIndex(const QModelIndex& proxyIdx) const;
+    QString pathOfSource(const QModelIndex& src) const;
+    bool isDirSource(const QModelIndex& src) const;
+    qint64 sizeOfSource(const QModelIndex& src) const;
     bool navigateRemote(const QString& url, bool record);
     void showVirtual(const QString& path, bool record, const QString& waitText);
     void openArchiveFile(const QString& path);
@@ -233,10 +251,12 @@ private:
     QComboBox* m_filterCombo;
     QLineEdit* m_filterEdit;   ///< the combo's editor
     QCheckBox* m_showAll;
+    QToolButton* m_filterPin;   ///< checked: the filter stays when an item is opened (another folder, a file)
     QLabel *m_fbFiles, *m_fbDirs, *m_fbHiddenFiles, *m_fbHiddenDirs;
     QString m_filterKey = QStringLiteral("*");
     bool m_filterFolders = true;
     bool m_filterCloseOnAction = true;
+    bool m_selectFolderLeft = true;   ///< going up selects the subfolder left (DisplayConfig::selectFolderLeft)
     FileView* m_view;
     FileIconView* m_iconView;
     QStackedWidget* m_viewStack;
@@ -244,6 +264,7 @@ private:
     FileModel* m_model;
     FileSortProxy* m_proxy;
     RemoteModel* m_remote;
+    class QFrame* m_bannerBox;   ///< the bar above the list: m_banner, then m_bannerAction and the close button beside it
     QLabel* m_banner;          ///< "Connecting to ...", or why a remote folder could not be read
     class QToolButton* m_bannerAction = nullptr;   ///< a button for what can be done about the message ("Open as Drive")
     QString m_bannerActionFor;     ///< the message it belongs to: another message hides it
@@ -254,6 +275,17 @@ private:
     bool m_resultColumnsShown = false;                 ///< the header shows the columns of find results
     DisplayConfig m_defaults;                          ///< the saved settings last given to the pane (applyDefaults)
     QList<DisplayConfig::ColumnSpec> headerColumns() const;
+    void updateCompareColumn();
+    bool compareBoxClick(QEvent* ev);
+    bool m_compareShown = false;   ///< the Compare column is shown for a comparison (not one of the configured columns)
+    bool m_compareFiltered = false;   ///< the list was filtered for a comparison (FolderCompare::passes)
+    bool m_compareTree = false;       ///< the recursive view was turned on for a comparison of subfolders
+    bool m_following = false;         ///< scrolled or opened by the other list of a comparison: not reported back
+    void reportCompareScroll();
+    void scrollAlong(const QObject* source, const QStringList& paths, const QList<int>& tops);
+    void reportCompareExpanded(const QModelIndex& folder, bool open);
+    void expandAlong(const QObject* source, const QString& folder, bool open);
+    bool m_recursiveBefore = false;   ///< the recursive view before that: back to it afterwards, and what is saved
     void showColumnSet();
     QString m_path;
     QStringList m_history;

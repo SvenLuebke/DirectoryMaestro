@@ -6,6 +6,7 @@
 class QMenu;
 class QSystemTrayIcon;
 class QWidget;
+class Window;
 
 // The tray icon (notification area): a click brings the last window to the front (or opens one), its
 // menu has New Window, the open windows, Preferences and Quit. Preferences > General > Start and Tray Icon;
@@ -21,5 +22,7 @@ void activate();                           // what a click on the icon does
 QIcon appIcon();                           // Directory Maestro's icon, drawn (window, taskbar, tray)
 void quit();                               // closes every window, then ends Directory Maestro (also when it keeps running)
 void openSessionOnFirstWindow();           // started in the tray only: the first window opened brings back the session
+Window* openWindow();                      // a new window as New Window opens it (the session first, after a tray-only start)
+void bringToFront(Window* l);              // shown, not minimized, raised and active
 
 }

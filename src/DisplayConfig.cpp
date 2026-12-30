@@ -70,6 +70,8 @@ const Field kFields[DisplayConfig::ColumnCount] = {
     {"svnLastRev",  QT_TRANSLATE_NOOP("FileModel", "SVN Last Change"),          4,  70, true},
     {"svnAuthor",   QT_TRANSLATE_NOOP("FileModel", "SVN Author"),               4,  90, false},
     {"svnDate",     QT_TRANSLATE_NOOP("FileModel", "SVN Date"),                 4, 130, false},
+    {"compare",     QT_TRANSLATE_NOOP("FileModel", "Compare"),                  3, 150, false},
+    {"compareAction", QT_TRANSLATE_NOOP("FileModel", "Copy"),                   3,  52, false},
 };
 }
 
@@ -248,7 +250,17 @@ static QJsonObject actionToJson(const DisplayConfig::Action& a)
     return o;
 }
 
-bool DisplayConfig::FileType::matches(const QString& fileName) const
+bool DisplayConfig::FileType::matches(const QString& fileName) const { return matchesPatterns(patterns, fileName); }
+
+/// Wildcard patterns from what a person typed or a file holds: split at ";", "," and blanks ("*.log; *.out").
+QStringList DisplayConfig::splitPatterns(const QString& text)
+{
+    return text.split(QRegularExpression(QStringLiteral("[;,\\s]+")), Qt::SkipEmptyParts);
+}
+
+/// Whether fileName matches one of the wildcard patterns ("*.log", "notes?.txt"; case ignored). Used by the file
+/// types and the preview's "Start at the end" patterns.
+bool DisplayConfig::matchesPatterns(const QStringList& patterns, const QString& fileName)
 {
     for (const QString& p : patterns) {
         const QString t = p.trimmed();
@@ -276,7 +288,7 @@ DisplayConfig DisplayConfig::fromJsonOver(DisplayConfig c, const QJsonObject& o)
         FileType ft;
         ft.name = t.value("name").toString();
         const QJsonValue pv = t.value("patterns");
-        if (pv.isString()) ft.patterns = pv.toString().split(QRegularExpression("[;\\s]+"), Qt::SkipEmptyParts);
+        if (pv.isString()) ft.patterns = splitPatterns(pv.toString());
         else for (const QJsonValue& p : pv.toArray()) ft.patterns << p.toString();
         const QJsonObject m = t.value("mouse").toObject();
         for (auto it = m.begin(); it != m.end(); ++it) ft.mouse[it.key()] = actionFromJson(it.value(), {});
@@ -298,6 +310,7 @@ DisplayConfig DisplayConfig::fromJsonOver(DisplayConfig c, const QJsonObject& o)
     if (sizeFormats().contains(o.value("sizeFormat").toString())) c.sizeFormat = o.value("sizeFormat").toString();
     c.openMenusOnHover = o.value("openMenusOnHover").toBool(c.openMenusOnHover);
     c.lockToolbars = o.value("lockToolbars").toBool(c.lockToolbars);
+    c.driveLabelChars = qBound(0, o.value("driveLabelChars").toInt(c.driveLabelChars), 200);
     // statusBar: an array of lines (one per section) or a single string with \n
     if (o.value("statusBar").isArray()) {
         QStringList lines;
@@ -307,6 +320,7 @@ DisplayConfig DisplayConfig::fromJsonOver(DisplayConfig c, const QJsonObject& o)
         c.statusBar = o.value("statusBar").toString();
     }
     if (o.contains("selectBy")) c.selectByName = o.value("selectBy").toString() == "name";
+    c.selectFolderLeft = o.value("selectFolderLeft").toBool(c.selectFolderLeft);
 
     // older configs: "doubleClick": {"file": ..., "folder": ..., "empty": ...}
     const QJsonObject dbl = o.value("doubleClick").toObject();
@@ -368,6 +382,7 @@ DisplayConfig DisplayConfig::fromJsonOver(DisplayConfig c, const QJsonObject& o)
         c.trayIcon = tray.value("icon").toBool(c.trayIcon);
         c.trayKeepRunning = tray.value("keepRunning").toBool(c.trayKeepRunning);
     }
+    c.singleInstance = o.value("start").toObject().value("singleInstance").toBool(c.singleInstance);
     c.iconTheme = o.value("icons").toObject().value("theme").toString(c.iconTheme);   // "" stays: system icons
     const QJsonObject jobs = o.value("jobs").toObject();
     c.jobsShown = qBound(1, jobs.value("shown").toInt(c.jobsShown), 1000);
@@ -398,9 +413,18 @@ DisplayConfig DisplayConfig::fromJsonOver(DisplayConfig c, const QJsonObject& o)
     c.previewLineNumbers = previewObj.value("lineNumbers").toBool(c.previewLineNumbers);
     c.previewTabWidth = qBound(1, previewObj.value("tabWidth").toInt(c.previewTabWidth), 16);
     c.previewServerMB = qBound(0, previewObj.value("serverMB").toInt(c.previewServerMB), 1024);
+    c.previewTextKB = qBound(16, previewObj.value("textKB").toInt(c.previewTextKB), 64 * 1024);
+    if (const QJsonValue ev = previewObj.value("endPatterns"); ev.isString())
+        c.previewEndPatterns = splitPatterns(ev.toString());
+    else if (ev.isArray()) {
+        c.previewEndPatterns.clear();
+        for (const QJsonValue& p : ev.toArray()) c.previewEndPatterns << p.toString();
+    }
+    c.serverRefreshSeconds = qBound(0, o.value("servers").toObject().value("refreshSeconds").toInt(c.serverRefreshSeconds), 3600);
     const QJsonObject tabsObj = o.value("tabs").toObject();
     c.tabsHideSingle = tabsObj.value("hideSingle").toBool(c.tabsHideSingle);
     c.tabsCloseButtons = tabsObj.value("closeButtons").toBool(c.tabsCloseButtons);
+    c.tabsRows = tabsObj.value("rows").toBool(c.tabsRows);
     if (QStringList{"off", "custom", "all"}.contains(tabsObj.value("icons").toString())) c.tabIcons = tabsObj.value("icons").toString();
     {
         c.pathButtonsInner = o.value("pathButtonsInner").toBool(c.pathButtonsInner);
@@ -448,11 +472,13 @@ QJsonObject DisplayConfig::toJson() const
         {"sort", QJsonObject{{"column", sortColumn}, {"order", sortDescending ? "descending" : "ascending"}}},
         {"foldersFirst", foldersFirst},
         {"selectBy", selectByName ? "name" : "row"},
+        {"selectFolderLeft", selectFolderLeft},
         {"windowTitle", windowTitle},
         {"showHidden", showHidden},
         {"sizeFormat", sizeFormat},
         {"openMenusOnHover", openMenusOnHover},
         {"lockToolbars", lockToolbars},
+        {"driveLabelChars", driveLabelChars},
         {"statusBar", QJsonArray::fromStringList(statusBar.split('\n'))},
         {"filterBar", QJsonObject{{"key", filterKey}, {"filterFolders", filterFolders}, {"closeOnAction", filterCloseOnAction}}},
         {"mouse", mouseJson()},
@@ -476,14 +502,17 @@ QJsonObject DisplayConfig::toJson() const
         {"windowsProperties", QJsonObject{{"enabled", propsEnabled}, {"network", propsNetwork}, {"cloud", propsCloud}}},
         {"backdrops", QJsonObject{{"fileDisplay", fileBackdrop.toJson()}, {"window", windowBackdrop.toJson()}}},
         {"tray", QJsonObject{{"icon", trayIcon}, {"keepRunning", trayKeepRunning}}},
-        {"preview", QJsonObject{{"wrap", previewWrap}, {"lineNumbers", previewLineNumbers}, {"tabWidth", previewTabWidth}, {"serverMB", previewServerMB}}},
+        {"start", QJsonObject{{"singleInstance", singleInstance}}},
+        {"servers", QJsonObject{{"refreshSeconds", serverRefreshSeconds}}},
+        {"preview", QJsonObject{{"wrap", previewWrap}, {"lineNumbers", previewLineNumbers}, {"tabWidth", previewTabWidth}, {"serverMB", previewServerMB},
+                                {"textKB", previewTextKB}, {"endPatterns", QJsonArray::fromStringList(previewEndPatterns)}}},
         {"rename", QJsonObject{{"inPlace", renameInPlace}, {"onClick", renameOnClick}, {"select", renameSelect}}},
         {"jobs", QJsonObject{{"shown", jobsShown}, {"logEntries", logEntries}, {"copyName", copyName}}},
         {"undo", QJsonObject{{"steps", undoSteps}, {"trashOverwritten", undoTrashOverwritten}}},
         {"findResults", QJsonObject{{"kept", findResultsKept}}},
         {"admin", QJsonObject{{"durations", [this] { QJsonArray a; for (int m : adminDurations) a << m; return a; }()}}},
         {"icons", QJsonObject{{"theme", iconTheme}}},
-        {"tabs", QJsonObject{{"hideSingle", tabsHideSingle}, {"closeButtons", tabsCloseButtons}, {"icons", tabIcons}}},
+        {"tabs", QJsonObject{{"hideSingle", tabsHideSingle}, {"closeButtons", tabsCloseButtons}, {"rows", tabsRows}, {"icons", tabIcons}}},
         {"pathColors", QJsonObject{{"activeBorder", pathActiveBorder}, {"activeBackground", pathActiveBack},
                                    {"inactiveBorder", pathInactiveBorder}, {"inactiveBackground", pathInactiveBack}}},
         {"pathButtonsInner", pathButtonsInner},
@@ -519,7 +548,7 @@ bool DisplayConfig::save(const DisplayConfig& cfg)
 bool DisplayConfig::operator==(const DisplayConfig& o) const
 {
     return columns == o.columns && resultsColumns == o.resultsColumns && sortColumn == o.sortColumn && sortDescending == o.sortDescending
-        && foldersFirst == o.foldersFirst && selectByName == o.selectByName && windowTitle == o.windowTitle && statusBar == o.statusBar && showHidden == o.showHidden && sizeFormat == o.sizeFormat && openMenusOnHover == o.openMenusOnHover && lockToolbars == o.lockToolbars && filterKey == o.filterKey && filterFolders == o.filterFolders && filterCloseOnAction == o.filterCloseOnAction && mouseJson() == o.mouseJson() && fileTypes == o.fileTypes && recursive == o.recursive && recursiveDepth == o.recursiveDepth && viewMode == o.viewMode && thumbnailSize == o.thumbnailSize && thumbnailShape == o.thumbnailShape && thumbnailGap == o.thumbnailGap && thumbnailLayout == o.thumbnailLayout && thumbnailWheelRows == o.thumbnailWheelRows && nameMargin == o.nameMargin && fontSize == o.fontSize
+        && foldersFirst == o.foldersFirst && selectByName == o.selectByName && selectFolderLeft == o.selectFolderLeft && windowTitle == o.windowTitle && statusBar == o.statusBar && showHidden == o.showHidden && sizeFormat == o.sizeFormat && openMenusOnHover == o.openMenusOnHover && lockToolbars == o.lockToolbars && driveLabelChars == o.driveLabelChars && filterKey == o.filterKey && filterFolders == o.filterFolders && filterCloseOnAction == o.filterCloseOnAction && mouseJson() == o.mouseJson() && fileTypes == o.fileTypes && recursive == o.recursive && recursiveDepth == o.recursiveDepth && viewMode == o.viewMode && thumbnailSize == o.thumbnailSize && thumbnailShape == o.thumbnailShape && thumbnailGap == o.thumbnailGap && thumbnailLayout == o.thumbnailLayout && thumbnailWheelRows == o.thumbnailWheelRows && nameMargin == o.nameMargin && fontSize == o.fontSize
         && rowSpacing == o.rowSpacing && alternateRows == o.alternateRows && alternateColor == o.alternateColor
         && language == o.language && dragImage == o.dragImage && dragOpacity == o.dragOpacity && dragLabel == o.dragLabel && buttonRadius == o.buttonRadius && tooltipDelay == o.tooltipDelay && expertMode == o.expertMode && colorScheme == o.colorScheme && propsEnabled == o.propsEnabled && propsNetwork == o.propsNetwork && propsCloud == o.propsCloud && fileBackdrop == o.fileBackdrop && windowBackdrop == o.windowBackdrop
         && trayIcon == o.trayIcon && trayKeepRunning == o.trayKeepRunning
@@ -529,7 +558,8 @@ bool DisplayConfig::operator==(const DisplayConfig& o) const
         && findResultsKept == o.findResultsKept
         && previewWrap == o.previewWrap && previewLineNumbers == o.previewLineNumbers
         && previewTabWidth == o.previewTabWidth && previewServerMB == o.previewServerMB
-        && pathAliases == o.pathAliases && tabsHideSingle == o.tabsHideSingle && tabsCloseButtons == o.tabsCloseButtons && tabIcons == o.tabIcons
+        && pathAliases == o.pathAliases && tabsHideSingle == o.tabsHideSingle && tabsCloseButtons == o.tabsCloseButtons && tabsRows == o.tabsRows && serverRefreshSeconds == o.serverRefreshSeconds
+        && previewTextKB == o.previewTextKB && singleInstance == o.singleInstance && previewEndPatterns == o.previewEndPatterns && tabIcons == o.tabIcons
         && pathActiveBorder == o.pathActiveBorder && pathActiveBack == o.pathActiveBack && pathButtonsInner == o.pathButtonsInner
         && pathInactiveBorder == o.pathInactiveBorder && pathInactiveBack == o.pathInactiveBack
         && archiveHandlers == o.archiveHandlers && sevenZipLibrary == o.sevenZipLibrary && unrarLibrary == o.unrarLibrary;
@@ -572,6 +602,7 @@ void DisplayConfig::applyGlobal() const
     FileLog::setMaxEntries(logEntries);
     Job::setCopyPattern(copyName);
     Undo::setMaxSteps(undoSteps);
+    ToolbarBuilder::setDriveLabelChars(driveLabelChars);
     Undo::setTrashOverwritten(undoTrashOverwritten);
     FindResults::setKept(findResultsKept);
     Archive::setLibraryPath(QStringLiteral("7zip"), sevenZipLibrary);

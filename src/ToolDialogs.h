@@ -89,18 +89,33 @@ private:
     Window* m_window;
 };
 
-// Settings > Reset Configuration...: what goes, an optional backup (zip) first, then restart or quit.
+// Settings > Reset Configuration...: on the left what to reset (all configuration, only the layout in use,
+// everything, or an own choice), on the right the parts as check boxes (SettingsSets::resetItems; what each holds: the line
+// below them, for the box under the mouse); an optional backup (zip) first, then restart or quit.
 class ResetConfigDialog : public QDialog
 {
     Q_OBJECT
 public:
     explicit ResetConfigDialog(QWidget* parent = nullptr);
+    int parts() const;
+    void choose(int row);
+    void setParts(int parts);
+    int choice() const;
     bool backup() const;
     QString backupPath() const;
     bool restart() const { return m_restart; }
+protected:
+    bool eventFilter(QObject* watched, QEvent* e) override;
 private:
+    void boxesChanged();
+    class QListWidget* m_choices;
+    class QLabel* m_about;
+    class QLabel* m_hint;   // what the box under the mouse (or with the focus) holds
+    QList<QPair<int, class QCheckBox*>> m_boxes;   // (SettingsSets::ResetPart, its box)
     class QCheckBox* m_backup;
     class QLineEdit* m_path;
+    class QPushButton* m_restartButton;
+    class QPushButton* m_quitButton;
     bool m_restart = true;
 };
 

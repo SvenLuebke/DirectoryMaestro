@@ -22,7 +22,7 @@ if(MSVC)
     add_compile_options(/utf-8 /permissive-)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Network)   # Network: the local socket of Instance.cpp
 
 # Everything except main() lives in an object library so tests can link it too.
 add_library(maestro_core OBJECT
@@ -36,6 +36,7 @@ add_library(maestro_core OBJECT
     src/Undo.cpp
     src/AdminMode.cpp
     src/ZipWriter.cpp
+    src/ZipReader.cpp
     src/SettingsSets.cpp
     src/IcoReader.cpp
     src/SyntaxHighlighter.cpp
@@ -85,8 +86,12 @@ add_library(maestro_core OBJECT
     src/ContextMenu.cpp
     src/ContextMenuEditor.cpp
     src/Tray.cpp
+    src/Instance.cpp
     src/ProgramOutput.cpp
     src/FolderSize.cpp
+    src/FolderWalk.cpp
+    src/FolderCompare.cpp
+    src/ComparePanel.cpp
     src/SvnStatus.cpp
     src/ShellProps.cpp
     src/AboutDialog.cpp
@@ -98,7 +103,7 @@ add_library(maestro_core OBJECT
     src/ButtonStyle.cpp
     resources/resources.qrc
 )
-target_link_libraries(maestro_core PUBLIC Qt6::Widgets)
+target_link_libraries(maestro_core PUBLIC Qt6::Widgets Qt6::Network)
 # BuildInfo.h: version and the git commit (short hash), checked at every build, rewritten only when it changes
 add_custom_target(maestro_buildinfo
     COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/generated/BuildInfo.h
@@ -163,6 +168,19 @@ if(libssh_FOUND)
     message(STATUS "Directory Maestro: remote folders (SFTP) enabled, libssh ${libssh_VERSION}")
 else()
     message(STATUS "Directory Maestro: libssh not found, building without remote folders (SFTP)")
+endif()
+# Other programs' "Show in folder" (org.freedesktop.FileManager1, when Directory Maestro opens folders) needs
+# Qt D-Bus; Linux and the other XDG desktops only.
+if(UNIX AND NOT APPLE)
+    find_package(Qt6 QUIET COMPONENTS DBus)
+    if(Qt6DBus_FOUND)
+        target_sources(maestro_core PRIVATE src/FileManagerService.cpp src/FileManagerService.h)
+        target_compile_definitions(maestro_core PUBLIC DIRMAESTRO_DBUS)
+        target_link_libraries(maestro_core PUBLIC Qt6::DBus)
+        message(STATUS "Directory Maestro: \"Show in folder\" over D-Bus enabled")
+    else()
+        message(STATUS "Directory Maestro: Qt D-Bus not found, building without \"Show in folder\" over D-Bus")
+    endif()
 endif()
 # Archives as folders (zip, 7z, rar, tar.gz, iso, ...) through 7-Zip and UnRAR, chosen per extension.
 # Directory Maestro is compiled against the 7-Zip source headers and loads 7z.dll / 7z.so at run time (the installed

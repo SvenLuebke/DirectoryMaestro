@@ -30,7 +30,7 @@ public:
     explicit PreviewPane(QWidget* parent = nullptr);
 
     // Shows `path` after a short pause (keys held down skip the files in between). "" clears.
-    void showPath(const QString& path);
+    void showPath(const QString& path, bool again = false);
     void showNow(const QString& path);   // without the pause
     QString path() const { return m_path; }
     QString title() const { return m_titleText; }   // what the dock's title shows: the name, " *" while changed
@@ -43,6 +43,7 @@ public:
         QString text;        // text, hex dump, or the message for none / error
         QString info;        // the line under the title: size, picture size, encoding, lines
         bool truncated = false;
+        bool fromEnd = false;   // text: the end of the file is shown (truncated: not its start)
         // text: how the file is written, so that saving keeps it ("UTF-8", "UTF-8 BOM", "UTF-16LE",
         // "UTF-16BE", "8-bit"), its line ends, and when it was changed (to notice edits from elsewhere)
         QString encoding;
@@ -52,13 +53,18 @@ public:
         QSize fullSize;      // image: its size in the file (`image` may be a smaller copy)
     };
     // mode: "" = as its content says; "image", "text" or "hex" to show it that way
-    static Content load(const QString& path, int maxTextBytes = 512 * 1024, const QString& mode = QString());
+    static Content load(const QString& path, int maxTextBytes = 512 * 1024, const QString& mode = QString(),
+                        bool fromEnd = false);
     static QImage readPicture(const QString& path, int maxSide, QSize* full = nullptr);
     // The mode buttons: how the item is shown now ("image", "text", "hex"; "" for folders and messages),
     // the ones that apply to it, and another one (kept until the next item)
     QString mode() const;
     QStringList modes() const { return m_shown.modes; }
     void setMode(const QString& mode);
+    // A long text file from its end (the newest lines of a log) or its start: the "End" button; kept while the
+    // same file is shown (also when it is read again), the next file starts as "Start at the end" says
+    bool showsEnd() const { return m_end; }
+    void setShowEnd(bool on);
     double imageScale() const;   // a picture's scale on screen in its own pixels (1 = 100 %); 0 = no picture
     QString shownKind() const { return m_kind; }
     QString shownLanguage() const;
@@ -155,11 +161,16 @@ private:
     QString m_followLater;     // the item to show once editing ends
     bool writeCurrent();       // writes the edited text; false on an error (shown)
     QString m_shownPath;   // the item whose content is on screen (shown again: the same place in it)
+    bool m_stickToEnd = false;   // from the end: stays at the last line while the text is laid out, until scrolled away
     Content m_shown;     // what is on screen (for editing: encoding, line ends, the text as loaded)
     QWidget* m_editBar;
     QToolButton* m_modeImage;
     QToolButton* m_modeText;
     QToolButton* m_modeHex;
+    QToolButton* m_endButton;
+    bool m_end = false;    // a long text from its end (setShowEnd)
+    int m_textBytes = 512 * 1024;      // DisplayConfig::previewTextKB
+    QStringList m_endPatterns{QStringLiteral("*.log")};   // DisplayConfig::previewEndPatterns
     QToolButton* m_zoom;   // the picture's zoom; a click: fitted / 100 %
     QString m_mode;        // asked for with the mode buttons ("" = as the content says)
     QToolButton* m_edit;
